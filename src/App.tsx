@@ -41,8 +41,6 @@ import { FiveRegionLayout } from './components/FiveRegionLayout';
 const GAWIDE = lazy(() => import('./components/IDE/GAWIDE').then((m) => ({ default: m.GAWIDE })));
 const SpreadsheetView = lazy(() => import('./components/SpreadsheetView').then((m) => ({ default: m.SpreadsheetView })));
 const ReportViewer = lazy(() => import('./components/ReportViewer').then((m) => ({ default: m.ReportViewer })));
-const ReportBuilder = lazy(() => import('./components/ReportBuilder').then((m) => ({ default: m.ReportBuilder })));
-const AddPluginModal = lazy(() => import('./components/AddPluginModal').then((m) => ({ default: m.AddPluginModal })));
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 
 import {
@@ -234,9 +232,6 @@ export default function App() {
 
   // Modals
   const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [showReportBuilder, setShowReportBuilder] = useState(false);
-  const [reportToEdit, setReportToEdit] = useState<SavedReport | null>(null);
-  const [showAddPluginModal, setShowAddPluginModal] = useState(false);
 
   // Target tab to open and edit in IDE
   const [ideTargetTab, setIdeTargetTab] = useState<TargetTabInfo | null>(null);
@@ -1649,7 +1644,18 @@ export default function App() {
           });
         },
         openAddModal: () => {
-          setShowAddPluginModal(true);
+          if (mode === 'ide') {
+            handleOpenInIDE({
+              type: 'plugin',
+              id: 'plugin_new_component',
+              name: 'New Component',
+              openInView: true,
+            });
+          } else {
+            setActiveView('plugin:plugin_new_component');
+            setActiveRoute('plugins');
+            navigateTo('plugins', 'plugin:plugin_new_component');
+          }
         },
       },
       workspace: {
@@ -1665,8 +1671,36 @@ export default function App() {
         newView: handleNewView,
         newQuery: handleNewQuery,
         newReport: () => {
-          setReportToEdit(null);
-          setShowReportBuilder(true);
+          const engine = SQLiteEngine.getInstance();
+          const existingReports = engine.getSavedReports().map((r) => r.name);
+          let baseName = 'New_Report';
+          let counter = 1;
+          while (existingReports.includes(baseName)) {
+            counter += 1;
+            baseName = `New_Report_${counter}`;
+          }
+          const newId = `r_${baseName.toLowerCase()}_${Date.now()}`;
+          const firstQuery = engine.getSavedQueries()[0];
+          const initialConfig = {
+            title: baseName.replace(/_/g, ' '),
+            subtitle: 'Executive Summary Briefing',
+            columns: ['id', 'company_name', 'contact_name', 'city', 'country'],
+            showKpi: true,
+            showChart: false,
+          };
+          engine.saveReport({
+            id: newId,
+            name: baseName,
+            description: `Executive publication brief ${baseName}`,
+            query_id: firstQuery?.id || '',
+            custom_sql: 'SELECT * FROM customers LIMIT 25;',
+            config: JSON.stringify(initialConfig),
+            created_at: new Date().toISOString(),
+          });
+          engine.notifyChange(true);
+          refreshDatabaseState();
+          toastApi.success(`Created new report "${baseName}.json"`);
+          handleOpenInIDE({ type: 'report', id: newId, name: baseName });
         },
         deleteObject: handleDeleteObject,
         getRecentFiles: () => RecentFilesManager.getRecentFiles(),
@@ -1917,15 +1951,6 @@ export default function App() {
               targetTab={ideTargetTab}
               onClearTargetTab={() => setIdeTargetTab(null)}
               onOpenSpreadsheet={handleOpenSpreadsheet}
-              onOpenAddPluginModal={() => setShowAddPluginModal(true)}
-              onEditReportVisual={(rep) => {
-                setReportToEdit(rep);
-                setShowReportBuilder(true);
-              }}
-              onNewReportVisual={() => {
-                setReportToEdit(null);
-                setShowReportBuilder(true);
-              }}
               onRegisterSaveDirtyHandler={(fn) => {
                 ideSaveDirtyRef.current = fn;
               }}
@@ -2115,10 +2140,9 @@ export default function App() {
               <Suspense fallback={<div className="p-6 text-xs text-slate-400">Loading report...</div>}>
                 <ReportViewer
                   report={currentReport}
-                  onEdit={() => {
-                    setReportToEdit(currentReport);
-                    setShowReportBuilder(true);
-                  }}
+                  onEdit={() =>
+                    handleOpenInIDE({ type: 'report', id: currentReport.id, name: currentReport.name })
+                  }
                   onOpenInIDE={handleOpenInIDE}
                   onBack={handleBackToAppHub}
                   theme={theme}
@@ -2236,56 +2260,7 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* 3. Add Dynamic Plugin Modal (Local File/Directory, Clockie H2 Drives, or IDE) */}
-      {showAddPluginModal && (
-        <Suspense fallback={null}>
-          <AddPluginModal
-            onClose={() => setShowAddPluginModal(false)}
-            onPluginAdded={(newPlugin, openInIDE) => {
-              toastApi.success(`Installed dynamic plugin "${newPlugin.name}" into SQLite!`);
-              refreshDatabaseState();
-              if (openInIDE || mode === 'ide') {
-                handleOpenInIDE({ type: 'plugin', id: newPlugin.id, name: newPlugin.name });
-              } else {
-                setActiveView(`plugin:${newPlugin.id}`);
-              }
-            }}
-            onOpenBridgeSettings={() => {
-              setShowAddPluginModal(false);
-              if (mode === 'ide') {
-                handleOpenInIDE({ type: 'plugin', id: 'plugin_clockie_h2', name: 'Clockie H2 Drives', openInView: true });
-              } else {
-                setActiveView('plugin:plugin_clockie_h2');
-                setActiveRoute('file');
-                navigateTo('file', 'plugin:plugin_clockie_h2');
-              }
-            }}
-            theme={theme}
-          />
-        </Suspense>
-      )}
-
-      {/* 4. Report Builder Modal */}
-      {showReportBuilder && (
-        <Suspense fallback={null}>
-          <ReportBuilder
-            report={reportToEdit}
-            onSave={(savedRep) => {
-              toastApi.success(`Report "${savedRep.name}" saved!`);
-              refreshDatabaseState();
-              setShowReportBuilder(false);
-              if (mode === 'ide') {
-                handleOpenInIDE({ type: 'report', id: savedRep.id, name: savedRep.name });
-              } else {
-                setActiveView(`report:${savedRep.id}`);
-              }
-            }}
-            onClose={() => setShowReportBuilder(false)}
-          />
-        </Suspense>
-      )}
-
-      {/* 6. Two-Stage Deletion Confirmation Modal */}
+      {/* 3. Two-Stage Deletion Confirmation Modal */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 select-text">
           <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-6 text-slate-100 flex flex-col space-y-4">

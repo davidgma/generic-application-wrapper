@@ -72,7 +72,7 @@ export const SYSTEM_SHORTCUTS: ShortcutDefinition[] = [
     label: 'File: New Component',
     category: 'File',
     defaultBindings: ['Alt+N C'],
-    description: 'Create a new TSX component in the workspace.',
+    description: 'Open New Component to create a blank TSX component or import one from a cloud or local drive.',
     customizable: true,
   },
   {
@@ -104,7 +104,7 @@ export const SYSTEM_SHORTCUTS: ShortcutDefinition[] = [
     label: 'File: New Report',
     category: 'File',
     defaultBindings: ['Alt+N R'],
-    description: 'Launch the Visual Report Builder to create a new report.',
+    description: 'Create a new JSON report definition and open it in the editor.',
     customizable: true,
   },
   {
@@ -183,7 +183,7 @@ export const SYSTEM_SHORTCUTS: ShortcutDefinition[] = [
     id: 'file.save',
     label: 'File: Save',
     category: 'File',
-    defaultBindings: ['Ctrl+S', 'Alt+S'],
+    defaultBindings: ['Ctrl+S'],
     description: 'Save the active IDE tab to SQLite.',
     customizable: true,
   },

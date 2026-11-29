@@ -48,8 +48,6 @@ import {
   Trash2,
   Copy,
   Pencil,
-  Upload,
-  Wand2,
   HardDrive,
   Keyboard,
   Activity,
@@ -116,9 +114,6 @@ interface GAWIDEProps {
   targetTab?: TargetTabInfo | null;
   onClearTargetTab?: () => void;
   onOpenSpreadsheet?: (data: { columns: string[]; values: any[][] }, sheetName?: string) => void;
-  onOpenAddPluginModal?: () => void;
-  onEditReportVisual?: (report: SavedReport) => void;
-  onNewReportVisual?: () => void;
   onRegisterSaveDirtyHandler?: (fn: () => Promise<void>) => void;
   theme?: 'vs-dark' | 'vs-light';
   onToggleTheme?: () => void;
@@ -132,7 +127,7 @@ interface GAWIDEProps {
 export type MenuKey =
   | 'File'
   | 'Edit'
-  | 'Selection'
+  | 'Select'
   | 'Bridge'
   | 'View'
   | 'Go'
@@ -143,11 +138,98 @@ export type MenuKey =
 interface MenuItemDef {
   label: string;
   shortcut?: string;
+  mnemonic?: string;
   action?: () => void;
   divider?: boolean;
   disabled?: boolean;
   children?: MenuItemDef[];
 }
+
+// Ordered top-level menu definitions and Alt+<key> keyboard accelerators.
+// Tools uses Alt+L so Alt+T remains free for standardized tab chords (Alt+T N/C/W/A/Q/U).
+const MENU_ORDER: MenuKey[] = [
+  'File',
+  'Edit',
+  'Select',
+  'Bridge',
+  'View',
+  'Go',
+  'Run',
+  'Tools',
+  'Help',
+];
+
+const MENU_SHORTCUTS: Record<MenuKey, string> = {
+  File: 'Alt+F',
+  Edit: 'Alt+E',
+  Select: 'Alt+S',
+  Bridge: 'Alt+B',
+  View: 'Alt+V',
+  Go: 'Alt+G',
+  Run: 'Alt+R',
+  Tools: 'Alt+L',
+  Help: 'Alt+H',
+};
+
+const ALT_STEP_TO_MENU: Record<string, MenuKey> = {
+  'Alt+F': 'File',
+  'Alt+E': 'Edit',
+  'Alt+S': 'Select',
+  'Alt+B': 'Bridge',
+  'Alt+V': 'View',
+  'Alt+G': 'Go',
+  'Alt+R': 'Run',
+  'Alt+L': 'Tools',
+  'Alt+H': 'Help',
+};
+
+const MENU_MNEMONICS: Record<MenuKey, string> = {
+  File: 'F',
+  Edit: 'E',
+  Select: 'S',
+  Bridge: 'B',
+  View: 'V',
+  Go: 'G',
+  Run: 'R',
+  Tools: 'L',
+  Help: 'H',
+};
+
+const findFirstEnabledIndex = (items: MenuItemDef[]): number =>
+  items.findIndex((item) => !item.disabled);
+
+const findLastEnabledIndex = (items: MenuItemDef[]): number => {
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (!items[i].disabled) return i;
+  }
+  return -1;
+};
+
+const findNextEnabledIndex = (
+  items: MenuItemDef[],
+  current: number,
+  delta: 1 | -1
+): number => {
+  if (items.length === 0) return -1;
+  for (let step = 1; step <= items.length; step++) {
+    const idx = (current + delta * step + items.length) % items.length;
+    if (!items[idx].disabled) return idx;
+  }
+  return -1;
+};
+
+const renderMnemonicLabel = (label: string, mnemonic?: string): React.ReactNode => {
+  if (!mnemonic) return label;
+  const idx = label.toLowerCase().indexOf(mnemonic.toLowerCase());
+  if (idx === -1) return label;
+  return (
+    <>
+      {label.slice(0, idx)}
+      <span className="underline underline-offset-2">{label[idx]}</span>
+      {label.slice(idx + 1)}
+    </>
+  );
+};
 
 type ActivityBarTab = 'explorer' | 'search' | 'extensions';
 
@@ -156,9 +238,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   targetTab,
   onClearTargetTab,
   onOpenSpreadsheet,
-  onOpenAddPluginModal,
-  onEditReportVisual,
-  onNewReportVisual,
   onRegisterSaveDirtyHandler,
   theme = 'vs-dark',
   onToggleTheme,
@@ -202,7 +281,18 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const [paletteSelectedIndex, setPaletteSelectedIndex] = useState(0);
   const [activeMenu, setActiveMenu] = useState<MenuKey | null>(null);
   const [openSubmenuKey, setOpenSubmenuKey] = useState<string | null>(null);
+  const [focusedMenuIndex, setFocusedMenuIndex] = useState<number>(-1);
+  const [focusedSubmenuIndex, setFocusedSubmenuIndex] = useState<number>(-1);
   const [showAboutModal, setShowAboutModal] = useState(false);
+
+  // Refs synced on every render so the capture-phase keydown handler always sees current menu state
+  const menuDefinitionsRef = useRef<Record<MenuKey, MenuItemDef[]>>({} as Record<MenuKey, MenuItemDef[]>);
+  const openSubmenuKeyRef = useRef<string | null>(null);
+  const focusedMenuIndexRef = useRef<number>(-1);
+  const focusedSubmenuIndexRef = useRef<number>(-1);
+  openSubmenuKeyRef.current = openSubmenuKey;
+  focusedMenuIndexRef.current = focusedMenuIndex;
+  focusedSubmenuIndexRef.current = focusedSubmenuIndex;
 
   // Standardized IDE shortcuts, chord state, and Bridge Interactions Log modal
   const [customShortcuts, setCustomShortcuts] = useState<CustomShortcutOverrides>(() =>
@@ -230,6 +320,24 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     setPendingChordPrefix(null);
   }, []);
 
+  const openTopMenu = useCallback((mKey: MenuKey) => {
+    const items = menuDefinitionsRef.current[mKey] || [];
+    setActiveMenu(mKey);
+    setOpenSubmenuKey(null);
+    setFocusedSubmenuIndex(-1);
+    setFocusedMenuIndex(findFirstEnabledIndex(items));
+  }, []);
+
+  const closeAllMenus = useCallback((refocusEditor = false) => {
+    setActiveMenu(null);
+    setOpenSubmenuKey(null);
+    setFocusedMenuIndex(-1);
+    setFocusedSubmenuIndex(-1);
+    if (refocusEditor) {
+      setTimeout(() => editorRef.current?.focus(), 10);
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       if (pendingChordTimerRef.current) {
@@ -240,6 +348,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
   useEffect(() => {
     setOpenSubmenuKey(null);
+    setFocusedSubmenuIndex(-1);
   }, [activeMenu]);
 
   // Keep IDE shortcut overrides & recording lock synced with the Keyboard Shortcuts system component
@@ -1111,19 +1220,18 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (menubarRef.current && !menubarRef.current.contains(e.target as Node)) {
-        setActiveMenu(null);
-        setOpenSubmenuKey(null);
+        closeAllMenus();
       }
     };
     if (activeMenu) {
       document.addEventListener('mousedown', handleClickOutside);
       return () => document.removeEventListener('mousedown', handleClickOutside);
     }
-  }, [activeMenu]);
+  }, [activeMenu, closeAllMenus]);
 
-  // Unified capture-phase keyboard shortcut & two-step chord engine (IDE Mode only).
-  // Uses physical KeyboardEvent.code tokens via ideShortcuts.ts so Alt+ chords work consistently
-  // across Windows, Linux, and macOS without leaking second-step characters into Monaco.
+  // Unified capture-phase keyboard shortcut, menubar navigation & two-step chord engine (IDE Mode).
+  // Supports desktop-style Alt+<key> menus with arrow navigation and indefinite follow-on keys
+  // (no timeout while a menu is open), plus physical KeyboardEvent.code chord matching via ideShortcuts.ts.
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       // Pause IDE shortcut dispatching while the user is recording a custom shortcut
@@ -1131,7 +1239,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         return;
       }
 
-      // Escape cancels an active chord first, then closes open IDE overlays/menus
+      // Escape cancels an active chord first, then closes submenus, menus, or modals
       if (e.key === 'Escape') {
         if (pendingChordPrefixRef.current) {
           e.preventDefault();
@@ -1155,9 +1263,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         if (activeMenu) {
           e.preventDefault();
           e.stopPropagation();
-          setActiveMenu(null);
-          setOpenSubmenuKey(null);
-          setTimeout(() => editorRef.current?.focus(), 10);
+          if (openSubmenuKeyRef.current) {
+            setOpenSubmenuKey(null);
+            setFocusedSubmenuIndex(-1);
+          } else {
+            closeAllMenus(true);
+          }
           return;
         }
         if (showAboutModal) {
@@ -1186,6 +1297,216 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         return;
       }
 
+      // 0. Full desktop-style keyboard navigation & indefinite follow-on keys when a top-level menu is open
+      if (activeMenu) {
+        const items = menuDefinitionsRef.current[activeMenu] || [];
+        const curIdx = focusedMenuIndexRef.current;
+        const curItem = curIdx >= 0 ? items[curIdx] : undefined;
+        const curSubKey = openSubmenuKeyRef.current;
+        const subChildren =
+          curSubKey &&
+          curItem?.children &&
+          curSubKey === `${activeMenu}:${curIdx}`
+            ? curItem.children
+            : null;
+        const curSubIdx = focusedSubmenuIndexRef.current;
+
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (subChildren) {
+            setFocusedSubmenuIndex(
+              findNextEnabledIndex(subChildren, curSubIdx < 0 ? subChildren.length - 1 : curSubIdx, 1)
+            );
+          } else {
+            setOpenSubmenuKey(null);
+            setFocusedSubmenuIndex(-1);
+            setFocusedMenuIndex(
+              findNextEnabledIndex(items, curIdx < 0 ? items.length - 1 : curIdx, 1)
+            );
+          }
+          return;
+        }
+
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (subChildren) {
+            setFocusedSubmenuIndex(
+              findNextEnabledIndex(subChildren, curSubIdx < 0 ? 0 : curSubIdx, -1)
+            );
+          } else {
+            setOpenSubmenuKey(null);
+            setFocusedSubmenuIndex(-1);
+            setFocusedMenuIndex(
+              findNextEnabledIndex(items, curIdx < 0 ? 0 : curIdx, -1)
+            );
+          }
+          return;
+        }
+
+        if (e.key === 'Home') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (subChildren) {
+            setFocusedSubmenuIndex(findFirstEnabledIndex(subChildren));
+          } else {
+            setOpenSubmenuKey(null);
+            setFocusedSubmenuIndex(-1);
+            setFocusedMenuIndex(findFirstEnabledIndex(items));
+          }
+          return;
+        }
+
+        if (e.key === 'End') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (subChildren) {
+            setFocusedSubmenuIndex(findLastEnabledIndex(subChildren));
+          } else {
+            setOpenSubmenuKey(null);
+            setFocusedSubmenuIndex(-1);
+            setFocusedMenuIndex(findLastEnabledIndex(items));
+          }
+          return;
+        }
+
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (
+            !subChildren &&
+            curItem &&
+            !curItem.disabled &&
+            curItem.children &&
+            curItem.children.length > 0
+          ) {
+            setOpenSubmenuKey(`${activeMenu}:${curIdx}`);
+            setFocusedSubmenuIndex(findFirstEnabledIndex(curItem.children));
+          } else {
+            const nextMenu =
+              MENU_ORDER[(MENU_ORDER.indexOf(activeMenu) + 1) % MENU_ORDER.length];
+            openTopMenu(nextMenu);
+          }
+          return;
+        }
+
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (subChildren) {
+            setOpenSubmenuKey(null);
+            setFocusedSubmenuIndex(-1);
+          } else {
+            const prevMenu =
+              MENU_ORDER[(MENU_ORDER.indexOf(activeMenu) - 1 + MENU_ORDER.length) % MENU_ORDER.length];
+            openTopMenu(prevMenu);
+          }
+          return;
+        }
+
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (subChildren && curSubIdx >= 0 && subChildren[curSubIdx] && !subChildren[curSubIdx].disabled) {
+            const chosenChild = subChildren[curSubIdx];
+            closeAllMenus();
+            chosenChild.action?.();
+          } else if (curItem && !curItem.disabled) {
+            if (curItem.children && curItem.children.length > 0) {
+              setOpenSubmenuKey(`${activeMenu}:${curIdx}`);
+              setFocusedSubmenuIndex(findFirstEnabledIndex(curItem.children));
+            } else {
+              closeAllMenus();
+              curItem.action?.();
+            }
+          }
+          return;
+        }
+
+        const menuStep = keyboardEventToStepString(e);
+        if (!menuStep) return;
+
+        // Pressing a top-level menu's Alt+<key> toggles it closed (if same) or switches directly to that menu
+        const switchedMenu = ALT_STEP_TO_MENU[menuStep];
+        if (switchedMenu) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (switchedMenu === activeMenu) {
+            closeAllMenus(true);
+          } else {
+            openTopMenu(switchedMenu);
+          }
+          return;
+        }
+
+        // Indefinite follow-on key matching while menu is open (no timeout!):
+        // Works for bare letter keys (e.g. Alt+E then P) and ergonomic held-Alt keys.
+        if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          const bareToken = keyboardEventToKeyToken(e);
+          if (bareToken) {
+            // 1) If a flyout submenu is open, match submenu child mnemonic first
+            if (subChildren) {
+              const matchedChild = subChildren.find(
+                (child) =>
+                  !child.disabled &&
+                  child.mnemonic &&
+                  child.mnemonic.toUpperCase() === bareToken.toUpperCase()
+              );
+              if (matchedChild) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeAllMenus();
+                matchedChild.action?.();
+                return;
+              }
+            }
+
+            // 2) Match standardized two-step chords anchored on this menu's Alt+<key>
+            // (e.g. Alt+E -> P for Preferences, Alt+E -> I for Invert Selection,
+            //  Alt+B -> I for Interactions Log, Alt+V -> R/S/C, Alt+H -> A)
+            const menuChordPrefix = MENU_SHORTCUTS[activeMenu];
+            const chordAction = shortcutLookup.chordMap.get(menuChordPrefix)?.get(bareToken);
+            if (chordAction) {
+              e.preventDefault();
+              e.stopPropagation();
+              closeAllMenus();
+              shortcutActionHandlersRef.current[chordAction]?.();
+              return;
+            }
+
+            // 3) Match explicit mnemonic letter on items inside the active dropdown
+            const matchIdx = items.findIndex(
+              (item) =>
+                !item.disabled &&
+                item.mnemonic &&
+                item.mnemonic.toUpperCase() === bareToken.toUpperCase()
+            );
+            if (matchIdx !== -1) {
+              e.preventDefault();
+              e.stopPropagation();
+              const matchedItem = items[matchIdx];
+              if (matchedItem.children && matchedItem.children.length > 0) {
+                setFocusedMenuIndex(matchIdx);
+                setOpenSubmenuKey(`${activeMenu}:${matchIdx}`);
+                setFocusedSubmenuIndex(findFirstEnabledIndex(matchedItem.children));
+              } else {
+                closeAllMenus();
+                matchedItem.action?.();
+              }
+              return;
+            }
+          }
+
+          // Swallow unmatched unmodified keys while a menu is open so they never leak into Monaco
+          if (!e.altKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+        }
+      }
+
       const step = keyboardEventToStepString(e);
       if (!step) return;
 
@@ -1207,8 +1528,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           }
         }
         if (matchedAction) {
-          setActiveMenu(null);
-          setOpenSubmenuKey(null);
+          closeAllMenus();
           shortcutActionHandlersRef.current[matchedAction]?.();
         }
         return;
@@ -1228,7 +1548,17 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         return;
       }
 
-      // 3. Check if this step initiates a registered two-step chord
+      // 3. Check if this Alt+<key> opens a top-level menu (stays open indefinitely for arrows or follow-on keys)
+      const topMenuTarget = ALT_STEP_TO_MENU[step];
+      if (topMenuTarget) {
+        e.preventDefault();
+        e.stopPropagation();
+        clearPendingChord();
+        openTopMenu(topMenuTarget);
+        return;
+      }
+
+      // 4. Check if this step initiates a non-menu two-step chord (e.g. Alt+N, Alt+T, Alt+O)
       if (shortcutLookup.chordMap.has(step)) {
         e.preventDefault();
         e.stopPropagation();
@@ -1245,13 +1575,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         return;
       }
 
-      // 4. Check single-step shortcuts (Ctrl+S, Alt+S, Alt+Shift+S, Alt+A, Ctrl+Shift+P, etc.)
+      // 5. Check single-step shortcuts (Ctrl+S, Alt+Shift+S, Alt+A, Ctrl+Shift+P, Ctrl+Shift+F, etc.)
       const singleAction = shortcutLookup.singleStepMap.get(step);
       if (singleAction) {
         e.preventDefault();
         e.stopPropagation();
-        setActiveMenu(null);
-        setOpenSubmenuKey(null);
+        closeAllMenus();
         shortcutActionHandlersRef.current[singleAction]?.();
       }
     };
@@ -1268,6 +1597,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     handleCloseCommandPalette,
     shortcutLookup,
     clearPendingChord,
+    openTopMenu,
+    closeAllMenus,
   ]);
 
   // Sync external targetTab request (from Sidebar edit options)
@@ -2177,103 +2508,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   handleToggleViewInIDERef.current = handleToggleViewInIDE;
   handleOpenSaveAsRef.current = handleOpenSaveAs;
 
-  // Handler: Add New Dynamic TSX Plugin
-  const handleAddNewPlugin = useCallback(() => {
-    const existingPlugins = engine.getPlugins();
-    let baseName = 'Custom_Plugin';
-    let counter = 1;
-    while (existingPlugins.some((p) => p.name === baseName || p.id === `plugin_${baseName.toLowerCase()}`)) {
-      counter++;
-      baseName = `Custom_Plugin_${counter}`;
-    }
-    const pluginId = `plugin_${baseName.toLowerCase()}_${Date.now()}`;
-    const componentName = baseName.replace(/[^a-zA-Z0-9]/g, '') || 'CustomPlugin';
-    const starterCode = `import React, { useState, useEffect } from 'react';
-import { GAWContext } from 'gaw';
-import { Sparkles, RefreshCw, Database } from 'lucide-react';
-
-interface PluginProps {
-  gawContext: GAWContext;
-}
-
-export default function ${componentName}({ gawContext }: PluginProps) {
-  const [data, setData] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  const loadData = () => {
-    setLoading(true);
-    try {
-      // Query local SQLite database
-      const result = gawContext.sqlite.query('SELECT * FROM customers LIMIT 10;');
-      setData(result.values);
-      gawContext.ui.toast.info('Loaded customer preview');
-    } catch (err: any) {
-      gawContext.ui.toast.error('Query failed: ' + err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  return (
-    <div className="p-6 max-w-5xl mx-auto space-y-6">
-      <div className="flex items-center justify-between border-b border-slate-700/50 pb-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-indigo-400" />
-            <span>${baseName}</span>
-          </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Dynamic MS Access-style TSX Plugin running in SQLite.
-          </p>
-        </div>
-        <button
-          onClick={loadData}
-          disabled={loading}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow transition"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Refresh Data</span>
-        </button>
-      </div>
-
-      <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800 text-xs">
-        <h3 className="font-semibold text-slate-200 mb-2">Query Preview (Customers):</h3>
-        <p className="text-slate-400">Total rows loaded: {data.length}</p>
-      </div>
-    </div>
-  );
-}
-`;
-    const now = new Date().toISOString();
-    engine.run(
-      'INSERT INTO t_gaw_plugins (id, name, version, enabled, icon, menu_category, route, description, code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [
-        pluginId,
-        baseName,
-        '1.0.0',
-        1,
-        'Boxes',
-        'Custom',
-        `/${baseName.toLowerCase()}`,
-        `Custom dynamic TSX plugin ${baseName}`,
-        starterCode,
-        now,
-        now,
-      ]
-    );
-    engine.notifyChange(true);
-    setExpandedFolders((prev) => {
-      const next = { ...prev, plugins: true, pluginsUser: true };
-      safeStorage.setItem('gaw_ide_expanded_folders', JSON.stringify(next));
-      return next;
-    });
-    openOrActivateItem({ type: 'plugin', id: pluginId, name: baseName });
-    gawContext?.toast?.success?.(`Created new plugin "${baseName}.tsx"`);
-  }, [engine, gawContext, openOrActivateItem]);
+  // Component creation and cloud/local import are handled by the 'New Component' system component (plugin_new_component)
 
   // Handler: Add New Table via pro-forma SQL query
   const handleAddNewTable = useCallback(() => {
@@ -2421,6 +2656,11 @@ export default function ${componentName}({ gawContext }: PluginProps) {
     },
     [openOrActivateItem]
   );
+
+  // Open the unified New Component system component (create blank TSX or import from Clockie H2 / local)
+  const handleOpenNewComponent = useCallback(() => {
+    openAndTogglePlugin('plugin_new_component', 'New Component');
+  }, [openAndTogglePlugin]);
 
   // Open Keyboard Shortcuts system component on either System or Custom tab
   const handleOpenShortcutsComponent = useCallback(
@@ -2617,11 +2857,11 @@ export default function ${componentName}({ gawContext }: PluginProps) {
 
   // Keep latest action closures wired into the unified capture-phase shortcut dispatcher
   shortcutActionHandlersRef.current = {
-    'file.new.component': () => handleAddNewPlugin(),
+    'file.new.component': () => handleOpenNewComponent(),
     'file.new.query': () => handleAddNewQuery(),
     'file.new.table': () => handleAddNewTable(),
     'file.new.view': () => handleAddNewView(),
-    'file.new.report': () => (onNewReportVisual ? onNewReportVisual() : handleAddNewReport()),
+    'file.new.report': () => handleAddNewReport(),
     'file.newTab': () => addSqlTab(),
     'file.closeTab': () => {
       if (activeTabId) closeTab(activeTabId);
@@ -2781,16 +3021,16 @@ export default function ${componentName}({ gawContext }: PluginProps) {
         action: () => addSqlTab(),
       },
       {
-        id: 'cmd_new_visual_report',
-        title: 'Report: Open Visual Report Builder...',
-        shortcut: '',
-        action: () => onNewReportVisual?.(),
+        id: 'cmd_new_report',
+        title: 'File: New Report (.json)',
+        shortcut: getMenuShortcut('file.new.report'),
+        action: () => handleAddNewReport(),
       },
       {
-        id: 'cmd_import_component',
-        title: 'Component: Import Component Wizard...',
-        shortcut: '',
-        action: () => onOpenAddPluginModal?.(),
+        id: 'cmd_new_component',
+        title: 'File: New Component (Blank or Import from Cloud / Local)...',
+        shortcut: getMenuShortcut('file.new.component'),
+        action: () => handleOpenNewComponent(),
       },
       {
         id: 'cmd_ai_spec',
@@ -2924,10 +3164,11 @@ export default function ${componentName}({ gawContext }: PluginProps) {
     onToggleTheme,
     handleSwitchToAppMode,
     handleToggleViewInIDE,
-    onNewReportVisual,
-    onOpenAddPluginModal,
+    handleAddNewReport,
+    handleOpenNewComponent,
     handleOpenShortcutsComponent,
     handleToggleMinimap,
+    getMenuShortcut,
     openAndTogglePlugin,
     openOrActivateItem,
   ]);
@@ -2947,40 +3188,37 @@ export default function ${componentName}({ gawContext }: PluginProps) {
     File: [
       {
         label: 'New',
+        mnemonic: 'N',
         children: [
           {
             label: 'Component',
+            mnemonic: 'C',
             shortcut: getMenuShortcut('file.new.component'),
-            action: () => handleAddNewPlugin(),
+            action: () => handleOpenNewComponent(),
           },
           {
             label: 'Query',
+            mnemonic: 'Q',
             shortcut: getMenuShortcut('file.new.query'),
             action: () => handleAddNewQuery(),
           },
           {
             label: 'Table',
+            mnemonic: 'T',
             shortcut: getMenuShortcut('file.new.table'),
             action: () => handleAddNewTable(),
           },
           {
             label: 'View',
+            mnemonic: 'V',
             shortcut: getMenuShortcut('file.new.view'),
             action: () => handleAddNewView(),
           },
           {
             label: 'Report',
+            mnemonic: 'R',
             shortcut: getMenuShortcut('file.new.report'),
-            action: () => (onNewReportVisual ? onNewReportVisual() : handleAddNewReport()),
-            divider: true,
-          },
-          {
-            label: 'Report (.json)',
             action: () => handleAddNewReport(),
-          },
-          {
-            label: 'Import Component Wizard...',
-            action: () => onOpenAddPluginModal?.(),
           },
         ],
         divider: true,
@@ -3013,29 +3251,35 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Open',
+        mnemonic: 'O',
         shortcut: getMenuShortcut('file.open'),
         action: () => openAndTogglePlugin('plugin_file_manager', 'File & Workspace Manager'),
       },
       {
         label: 'Open Drive',
+        mnemonic: 'D',
         children: [
           {
             label: 'pCloud',
+            mnemonic: 'P',
             shortcut: getMenuShortcut('file.openDrive.pcloud'),
             action: () => handleOpenDrive('pcloud'),
           },
           {
             label: 'Google Drive',
+            mnemonic: 'G',
             shortcut: getMenuShortcut('file.openDrive.gdrive'),
             action: () => handleOpenDrive('gdrive'),
           },
           {
             label: 'Dropbox',
+            mnemonic: 'D',
             shortcut: getMenuShortcut('file.openDrive.dropbox'),
             action: () => handleOpenDrive('dropbox'),
           },
           {
             label: 'Local',
+            mnemonic: 'L',
             shortcut: getMenuShortcut('file.openDrive.local'),
             action: () => handleOpenDrive('local'),
           },
@@ -3049,6 +3293,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Save',
+        mnemonic: 'S',
         shortcut: getMenuShortcut('file.save'),
         disabled: !activeTab,
         action: () => handleSaveActiveTabRef.current?.(),
@@ -3061,6 +3306,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Save All',
+        mnemonic: 'A',
         shortcut: getMenuShortcut('file.saveAll'),
         action: () => {
           saveDirtyTabsRef.current?.();
@@ -3141,6 +3387,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Invert Selection',
+        mnemonic: 'I',
         shortcut: getMenuShortcut('edit.invertSelection'),
         action: () => handleInvertSelection(),
         divider: true,
@@ -3170,13 +3417,15 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Preferences',
+        mnemonic: 'P',
         shortcut: getMenuShortcut('edit.preferences'),
         action: () => openAndTogglePlugin('plugin_settings', 'Settings & Workspace Preferences'),
       },
     ],
-    Selection: [
+    Select: [
       {
         label: 'Select All',
+        mnemonic: 'A',
         shortcut: getMenuShortcut('edit.selectAll'),
         action: () => {
           if (editorRef.current) {
@@ -3190,11 +3439,13 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Invert Selection',
+        mnemonic: 'I',
         shortcut: getMenuShortcut('edit.invertSelection'),
         action: () => handleInvertSelection(),
       },
       {
         label: 'Expand Selection',
+        mnemonic: 'E',
         shortcut: 'Shift+Alt+Right',
         action: () => {
           editorRef.current?.getAction('editor.action.smartSelect.expand')?.run();
@@ -3202,6 +3453,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Shrink Selection',
+        mnemonic: 'S',
         shortcut: 'Shift+Alt+Left',
         action: () => {
           editorRef.current?.getAction('editor.action.smartSelect.shrink')?.run();
@@ -3240,16 +3492,19 @@ export default function ${componentName}({ gawContext }: PluginProps) {
     Bridge: [
       {
         label: 'Show Interactions Log',
+        mnemonic: 'I',
         shortcut: getMenuShortcut('bridge.interactionsLog'),
         action: () => setShowBridgeLogModal(true),
         divider: true,
       },
       {
         label: 'Open Clockie H2 Drives',
+        mnemonic: 'O',
         action: () => openAndTogglePlugin('plugin_clockie_h2', 'Clockie H2 Drives'),
       },
       {
         label: 'Reconnect Bridge',
+        mnemonic: 'R',
         action: () => {
           h2BridgeEngine
             .reconnect()
@@ -3269,6 +3524,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Disconnect Bridge',
+        mnemonic: 'D',
         action: () => {
           h2BridgeEngine.disconnect().then(() => {
             gawContext?.toast?.info?.('Disconnected from Clockie H2 Bridge.');
@@ -3279,6 +3535,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
     View: [
       {
         label: 'Refresh',
+        mnemonic: 'R',
         shortcut: getMenuShortcut('view.refresh'),
         action: () => {
           void handleRefreshView();
@@ -3289,11 +3546,13 @@ export default function ${componentName}({ gawContext }: PluginProps) {
         children: [
           {
             label: 'System shortcuts',
+            mnemonic: 'S',
             shortcut: getMenuShortcut('view.shortcuts.system'),
             action: () => handleOpenShortcutsComponent('system'),
           },
           {
             label: 'Custom shortcuts',
+            mnemonic: 'C',
             shortcut: getMenuShortcut('view.shortcuts.custom'),
             action: () => handleOpenShortcutsComponent('custom'),
           },
@@ -3308,6 +3567,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Explorer',
+        mnemonic: 'E',
         action: () => {
           setActiveActivity('explorer');
           setIsPrimarySidebarOpen(true);
@@ -3344,6 +3604,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Toggle Minimap',
+        mnemonic: 'M',
         action: () => handleToggleMinimap(),
         divider: true,
       },
@@ -3355,6 +3616,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
     Go: [
       {
         label: 'Go to Line / Column...',
+        mnemonic: 'G',
         shortcut: 'Ctrl+G',
         action: () => {
           editorRef.current?.getAction('editor.action.gotoLine')?.run();
@@ -3363,6 +3625,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Next Tab',
+        mnemonic: 'N',
         shortcut: 'Alt+Right',
         action: () => {
           const idx = tabs.findIndex((t) => t.id === activeTabId);
@@ -3374,6 +3637,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Previous Tab',
+        mnemonic: 'P',
         shortcut: 'Alt+Left',
         action: () => {
           const idx = tabs.findIndex((t) => t.id === activeTabId);
@@ -3387,11 +3651,13 @@ export default function ${componentName}({ gawContext }: PluginProps) {
     Run: [
       {
         label: 'Run Current Query / Document',
+        mnemonic: 'R',
         shortcut: getMenuShortcut('ide.runQuery'),
         action: () => runCurrentQuery(),
       },
       {
         label: 'Validate TSX Component Syntax',
+        mnemonic: 'V',
         action: () => {
           if (activeTab?.type === 'plugin') {
             const res = PluginEngine.compile(activeTab.content, activeTab.pluginId || 'test');
@@ -3407,83 +3673,98 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Clear Results',
+        mnemonic: 'C',
         action: () => setQueryResults([]),
       },
     ],
     Tools: [
       {
+        label: 'New Component UI',
+        mnemonic: 'N',
+        shortcut: getMenuShortcut('file.new.component'),
+        action: () => handleOpenNewComponent(),
+      },
+      {
         label: 'AI Specification Generator...',
+        mnemonic: 'A',
         action: () =>
           openAndTogglePlugin(
             'plugin_ai_spec_generator',
             'AI Specification & Component Generator'
           ),
-      },
-      {
-        label: 'Visual Report Builder...',
-        action: () => onNewReportVisual?.(),
-      },
-      {
-        label: 'Import Component Wizard...',
-        action: () => onOpenAddPluginModal?.(),
         divider: true,
       },
       {
         label: 'Database Management UI',
+        mnemonic: 'D',
         action: () => openAndTogglePlugin('plugin_database_management', 'Database Management'),
       },
       {
         label: 'Components Manager UI',
+        mnemonic: 'C',
         action: () => openAndTogglePlugin('plugin_manager', 'Components Manager'),
       },
       {
         label: 'Spreadsheet Studio UI',
+        mnemonic: 'S',
         action: () => openAndTogglePlugin('plugin_spreadsheet_studio', 'Spreadsheet Studio'),
       },
       {
         label: 'Clockie H2 Drives UI',
+        mnemonic: 'H',
         action: () => openAndTogglePlugin('plugin_clockie_h2', 'Clockie H2 Drives'),
       },
       {
         label: 'Local Storage & Persistence UI',
+        mnemonic: 'L',
         action: () => openAndTogglePlugin('plugin_local_storage', 'Local Storage & Persistence'),
       },
       {
         label: 'Startup Debugging & Benchmarks UI',
+        mnemonic: 'B',
         action: () => openAndTogglePlugin('plugin_debugging', 'Debugging & Diagnostics'),
       },
       {
         label: 'Application Settings UI',
+        mnemonic: 'P',
         action: () => openAndTogglePlugin('plugin_settings', 'Settings & Workspace Preferences'),
       },
       {
         label: 'Keyboard Shortcuts UI',
+        mnemonic: 'K',
         action: () => handleOpenShortcutsComponent('system'),
       },
     ],
     Help: [
       {
         label: 'Help & System Guide',
+        mnemonic: 'H',
         action: () => openAndTogglePlugin('plugin_help', 'Help & System Guide'),
       },
       {
         label: 'Keyboard Shortcuts Reference',
+        mnemonic: 'K',
         shortcut: getMenuShortcut('view.shortcuts.system'),
         action: () => handleOpenShortcutsComponent('system'),
         divider: true,
       },
       {
         label: 'About',
+        mnemonic: 'A',
         shortcut: getMenuShortcut('help.about'),
         action: () => setShowAboutModal(true),
       },
     ],
   };
 
+  // Sync latest menu definitions into ref for keyboard menu navigation
+  menuDefinitionsRef.current = menuDefinitions;
+
   const renderMenuDropdown = (mKey: MenuKey) => {
     const items = menuDefinitions[mKey] || [];
     return (
       <div
+        role="menu"
         className={`absolute left-0 top-full mt-1 min-w-[248px] rounded-lg shadow-2xl py-1.5 z-50 select-text border backdrop-blur-md ${
           isDark
             ? 'bg-[#252526] border-[#454545] text-slate-200'
@@ -3494,46 +3775,65 @@ export default function ${componentName}({ gawContext }: PluginProps) {
           const subKey = `${mKey}:${idx}`;
           const hasChildren = Boolean(item.children && item.children.length > 0);
           const isSubOpen = openSubmenuKey === subKey;
+          const isItemFocused = !item.disabled && (focusedMenuIndex === idx || isSubOpen);
 
           return (
             <React.Fragment key={subKey}>
               <div
                 className="relative"
-                onMouseEnter={() => setOpenSubmenuKey(hasChildren ? subKey : null)}
+                onMouseEnter={() => {
+                  if (!item.disabled) {
+                    setFocusedMenuIndex(idx);
+                  }
+                  setOpenSubmenuKey(hasChildren && !item.disabled ? subKey : null);
+                  setFocusedSubmenuIndex(-1);
+                }}
               >
                 <button
                   type="button"
+                  role="menuitem"
                   disabled={item.disabled}
                   onClick={() => {
                     if (item.disabled) return;
                     if (hasChildren) {
+                      setFocusedMenuIndex(idx);
                       setOpenSubmenuKey((prev) => (prev === subKey ? null : subKey));
+                      setFocusedSubmenuIndex(
+                        item.children ? findFirstEnabledIndex(item.children) : -1
+                      );
                       return;
                     }
-                    setActiveMenu(null);
-                    setOpenSubmenuKey(null);
+                    closeAllMenus();
                     item.action?.();
                   }}
                   className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition ${
                     item.disabled
                       ? 'opacity-40 cursor-not-allowed'
                       : isDark
-                      ? isSubOpen
-                        ? 'bg-[#094771] text-white'
+                      ? isItemFocused
+                        ? 'bg-[#094771] text-white cursor-pointer'
                         : 'hover:bg-[#094771] hover:text-white cursor-pointer'
-                      : isSubOpen
-                      ? 'bg-[#e8f0fe] text-blue-900'
+                      : isItemFocused
+                      ? 'bg-[#e8f0fe] text-blue-900 cursor-pointer'
                       : 'hover:bg-[#e8f0fe] hover:text-blue-900 cursor-pointer'
                   }`}
                 >
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate">
+                    {renderMnemonicLabel(item.label, item.mnemonic)}
+                  </span>
                   {hasChildren ? (
                     <ChevronRight className="w-3.5 h-3.5 ml-4 opacity-75 flex-shrink-0" />
                   ) : (
                     item.shortcut && (
                       <span
                         className={`text-[10px] font-mono ml-5 whitespace-nowrap flex-shrink-0 ${
-                          isDark ? 'text-slate-400' : 'text-slate-500'
+                          isItemFocused
+                            ? isDark
+                              ? 'text-blue-100'
+                              : 'text-blue-700'
+                            : isDark
+                            ? 'text-slate-400'
+                            : 'text-slate-500'
                         }`}
                       >
                         {item.shortcut}
@@ -3545,51 +3845,70 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                 {/* Flyout Submenu (e.g. File -> New, File -> Open Drive, View -> Shortcuts) */}
                 {hasChildren && isSubOpen && item.children && (
                   <div
+                    role="menu"
                     className={`absolute left-full top-0 ml-0.5 min-w-[235px] rounded-lg shadow-2xl py-1.5 z-50 select-text border backdrop-blur-md ${
                       isDark
                         ? 'bg-[#252526] border-[#454545] text-slate-200'
                         : 'bg-white border-[#d4d4d4] text-slate-800'
                     }`}
                   >
-                    {item.children.map((child, cIdx) => (
-                      <React.Fragment key={`${subKey}:${cIdx}`}>
-                        <button
-                          type="button"
-                          disabled={child.disabled}
-                          onClick={() => {
-                            if (child.disabled) return;
-                            setActiveMenu(null);
-                            setOpenSubmenuKey(null);
-                            child.action?.();
-                          }}
-                          className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition ${
-                            child.disabled
-                              ? 'opacity-40 cursor-not-allowed'
-                              : isDark
-                              ? 'hover:bg-[#094771] hover:text-white cursor-pointer'
-                              : 'hover:bg-[#e8f0fe] hover:text-blue-900 cursor-pointer'
-                          }`}
-                        >
-                          <span className="truncate">{child.label}</span>
-                          {child.shortcut && (
-                            <span
-                              className={`text-[10px] font-mono ml-5 whitespace-nowrap flex-shrink-0 ${
-                                isDark ? 'text-slate-400' : 'text-slate-500'
-                              }`}
-                            >
-                              {child.shortcut}
-                            </span>
-                          )}
-                        </button>
-                        {child.divider && (
-                          <div
-                            className={`my-1 border-t ${
-                              isDark ? 'border-[#3c3c3c]' : 'border-[#e5e5e5]'
+                    {item.children.map((child, cIdx) => {
+                      const isChildFocused = !child.disabled && focusedSubmenuIndex === cIdx;
+                      return (
+                        <React.Fragment key={`${subKey}:${cIdx}`}>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={child.disabled}
+                            onMouseEnter={() => {
+                              if (!child.disabled) setFocusedSubmenuIndex(cIdx);
+                            }}
+                            onClick={() => {
+                              if (child.disabled) return;
+                              closeAllMenus();
+                              child.action?.();
+                            }}
+                            className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition ${
+                              child.disabled
+                                ? 'opacity-40 cursor-not-allowed'
+                                : isDark
+                                ? isChildFocused
+                                  ? 'bg-[#094771] text-white cursor-pointer'
+                                  : 'hover:bg-[#094771] hover:text-white cursor-pointer'
+                                : isChildFocused
+                                ? 'bg-[#e8f0fe] text-blue-900 cursor-pointer'
+                                : 'hover:bg-[#e8f0fe] hover:text-blue-900 cursor-pointer'
                             }`}
-                          />
-                        )}
-                      </React.Fragment>
-                    ))}
+                          >
+                            <span className="truncate">
+                              {renderMnemonicLabel(child.label, child.mnemonic)}
+                            </span>
+                            {child.shortcut && (
+                              <span
+                                className={`text-[10px] font-mono ml-5 whitespace-nowrap flex-shrink-0 ${
+                                  isChildFocused
+                                    ? isDark
+                                      ? 'text-blue-100'
+                                      : 'text-blue-700'
+                                    : isDark
+                                    ? 'text-slate-400'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {child.shortcut}
+                              </span>
+                            )}
+                          </button>
+                          {child.divider && (
+                            <div
+                              className={`my-1 border-t ${
+                                isDark ? 'border-[#3c3c3c]' : 'border-[#e5e5e5]'
+                              }`}
+                            />
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -3618,15 +3937,28 @@ export default function ${componentName}({ gawContext }: PluginProps) {
         >
           {/* Left Menus */}
           <div className="flex items-center gap-1.5">
-            <div className="flex items-center gap-0.5 font-medium text-[11px]">
-              {(['File', 'Edit', 'Selection', 'Bridge', 'View', 'Go', 'Run', 'Tools', 'Help'] as MenuKey[]).map((mKey) => (
+            <div className="flex items-center gap-0.5 font-medium text-[11px]" role="menubar">
+              {MENU_ORDER.map((mKey) => (
                 <div key={mKey} className="relative">
                   <button
-                    onClick={() => setActiveMenu((prev) => (prev === mKey ? null : mKey))}
-                    onMouseEnter={() => {
-                      if (activeMenu && activeMenu !== mKey) setActiveMenu(mKey);
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={activeMenu === mKey}
+                    title={`${mKey} (${MENU_SHORTCUTS[mKey]})`}
+                    onClick={() => {
+                      if (activeMenu === mKey) {
+                        closeAllMenus();
+                      } else {
+                        openTopMenu(mKey);
+                      }
                     }}
-                    className={`px-2 py-0.5 rounded transition ${
+                    onMouseEnter={() => {
+                      if (activeMenu && activeMenu !== mKey) {
+                        openTopMenu(mKey);
+                      }
+                    }}
+                    className={`px-2 py-0.5 rounded transition cursor-pointer ${
                       activeMenu === mKey
                         ? isDark
                           ? 'bg-[#3c3c3c] text-white'
@@ -3636,7 +3968,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                         : 'hover:bg-slate-200 text-slate-800'
                     }`}
                   >
-                    {mKey}
+                    {renderMnemonicLabel(mKey, MENU_MNEMONICS[mKey])}
                   </button>
                   {activeMenu === mKey && renderMenuDropdown(mKey)}
                 </div>
@@ -3881,31 +4213,16 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                         <span>components ({allPlugins.length})</span>
                       </div>
                       <div className="flex items-center gap-1">
-                        {onOpenAddPluginModal && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenAddPluginModal();
-                            }}
-                            className={`p-0.5 rounded transition cursor-pointer ${
-                              isDark ? 'hover:bg-slate-700 text-sky-400 hover:text-white' : 'hover:bg-slate-200 text-blue-600 hover:text-black'
-                            }`}
-                            title="Import Component Wizard (Local File, Folder, or Clockie H2 Drives)"
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                          </button>
-                        )}
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleAddNewPlugin();
+                            handleOpenNewComponent();
                           }}
                           className={`p-0.5 rounded transition cursor-pointer ${
                             isDark ? 'hover:bg-slate-700 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-600 hover:text-black'
                           }`}
-                          title="Add New Component (.tsx)"
+                          title="New / Import Component (Alt+N C)"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
@@ -3931,12 +4248,12 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleAddNewPlugin();
+                                handleOpenNewComponent();
                               }}
-                              className={`p-0.5 rounded transition ${
+                              className={`p-0.5 rounded transition cursor-pointer ${
                                 isDark ? 'hover:bg-slate-700 text-sky-400 hover:text-white' : 'hover:bg-slate-200 text-sky-600 hover:text-black'
                               }`}
-                              title="Add New System Component (.tsx)"
+                              title="New / Import Component (Alt+N C)"
                             >
                               <Plus className="w-3 h-3" />
                             </button>
@@ -3997,12 +4314,12 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleAddNewPlugin();
+                                handleOpenNewComponent();
                               }}
-                              className={`p-0.5 rounded transition ${
+                              className={`p-0.5 rounded transition cursor-pointer ${
                                 isDark ? 'hover:bg-slate-700 text-emerald-400 hover:text-white' : 'hover:bg-emerald-100 text-emerald-600 hover:text-black'
                               }`}
-                              title="Add New User Component (.tsx)"
+                              title="New / Import Component (Alt+N C)"
                             >
                               <Plus className="w-3 h-3" />
                             </button>
@@ -4691,21 +5008,6 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                         <span>reports ({allReports.length})</span>
                       </div>
                       <div className="flex items-center gap-1">
-                        {onNewReportVisual && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onNewReportVisual();
-                            }}
-                            className={`p-0.5 rounded transition cursor-pointer ${
-                              isDark ? 'hover:bg-slate-700 text-emerald-400 hover:text-white' : 'hover:bg-emerald-100 text-emerald-600 hover:text-black'
-                            }`}
-                            title="New Visual Report (Report Builder)"
-                          >
-                            <Wand2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -4715,7 +5017,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                           className={`p-0.5 rounded transition cursor-pointer ${
                             isDark ? 'hover:bg-slate-700 text-emerald-400 hover:text-white' : 'hover:bg-emerald-100 text-emerald-600 hover:text-black'
                           }`}
-                          title="Add New Report (.json)"
+                          title="New Report (.json) (Alt+N R)"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
@@ -5219,24 +5521,13 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                         <span>Report Display: {currentReportObj.name}</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        {onEditReportVisual && (
-                          <button
-                            type="button"
-                            onClick={() => onEditReportVisual(currentReportObj!)}
-                            className="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer"
-                            title="Customize report visually in Report Builder"
-                          >
-                            <Wand2 className="w-3.5 h-3.5" />
-                            <span>Visual Builder</span>
-                          </button>
-                        )}
                         <button
                           type="button"
                           onClick={handleToggleViewInIDE}
                           className={`px-2.5 py-1 rounded text-xs font-semibold border transition cursor-pointer ${
                             isDark ? 'bg-slate-800 border-slate-700 text-blue-300 hover:bg-slate-700 hover:text-white' : 'bg-slate-100 border-slate-300 text-blue-700 hover:bg-slate-200'
                           }`}
-                          title="Toggle View (ctrl+shift+K)"
+                          title="Toggle View (Ctrl+Shift+K)"
                         >
                           Switch to Report JSON Code (Ctrl+Shift+K)
                         </button>
@@ -5246,7 +5537,6 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                       <ReportViewer
                         report={currentReportObj}
                         theme={theme}
-                        onEdit={onEditReportVisual ? () => onEditReportVisual(currentReportObj!) : undefined}
                         onBack={handleToggleViewInIDE}
                       />
                     </div>
@@ -5753,7 +6043,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.25 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.26 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)

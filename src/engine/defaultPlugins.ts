@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.25
+                      v1.26
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -2905,11 +2905,12 @@ export default function HelpPlugin({ gaw }) {
 
               <div className="grid grid-cols-1 @[450px]:grid-cols-2 gap-2.5 pt-3 text-xs cq-stack">
                 {[
+                  ['Alt+F / E / S / B / V / G / R / L / H', 'Open Main Menu (then Arrows / Enter / follow-on key)'],
                   ['Alt+N C / Q / T / V / R', 'New Component, Query, Table, View, or Report'],
                   ['Alt+T N / C / A / U', 'New Tab, Close Tab, Close All, Undo Close Tab'],
                   ['Alt+O O', 'Open File & Workspace Manager'],
                   ['Alt+O P / G / D / L', 'Open Drive (pCloud, Google Drive, Dropbox, Local)'],
-                  ['Ctrl+S / Alt+S', 'Save Active Tab'],
+                  ['Ctrl+S', 'Save Active Tab'],
                   ['Alt+Shift+S / Alt+A', 'Save As… / Save All Tabs'],
                   ['Alt+E I / Alt+E P', 'Invert Selection / Preferences'],
                   ['Alt+B I', 'Bridge: Show Interactions Log'],
@@ -7461,6 +7462,992 @@ export default function ShortcutsPlugin({ gaw }) {
             <span>
               Two-step chords (e.g. <code className="font-mono">Alt+N C</code>): press and release the first combo, then press the second key within 1.5s.
             </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+`;
+
+export const DEFAULT_NEW_COMPONENT_PLUGIN_CODE = `/**
+ * Official Documentation:
+ * - React Hooks (useState, useEffect, useCallback, useRef): https://react.dev/reference/react
+ * - FileReader API (MDN): https://developer.mozilla.org/en-US/docs/Web/API/FileReader
+ * - Lucide React Icons: https://lucide.dev/guide/packages/lucide-react
+ */
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  FilePlus,
+  FileCode,
+  Cloud,
+  HardDrive,
+  Folder,
+  Upload,
+  CheckCircle2,
+  AlertCircle,
+  ArrowRight,
+  ArrowUp,
+  RefreshCw,
+  ChevronRight,
+  Plug,
+} from 'lucide-react';
+
+const PROVIDERS = [
+  { id: 'pcloud', label: 'pCloud' },
+  { id: 'gdrive', label: 'Google Drive' },
+  { id: 'dropbox', label: 'Dropbox' },
+  { id: 'local', label: 'Local Drive' },
+];
+
+function formatProviderName(prov) {
+  const found = PROVIDERS.find((p) => p.id === prov);
+  return found ? found.label : String(prov || 'Clockie H2');
+}
+
+function isFolderNode(node) {
+  if (!node) return false;
+  return (
+    node.type === 'folder' ||
+    node.type === 'directory' ||
+    node.itemType === 'folder' ||
+    node.isFolder === true
+  );
+}
+
+export default function NewComponentPlugin({ gaw }) {
+  const [activeTab, setActiveTab] = useState('blank');
+
+  // Theme synchronization (Light & Dark Mode)
+  const [currentTheme, setCurrentTheme] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const stored = localStorage.getItem('gaw_theme');
+      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+    }
+    return gaw.theme || 'vs-dark';
+  });
+
+  useEffect(() => {
+    const unsub = gaw.eventBus?.on('theme_changed', (th) => {
+      if (th === 'vs-light' || th === 'vs-dark') setCurrentTheme(th);
+    });
+    return () => { if (unsub) unsub(); };
+  }, [gaw.eventBus]);
+
+  const isDark = currentTheme === 'vs-dark';
+
+  // Blank Component Form State
+  const [blankName, setBlankName] = useState('');
+  const [blankCategory, setBlankCategory] = useState('Custom');
+  const [blankDescription, setBlankDescription] = useState('Custom dynamic TSX component');
+  const [blankTargetArea, setBlankTargetArea] = useState('middle');
+
+  // Local File Import State
+  const [localFileContent, setLocalFileContent] = useState('');
+  const [localFileName, setLocalFileName] = useState('');
+  const [localName, setLocalName] = useState('');
+  const [localCategory, setLocalCategory] = useState('Custom');
+  const [localDescription, setLocalDescription] = useState('Imported local TSX component');
+  const [localTargetArea, setLocalTargetArea] = useState('middle');
+  const [formError, setFormError] = useState('');
+  const fileInputRef = useRef(null);
+
+  // Clockie H2 Bridge State (supports nested folders via pathStack + baseFolderId)
+  const [bridgeState, setBridgeState] = useState(() =>
+    gaw.bridge ? gaw.bridge.getState() : { status: 'disconnected', drives: {} }
+  );
+  const [selectedProvider, setSelectedProvider] = useState('pcloud');
+  const [currentPath, setCurrentPath] = useState('');
+  const [currentFolderId, setCurrentFolderId] = useState(undefined);
+  const [pathStack, setPathStack] = useState([]);
+  const [entries, setEntries] = useState([]);
+  const [showAllFiles, setShowAllFiles] = useState(false);
+  const [h2Loading, setH2Loading] = useState(false);
+  const [h2Error, setH2Error] = useState('');
+  const [importingPath, setImportingPath] = useState(null);
+
+  useEffect(() => {
+    if (!gaw.bridge) return;
+    const unsub = gaw.bridge.subscribe((st) => setBridgeState(st));
+    return unsub;
+  }, [gaw.bridge]);
+
+  const isConnected = bridgeState?.status === 'connected';
+
+  // Auto-select first connected drive once Clockie H2 connects
+  useEffect(() => {
+    if (!isConnected) return;
+    const drives = bridgeState.drives || {};
+    if (!drives[selectedProvider]?.connected) {
+      const firstReady = PROVIDERS.find((p) => drives[p.id]?.connected);
+      if (firstReady) {
+        setSelectedProvider(firstReady.id);
+        setCurrentPath('');
+        setCurrentFolderId(undefined);
+        setPathStack([]);
+      }
+    }
+  }, [isConnected, bridgeState.drives, selectedProvider]);
+
+  // Browse folder contents via Clockie H2 v1.6 (handles both 'folder' and 'directory' types)
+  const loadH2Folder = useCallback(async (provider, basePath, baseFolderId) => {
+    if (!isConnected || !gaw.bridge) return;
+    setH2Loading(true);
+    setH2Error('');
+    try {
+      const res = await gaw.bridge.listFolder({
+        provider,
+        driveRoot: true,
+        basePath: basePath || '',
+        baseFolderId: baseFolderId || undefined,
+        maxDepth: 1,
+      });
+
+      const rawNodes = Array.isArray(res?.nodes)
+        ? res.nodes
+        : Array.isArray(res?.tree?.children)
+        ? res.tree.children
+        : Array.isArray(res?.children)
+        ? res.children
+        : Array.isArray(res?.entries)
+        ? res.entries
+        : [];
+
+      const sorted = [...rawNodes].sort((a, b) => {
+        const aDir = isFolderNode(a);
+        const bDir = isFolderNode(b);
+        if (aDir !== bDir) return aDir ? -1 : 1;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+
+      setEntries(sorted);
+    } catch (err) {
+      setEntries([]);
+      setH2Error(err?.message || 'Failed to browse Clockie H2 folder.');
+    } finally {
+      setH2Loading(false);
+    }
+  }, [isConnected, gaw.bridge]);
+
+  useEffect(() => {
+    if (activeTab === 'h2' && isConnected && bridgeState.drives?.[selectedProvider]?.connected) {
+      loadH2Folder(selectedProvider, currentPath, currentFolderId);
+    }
+  }, [activeTab, isConnected, bridgeState.drives, selectedProvider, currentPath, currentFolderId, loadH2Folder]);
+
+  const handleSelectProvider = (provId) => {
+    setSelectedProvider(provId);
+    setCurrentPath('');
+    setCurrentFolderId(undefined);
+    setPathStack([]);
+    setH2Error('');
+  };
+
+  const handleEnterFolder = (node) => {
+    const nextPath = node.relativePath || (currentPath ? currentPath + '/' + node.name : node.name);
+    setPathStack((prev) => [...prev, { path: currentPath, folderId: currentFolderId, label: node.name }]);
+    setCurrentPath(nextPath);
+    setCurrentFolderId(node.folderId || node.id || undefined);
+  };
+
+  const handleGoUp = () => {
+    if (pathStack.length === 0) return;
+    const prevItem = pathStack[pathStack.length - 1];
+    setPathStack((prev) => prev.slice(0, -1));
+    setCurrentPath(prevItem.path || '');
+    setCurrentFolderId(prevItem.folderId);
+  };
+
+  const handleGoRoot = () => {
+    setPathStack([]);
+    setCurrentPath('');
+    setCurrentFolderId(undefined);
+  };
+
+  // Persist a component into SQLite and open it directly in Monaco IDE (or App Mode view)
+  const saveAndOpenComponent = (pluginRecord) => {
+    gaw.plugins.importPlugin(pluginRecord);
+    gaw.toast?.success?.('Component "' + pluginRecord.name + '" added to workspace.');
+    if (gaw.mode === 'ide' && gaw.plugins?.openInIDE) {
+      gaw.plugins.openInIDE(pluginRecord.id, pluginRecord.name);
+    } else if (gaw.navigation?.openPlugin) {
+      gaw.navigation.openPlugin(pluginRecord.id);
+    }
+  };
+
+  // Tab 1: Create Blank Component
+  const handleCreateBlank = (e) => {
+    if (e) e.preventDefault();
+    setFormError('');
+
+    const existingNames = (gaw.plugins?.getAll?.() || []).map((p) => p.name);
+    let finalName = blankName.trim();
+    if (!finalName) {
+      finalName = 'New Component';
+      let counter = 1;
+      while (existingNames.includes(finalName)) {
+        counter += 1;
+        finalName = 'New Component ' + counter;
+      }
+    }
+
+    const safeFnName = (finalName.replace(/[^a-zA-Z0-9]/g, '') || 'CustomComponent').replace(/^[0-9]/, 'C$&');
+    const cleanId = 'plugin_' + finalName.toLowerCase().replace(/[^a-z0-9]+/g, '_') + '_' + Date.now();
+    const now = new Date().toISOString();
+
+    const starterCode = [
+      '/**',
+      ' * Official Documentation:',
+      ' * - React Hooks (useState, useEffect): https://react.dev/reference/react',
+      ' * - Lucide React Icons: https://lucide.dev/guide/packages/lucide-react',
+      ' */',
+      "import React, { useState, useEffect } from 'react';",
+      "import { Sparkles, RefreshCw, Database } from 'lucide-react';",
+      '',
+      'export default function ' + safeFnName + '({ gaw }) {',
+      '  const [tables, setTables] = useState([]);',
+      '  const [currentTheme, setCurrentTheme] = useState(() => gaw.theme || "vs-dark");',
+      '',
+      '  useEffect(() => {',
+      "    const unsub = gaw.eventBus?.on('theme_changed', (th) => {",
+      "      if (th === 'vs-light' || th === 'vs-dark') setCurrentTheme(th);",
+      '    });',
+      '    return () => { if (unsub) unsub(); };',
+      '  }, [gaw.eventBus]);',
+      '',
+      "  const isDark = currentTheme === 'vs-dark';",
+      '',
+      '  const loadData = () => {',
+      '    try {',
+      '      setTables(gaw.db.getTables());',
+      '    } catch (err) {',
+      "      gaw.toast.error('Query failed: ' + err.message);",
+      '    }',
+      '  };',
+      '',
+      '  useEffect(() => {',
+      '    loadData();',
+      '  }, []);',
+      '',
+      '  return (',
+      "    <div className={'w-full h-full p-6 overflow-y-auto select-text ' + (isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900')}>",
+      '      <div className="max-w-4xl mx-auto space-y-5">',
+      "        <div className={'flex items-center justify-between pb-4 border-b ' + (isDark ? 'border-slate-800' : 'border-slate-200')}>",
+      '          <div>',
+      '            <h1 className="text-lg font-bold flex items-center gap-2">',
+      '              <Sparkles className="w-5 h-5 text-blue-500" />',
+      '              <span>' + finalName + '</span>',
+      '            </h1>',
+      "            <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>",
+      '              ' + (blankDescription.trim() || 'Dynamic TSX component running against embedded SQLite and Clockie H2.'),
+      '            </p>',
+      '          </div>',
+      '          <button',
+      '            type="button"',
+      '            onClick={loadData}',
+      '            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow transition cursor-pointer"',
+      '          >',
+      '            <RefreshCw className="w-3.5 h-3.5" />',
+      '            <span>Refresh</span>',
+      '          </button>',
+      '        </div>',
+      '',
+      "        <div className={'p-4 rounded-xl border text-xs space-y-2 ' + (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')}>",
+      '          <div className="flex items-center gap-2 font-semibold">',
+      '            <Database className="w-4 h-4 text-emerald-500" />',
+      '            <span>Active Database Tables ({tables.length})</span>',
+      '          </div>',
+      "          <p className={'font-mono ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>",
+      "            {tables.join(', ') || 'No tables found yet.'}",
+      '          </p>',
+      '        </div>',
+      '      </div>',
+      '    </div>',
+      '  );',
+      '}',
+      '',
+    ].join('\n');
+
+    saveAndOpenComponent({
+      id: cleanId,
+      name: finalName,
+      version: '1.0.0',
+      enabled: 1,
+      icon: 'Boxes',
+      menu_category: blankCategory,
+      route: '/' + finalName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      description: blankDescription.trim() || 'Custom dynamic TSX component',
+      code: starterCode,
+      target_area: blankTargetArea,
+      created_at: now,
+      updated_at: now,
+    });
+  };
+
+  // Tab 2: Import Component from Clockie H2 Drives
+  const handleImportH2File = async (node) => {
+    const relPath = node.relativePath || (currentPath ? currentPath + '/' + node.name : node.name);
+    setImportingPath(relPath);
+    setH2Error('');
+    try {
+      const res = await gaw.bridge.readFile({
+        provider: node.provider || selectedProvider,
+        driveRoot: true,
+        relativePath: relPath,
+        fileId: node.fileId || node.id,
+        encoding: 'utf-8',
+      });
+      const code = res?.content || '';
+      const cleanName = String(node.name || 'Imported Component')
+        .replace(/\.(tsx|ts|jsx|js)$/i, '')
+        .replace(/[_-]+/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+
+      const pluginId =
+        'plugin_h2_' +
+        String(node.name || 'component')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_') +
+        '_' +
+        Date.now();
+      const now = new Date().toISOString();
+
+      saveAndOpenComponent({
+        id: pluginId,
+        name: cleanName,
+        version: '1.0.0',
+        enabled: 1,
+        icon: 'Cloud',
+        menu_category: formatProviderName(node.provider || selectedProvider),
+        route: '/' + cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        description:
+          'Imported via Clockie H2 (' +
+          formatProviderName(node.provider || selectedProvider) +
+          '): ' +
+          relPath,
+        code,
+        target_area: 'middle',
+        created_at: now,
+        updated_at: now,
+      });
+    } catch (err) {
+      setH2Error('Failed to import from Clockie H2: ' + (err?.message || String(err)));
+    } finally {
+      setImportingPath(null);
+    }
+  };
+
+  // Tab 3: Local File Picker
+  const handleLocalFileChange = (e) => {
+    setFormError('');
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setLocalFileName(file.name);
+    const derivedName = file.name
+      .replace(/\.(tsx|ts|jsx|js)$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    setLocalName(derivedName);
+
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      setLocalFileContent(String(ev.target?.result || ''));
+    };
+    reader.onerror = () => {
+      setFormError('Failed to read the selected local file.');
+    };
+    reader.readAsText(file);
+  };
+
+  const handleInstallLocal = (e) => {
+    if (e) e.preventDefault();
+    setFormError('');
+    if (!localFileContent) {
+      setFormError('Please select a .tsx, .ts, .jsx, or .js file first.');
+      return;
+    }
+    const finalName = localName.trim();
+    if (!finalName) {
+      setFormError('Please enter a component name.');
+      return;
+    }
+
+    const pluginId = 'plugin_' + finalName.toLowerCase().replace(/[^a-z0-9]+/g, '_') + '_' + Date.now();
+    const now = new Date().toISOString();
+
+    saveAndOpenComponent({
+      id: pluginId,
+      name: finalName,
+      version: '1.0.0',
+      enabled: 1,
+      icon: 'Boxes',
+      menu_category: localCategory,
+      route: '/' + finalName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      description: localDescription.trim() || 'Imported local TSX component',
+      code: localFileContent,
+      target_area: localTargetArea,
+      created_at: now,
+      updated_at: now,
+    });
+  };
+
+  const visibleEntries = entries.filter((node) => {
+    if (isFolderNode(node)) return true;
+    if (showAllFiles) return true;
+    return /\.(tsx|ts|jsx|js)$/i.test(String(node.name || ''));
+  });
+
+  const hiddenOtherFileCount = entries.length - visibleEntries.length;
+
+  return (
+    <div
+      className={'w-full h-full p-4 md:p-8 overflow-y-auto select-text font-sans text-xs ' + (
+        isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
+      )}
+    >
+      <div className="max-w-4xl mx-auto space-y-5">
+        {/* Header Card */}
+        <div
+          className={'p-5 rounded-2xl border shadow-lg flex flex-wrap items-center justify-between gap-4 ' + (
+            isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          )}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className={'w-11 h-11 rounded-xl border flex items-center justify-center ' + (
+                isDark ? 'bg-blue-950/80 border-blue-700/50 text-blue-400' : 'bg-blue-50 border-blue-200 text-blue-600'
+              )}
+            >
+              <FilePlus className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className={'text-base font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>
+                New Component
+              </h1>
+              <p className={'text-[11px] mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                Create a new blank TSX component in the IDE or import an existing component from Clockie H2 cloud drives or your computer.
+              </p>
+            </div>
+          </div>
+
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/25">
+            System Component
+          </span>
+        </div>
+
+        {/* Main Card */}
+        <div
+          className={'rounded-2xl border shadow-xl overflow-hidden ' + (
+            isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          )}
+        >
+          {/* Mode Tabs */}
+          <div
+            className={'px-5 pt-4 pb-3 border-b flex flex-wrap items-center gap-2 ' + (
+              isDark ? 'border-slate-800 bg-slate-950/50' : 'border-slate-200 bg-slate-50/70'
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => { setFormError(''); setActiveTab('blank'); }}
+              className={'flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ' + (
+                activeTab === 'blank'
+                  ? 'bg-blue-600 text-white border-blue-500 shadow-xs'
+                  : isDark
+                  ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+              )}
+            >
+              <FileCode className="w-3.5 h-3.5" />
+              <span>New Blank Component</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setFormError(''); setActiveTab('h2'); }}
+              className={'flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ' + (
+                activeTab === 'h2'
+                  ? 'bg-blue-600 text-white border-blue-500 shadow-xs'
+                  : isDark
+                  ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+              )}
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Import from Clockie H2 Drives</span>
+              <span className={'w-2 h-2 rounded-full ' + (isConnected ? 'bg-emerald-400' : 'bg-red-400')} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setFormError(''); setActiveTab('local'); }}
+              className={'flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ' + (
+                activeTab === 'local'
+                  ? 'bg-blue-600 text-white border-blue-500 shadow-xs'
+                  : isDark
+                  ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+              )}
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              <span>Import from Local File</span>
+            </button>
+          </div>
+
+          <div className="p-5 space-y-4">
+            {formError && (
+              <div
+                className={'p-3 rounded-xl border text-xs flex items-center gap-2 ' + (
+                  isDark ? 'bg-red-950/40 border-red-700/50 text-red-200' : 'bg-red-50 border-red-200 text-red-800'
+                )}
+              >
+                <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0" />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            {/* TAB 1: NEW BLANK COMPONENT */}
+            {activeTab === 'blank' && (
+              <form onSubmit={handleCreateBlank} className="space-y-4">
+                <div>
+                  <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                    Component Name
+                  </label>
+                  <input
+                    type="text"
+                    value={blankName}
+                    onChange={(e) => setBlankName(e.target.value)}
+                    placeholder="e.g. Customer Summary Dashboard (leave empty for auto-naming)"
+                    className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
+                      isDark
+                        ? 'bg-slate-950 border-slate-700 text-white placeholder-slate-500'
+                        : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                    )}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                      Category
+                    </label>
+                    <select
+                      value={blankCategory}
+                      onChange={(e) => setBlankCategory(e.target.value)}
+                      className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
+                        isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                      )}
+                    >
+                      <option value="Custom">Custom</option>
+                      <option value="Commercial">Commercial</option>
+                      <option value="Logistics">Logistics</option>
+                      <option value="Analytics">Analytics</option>
+                      <option value="Finance">Finance</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                      App Mode Layout Area
+                    </label>
+                    <select
+                      value={blankTargetArea}
+                      onChange={(e) => setBlankTargetArea(e.target.value)}
+                      className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
+                        isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                      )}
+                    >
+                      <option value="middle">Middle (Main Workspace)</option>
+                      <option value="top">Top Bar</option>
+                      <option value="left">Left Sidebar</option>
+                      <option value="right">Right Panel</option>
+                      <option value="bottom">Bottom Footer</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                    Description
+                  </label>
+                  <input
+                    type="text"
+                    value={blankDescription}
+                    onChange={(e) => setBlankDescription(e.target.value)}
+                    placeholder="Brief description of what this component does..."
+                    className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
+                      isDark
+                        ? 'bg-slate-950 border-slate-700 text-white placeholder-slate-500'
+                        : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                    )}
+                  />
+                </div>
+
+                <div className="pt-1 flex items-center justify-between flex-wrap gap-3">
+                  <span className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                    Creates a starter TSX component stored in SQLite and opens it straight in the editor.
+                  </span>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow transition flex items-center gap-2 cursor-pointer"
+                  >
+                    <FilePlus className="w-4 h-4" />
+                    <span>Create Blank Component</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* TAB 2: IMPORT FROM CLOCKIE H2 DRIVES */}
+            {activeTab === 'h2' && (
+              <div className="space-y-4">
+                {!isConnected ? (
+                  <div
+                    className={'text-center py-8 px-4 rounded-xl border border-dashed space-y-3 ' + (
+                      isDark ? 'border-slate-700 bg-slate-950/60' : 'border-slate-300 bg-slate-50'
+                    )}
+                  >
+                    <Cloud className="w-10 h-10 mx-auto text-blue-500/80" />
+                    <p className={'font-bold text-sm ' + (isDark ? 'text-white' : 'text-slate-900')}>
+                      Clockie H2 Bridge is not connected
+                    </p>
+                    <p className={'text-xs max-w-md mx-auto ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                      Connect the Clockie H2 extension to browse and import TSX components from pCloud, Google Drive, Dropbox, and Local Drive.
+                    </p>
+                    <div className="flex items-center justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => gaw.bridge?.reconnect?.()}
+                        className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Plug className="w-3.5 h-3.5" />
+                        <span>Reconnect Bridge</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => gaw.navigation?.openPlugin?.('plugin_clockie_h2')}
+                        className={'px-4 py-2 rounded-lg font-semibold text-xs border transition cursor-pointer ' + (
+                          isDark
+                            ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                            : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
+                        )}
+                      >
+                        Open Clockie H2 Drives
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {/* Drive Switcher & Controls */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {PROVIDERS.map((prov) => {
+                          const driveReady = Boolean(bridgeState.drives?.[prov.id]?.connected);
+                          const isSelected = selectedProvider === prov.id;
+                          return (
+                            <button
+                              key={prov.id}
+                              type="button"
+                              disabled={!driveReady}
+                              onClick={() => handleSelectProvider(prov.id)}
+                              className={'px-3 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center gap-1.5 ' + (
+                                isSelected
+                                  ? 'bg-blue-600 text-white border-blue-500 shadow-xs cursor-pointer'
+                                  : driveReady
+                                  ? isDark
+                                    ? 'bg-slate-950 text-slate-200 border-slate-700 hover:bg-slate-800 cursor-pointer'
+                                    : 'bg-slate-100 text-slate-800 border-slate-300 hover:bg-slate-200 cursor-pointer'
+                                  : isDark
+                                  ? 'bg-slate-950/40 text-slate-600 border-slate-800 cursor-not-allowed'
+                                  : 'bg-slate-100/50 text-slate-400 border-slate-200 cursor-not-allowed'
+                              )}
+                            >
+                              {prov.id === 'local' ? <HardDrive className="w-3.5 h-3.5" /> : <Cloud className="w-3.5 h-3.5" />}
+                              <span>{prov.label}</span>
+                              <span className={'w-2 h-2 rounded-full ' + (driveReady ? 'bg-emerald-400' : 'bg-slate-500')} />
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <label className={'flex items-center gap-1.5 text-[11px] cursor-pointer ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
+                          <input
+                            type="checkbox"
+                            checked={showAllFiles}
+                            onChange={(e) => setShowAllFiles(e.target.checked)}
+                            className="rounded accent-blue-600 cursor-pointer"
+                          />
+                          <span>Show all files</span>
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => loadH2Folder(selectedProvider, currentPath, currentFolderId)}
+                          disabled={h2Loading}
+                          className={'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer disabled:opacity-50 ' + (
+                            isDark
+                              ? 'bg-slate-950 border-slate-700 text-sky-300 hover:bg-slate-800'
+                              : 'bg-white border-slate-300 text-blue-700 hover:bg-slate-100'
+                          )}
+                        >
+                          <RefreshCw className={'w-3.5 h-3.5 ' + (h2Loading ? 'animate-spin' : '')} />
+                          <span>Refresh</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Path Bar */}
+                    <div
+                      className={'flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ' + (
+                        isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
+                      )}
+                    >
+                      <div className="flex items-center gap-1.5 font-mono min-w-0">
+                        <button
+                          type="button"
+                          onClick={handleGoRoot}
+                          className="font-semibold text-blue-500 hover:underline cursor-pointer"
+                        >
+                          {formatProviderName(selectedProvider)}
+                        </button>
+                        <ChevronRight className="w-3.5 h-3.5 opacity-50 flex-shrink-0" />
+                        <span className="truncate">{currentPath ? '/' + currentPath : '/ (Drive Root)'}</span>
+                      </div>
+
+                      {pathStack.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleGoUp}
+                          className={'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ' + (
+                            isDark
+                              ? 'bg-blue-600/20 hover:bg-blue-600/30 text-blue-300'
+                              : 'bg-blue-100 hover:bg-blue-200 text-blue-800'
+                          )}
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                          <span>Up One Level</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {h2Error && (
+                      <div
+                        className={'p-3 rounded-xl border text-xs flex items-center gap-2 ' + (
+                          isDark ? 'bg-red-950/40 border-red-700/50 text-red-200' : 'bg-red-50 border-red-200 text-red-800'
+                        )}
+                      >
+                        <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0" />
+                        <span>{h2Error}</span>
+                      </div>
+                    )}
+
+                    {/* Folder & Component File Listing */}
+                    <div
+                      className={'rounded-xl border overflow-hidden ' + (
+                        isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'
+                      )}
+                    >
+                      {h2Loading && visibleEntries.length === 0 ? (
+                        <div className={'py-10 text-center text-xs ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                          Loading {formatProviderName(selectedProvider)}...
+                        </div>
+                      ) : visibleEntries.length === 0 ? (
+                        <div className={'py-10 text-center text-xs space-y-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                          <p>No folders or .tsx/.ts/.jsx/.js component files found in this folder.</p>
+                          {hiddenOtherFileCount > 0 && (
+                            <p className="text-[11px] opacity-80">
+                              ({hiddenOtherFileCount} other file{hiddenOtherFileCount === 1 ? '' : 's'} hidden — tick "Show all files" above to inspect.)
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className={'divide-y max-h-96 overflow-y-auto ' + (isDark ? 'divide-slate-800' : 'divide-slate-200')}>
+                          {visibleEntries.map((item) => {
+                            const dir = isFolderNode(item);
+                            const relPath = item.relativePath || (currentPath ? currentPath + '/' + item.name : item.name);
+                            const isComponentFile = /\.(tsx|ts|jsx|js)$/i.test(String(item.name || ''));
+                            const isImportingThis = importingPath === relPath;
+
+                            return (
+                              <div
+                                key={item.fileId || item.folderId || item.id || relPath}
+                                className={'flex items-center justify-between gap-3 px-3.5 py-2.5 transition ' + (
+                                  isDark ? 'hover:bg-slate-900' : 'hover:bg-slate-50'
+                                )}
+                              >
+                                {dir ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEnterFolder(item)}
+                                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                                  >
+                                    <Folder className="w-4 h-4 text-blue-500 flex-shrink-0" />
+                                    <span className={'font-semibold truncate ' + (isDark ? 'text-slate-100' : 'text-slate-900')}>
+                                      {item.name}
+                                    </span>
+                                    <ChevronRight className="w-3.5 h-3.5 opacity-40 ml-auto flex-shrink-0" />
+                                  </button>
+                                ) : (
+                                  <>
+                                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                      <FileCode
+                                        className={'w-4 h-4 flex-shrink-0 ' + (
+                                          isComponentFile ? 'text-emerald-500' : 'text-slate-400'
+                                        )}
+                                      />
+                                      <div className="min-w-0">
+                                        <p className={'font-semibold truncate ' + (isDark ? 'text-slate-100' : 'text-slate-900')}>
+                                          {item.name}
+                                        </p>
+                                        <p className={'text-[10px] font-mono truncate ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                                          {(((item.sizeBytes ?? item.size ?? 0) / 1024)).toFixed(1)} KB • {relPath}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    {isComponentFile && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleImportH2File(item)}
+                                        disabled={Boolean(importingPath)}
+                                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold text-xs shadow transition cursor-pointer flex-shrink-0"
+                                      >
+                                        <span>{isImportingThis ? 'Importing...' : 'Import'}</span>
+                                        <ArrowRight className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 3: IMPORT FROM LOCAL FILE */}
+            {activeTab === 'local' && (
+              <form onSubmit={handleInstallLocal} className="space-y-4">
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  className={'border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition group ' + (
+                    isDark
+                      ? 'border-slate-700 hover:border-blue-500 bg-slate-950/60 hover:bg-slate-950'
+                      : 'border-slate-300 hover:border-blue-500 bg-slate-50 hover:bg-blue-50/40'
+                  )}
+                >
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    accept=".tsx,.ts,.jsx,.js"
+                    onChange={handleLocalFileChange}
+                    className="hidden"
+                  />
+                  <Upload className="w-8 h-8 mx-auto text-blue-500/80 group-hover:text-blue-500 transition mb-2" />
+                  <p className={'font-semibold text-sm ' + (isDark ? 'text-white' : 'text-slate-900')}>
+                    {localFileName || 'Choose a .tsx, .ts, .jsx, or .js component file'}
+                  </p>
+                  <p className={'text-[11px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                    Select any React component source file directly from your computer.
+                  </p>
+                  {localFileContent && (
+                    <div className="mt-2.5 text-emerald-500 text-xs font-mono flex items-center justify-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Loaded {localFileContent.split('\n').length} lines of code</span>
+                    </div>
+                  )}
+                </div>
+
+                {localFileContent && (
+                  <div className="space-y-4">
+                    <div>
+                      <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                        Component Display Name
+                      </label>
+                      <input
+                        type="text"
+                        value={localName}
+                        onChange={(e) => setLocalName(e.target.value)}
+                        placeholder="e.g. Orders Management Desk"
+                        className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 ' + (
+                          isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                        )}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                          Category
+                        </label>
+                        <select
+                          value={localCategory}
+                          onChange={(e) => setLocalCategory(e.target.value)}
+                          className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 ' + (
+                            isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                          )}
+                        >
+                          <option value="Custom">Custom</option>
+                          <option value="Commercial">Commercial</option>
+                          <option value="Logistics">Logistics</option>
+                          <option value="Analytics">Analytics</option>
+                          <option value="Finance">Finance</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                          App Mode Layout Area
+                        </label>
+                        <select
+                          value={localTargetArea}
+                          onChange={(e) => setLocalTargetArea(e.target.value)}
+                          className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 ' + (
+                            isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                          )}
+                        >
+                          <option value="middle">Middle (Main Workspace)</option>
+                          <option value="top">Top Bar</option>
+                          <option value="left">Left Sidebar</option>
+                          <option value="right">Right Panel</option>
+                          <option value="bottom">Bottom Footer</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                        Description
+                      </label>
+                      <input
+                        type="text"
+                        value={localDescription}
+                        onChange={(e) => setLocalDescription(e.target.value)}
+                        placeholder="Brief summary..."
+                        className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 ' + (
+                          isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                        )}
+                      />
+                    </div>
+
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow transition flex items-center gap-2 cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4" />
+                        <span>Import & Open Component</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </form>
+            )}
           </div>
         </div>
       </div>

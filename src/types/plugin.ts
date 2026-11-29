@@ -38,6 +38,7 @@ export const SYSTEM_PLUGIN_IDS = new Set<string>([
   'plugin_footer_status',
   'plugin_settings',
   'plugin_shortcuts',
+  'plugin_new_component',
   'plugin_debugging',
   'plugin_ai_spec_generator',
   'plugin_spreadsheet_studio',
