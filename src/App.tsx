@@ -21,9 +21,14 @@ import { QueryGrid } from './components/QueryGrid';
 import { MultiQueryResultsView } from './components/MultiQueryResultsView';
 import type { TargetTabInfo } from './components/IDE/GAWIDE';
 import {
+  SYSTEM_SHORTCUTS,
+  detectBindingConflicts,
   getEffectiveBindings,
   keyboardEventToStepString,
   loadCustomShortcuts,
+  normalizeBinding,
+  resetCustomShortcuts,
+  saveCustomShortcuts,
   splitBindingSteps,
 } from './components/IDE/ideShortcuts';
 import { PluginHost } from './components/PluginHost';
@@ -1729,6 +1734,28 @@ export default function App() {
           setActiveRoute('file');
           navigateTo('file', 'plugin:plugin_file_manager');
           toastApi.info('Active database closed.');
+        },
+      },
+      shortcuts: {
+        getSystemShortcuts: () => SYSTEM_SHORTCUTS,
+        getCustomOverrides: () => loadCustomShortcuts(),
+        saveCustomOverrides: (next) => {
+          saveCustomShortcuts(next);
+          eventBusApi.emit('ide_shortcuts_changed', next);
+        },
+        resetCustomOverrides: () => {
+          resetCustomShortcuts();
+          eventBusApi.emit('ide_shortcuts_changed', {});
+          toastApi.info('Custom keyboard shortcuts reset to system defaults.');
+        },
+        getEffectiveBindings: (actionId, overrides) =>
+          getEffectiveBindings(actionId, overrides ?? loadCustomShortcuts()),
+        detectConflicts: (overrides) =>
+          detectBindingConflicts(overrides ?? loadCustomShortcuts()),
+        keyboardEventToStepString: (e) => keyboardEventToStepString(e),
+        normalizeBinding: (binding) => normalizeBinding(binding),
+        setRecording: (isRecording) => {
+          eventBusApi.emit('ide_shortcut_recording', isRecording);
         },
       },
     };

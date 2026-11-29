@@ -20,6 +20,11 @@ import {
   H2FileChangedEvent,
   H2FolderChangedEvent,
 } from './storage';
+import type {
+  ShortcutDefinition,
+  ShortcutActionId,
+  CustomShortcutOverrides,
+} from '../components/IDE/ideShortcuts';
 
 export const SYSTEM_PLUGIN_IDS = new Set<string>([
   'plugin_clockie_h2',
@@ -32,6 +37,7 @@ export const SYSTEM_PLUGIN_IDS = new Set<string>([
   'plugin_components_list',
   'plugin_footer_status',
   'plugin_settings',
+  'plugin_shortcuts',
   'plugin_debugging',
   'plugin_ai_spec_generator',
   'plugin_spreadsheet_studio',
@@ -315,6 +321,23 @@ export interface GAWWorkspaceApi {
   setSetting?: (key: string, value: string) => void;
 }
 
+export interface GAWShortcutsApi {
+  getSystemShortcuts: () => ShortcutDefinition[];
+  getCustomOverrides: () => CustomShortcutOverrides;
+  saveCustomOverrides: (next: CustomShortcutOverrides) => void;
+  resetCustomOverrides: () => void;
+  getEffectiveBindings: (
+    actionId: ShortcutActionId,
+    overrides?: CustomShortcutOverrides
+  ) => string[];
+  detectConflicts: (
+    overrides?: CustomShortcutOverrides
+  ) => Array<{ binding: string; actionIds: ShortcutActionId[] }>;
+  keyboardEventToStepString: (e: KeyboardEvent) => string | null;
+  normalizeBinding: (binding: string) => string;
+  setRecording: (isRecording: boolean) => void;
+}
+
 export interface GAWContext {
   db: GAWDatabaseApi;
   toast: GAWToastApi;
@@ -332,6 +355,7 @@ export interface GAWContext {
   bridge: GAWBridgeApi;
   plugins: GAWPluginsApi;
   workspace: GAWWorkspaceApi;
+  shortcuts?: GAWShortcutsApi;
 }
 
 export type GAWPluginComponent = React.ComponentType<{ gaw: GAWContext }>;

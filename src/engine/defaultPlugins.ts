@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.24
+                      v1.25
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -6282,8 +6282,14 @@ export default function FooterStatusPlugin({ gaw }) {
 }
 `;
 
-export const DEFAULT_SETTINGS_PLUGIN_CODE = `import React, { useState, useEffect } from 'react';
-import { Settings, AppWindow, Check, Moon, Sun, Database, PanelLeft, Bug } from 'lucide-react';
+export const DEFAULT_SETTINGS_PLUGIN_CODE = `/**
+ * Official Documentation:
+ * - React Hooks (useState, useEffect): https://react.dev/reference/react
+ * - Monaco Editor Options: https://microsoft.github.io/monaco-editor/docs.html#interfaces/editor.IStandaloneEditorConstructionOptions.html
+ * - Lucide Icons: https://lucide.dev/guide/packages/lucide-react
+ */
+import React, { useState, useEffect } from 'react';
+import { Settings, AppWindow, Check, Moon, Sun, Database, PanelLeft, Bug, Code2, Keyboard, Sliders } from 'lucide-react';
 
 export default function SettingsPlugin({ gaw }) {
   const [appName, setAppName] = useState('');
@@ -6291,6 +6297,37 @@ export default function SettingsPlugin({ gaw }) {
   const [initialPlugin, setInitialPlugin] = useState('main');
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => (gaw.workspace?.isSidebarOpen ? gaw.workspace.isSidebarOpen() : true));
+
+  // Monaco IDE Editor Preferences stored in browser localStorage and synced live with GAWIDE
+  const [editorFontSize, setEditorFontSize] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const parsed = Number(localStorage.getItem('gaw_editor_font_size'));
+      if ([12, 13, 14, 16].includes(parsed)) return parsed;
+    }
+    return 13;
+  });
+
+  const [editorTabSize, setEditorTabSize] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const parsed = Number(localStorage.getItem('gaw_editor_tab_size'));
+      if (parsed === 2 || parsed === 4) return parsed;
+    }
+    return 2;
+  });
+
+  const [formatOnSave, setFormatOnSave] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('gaw_format_on_save') !== 'false';
+    }
+    return true;
+  });
+
+  const [showMinimap, setShowMinimap] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('gaw_editor_minimap') === 'true';
+    }
+    return false;
+  });
 
   const [isDebugEnabled, setIsDebugEnabled] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -6321,10 +6358,20 @@ export default function SettingsPlugin({ gaw }) {
   });
 
   useEffect(() => {
-    const unsub = gaw.eventBus?.on('theme_changed', (th) => {
+    const unsubTheme = gaw.eventBus?.on('theme_changed', (th) => {
       if (th === 'vs-light' || th === 'vs-dark') setCurrentTheme(th);
     });
-    return () => { if (unsub) unsub(); };
+    const unsubPrefs = gaw.eventBus?.on('ide_editor_prefs_changed', (prefs) => {
+      if (!prefs || typeof prefs !== 'object') return;
+      if (typeof prefs.fontSize === 'number') setEditorFontSize(prefs.fontSize);
+      if (typeof prefs.tabSize === 'number') setEditorTabSize(prefs.tabSize);
+      if (typeof prefs.formatOnSave === 'boolean') setFormatOnSave(prefs.formatOnSave);
+      if (typeof prefs.showMinimap === 'boolean') setShowMinimap(prefs.showMinimap);
+    });
+    return () => {
+      if (unsubTheme) unsubTheme();
+      if (unsubPrefs) unsubPrefs();
+    };
   }, [gaw.eventBus]);
 
   const isDark = currentTheme === 'vs-dark';
@@ -6386,6 +6433,41 @@ export default function SettingsPlugin({ gaw }) {
     }
   };
 
+  // Persist Monaco editor preferences and broadcast live updates to GAWIDE
+  const updateEditorPref = (patch) => {
+    const nextFontSize = patch.fontSize !== undefined ? patch.fontSize : editorFontSize;
+    const nextTabSize = patch.tabSize !== undefined ? patch.tabSize : editorTabSize;
+    const nextFormatOnSave = patch.formatOnSave !== undefined ? patch.formatOnSave : formatOnSave;
+    const nextShowMinimap = patch.showMinimap !== undefined ? patch.showMinimap : showMinimap;
+
+    setEditorFontSize(nextFontSize);
+    setEditorTabSize(nextTabSize);
+    setFormatOnSave(nextFormatOnSave);
+    setShowMinimap(nextShowMinimap);
+
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('gaw_editor_font_size', String(nextFontSize));
+      localStorage.setItem('gaw_editor_tab_size', String(nextTabSize));
+      localStorage.setItem('gaw_format_on_save', String(nextFormatOnSave));
+      localStorage.setItem('gaw_editor_minimap', String(nextShowMinimap));
+    }
+
+    gaw.eventBus?.emit('ide_editor_prefs_changed', {
+      fontSize: nextFontSize,
+      tabSize: nextTabSize,
+      formatOnSave: nextFormatOnSave,
+      showMinimap: nextShowMinimap,
+    });
+  };
+
+  const openShortcutsTab = (tabName) => {
+    gaw.shortcutsPendingTab = tabName;
+    gaw.eventBus?.emit('shortcuts_select_tab', tabName);
+    if (gaw.navigation?.openPlugin) {
+      gaw.navigation.openPlugin('plugin_shortcuts');
+    }
+  };
+
   return (
     <div className={'w-full h-full p-4 md:p-8 overflow-y-auto select-text font-sans text-xs ' + (
       isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
@@ -6397,7 +6479,7 @@ export default function SettingsPlugin({ gaw }) {
         )}>
           <div className="flex items-center gap-3">
             <div className={'w-12 h-12 rounded-xl border flex items-center justify-center ' + (
-              isDark ? 'bg-indigo-950/80 border-indigo-700/50 text-indigo-400' : 'bg-indigo-50 border-indigo-200 text-indigo-600'
+              isDark ? 'bg-blue-950/80 border-blue-700/50 text-blue-400' : 'bg-blue-50 border-blue-200 text-blue-600'
             )}>
               <Settings className="w-6 h-6" />
             </div>
@@ -6406,12 +6488,12 @@ export default function SettingsPlugin({ gaw }) {
                 Application & System Settings
               </h1>
               <p className={'text-xs mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                Manage database application parameters (t_gaw_settings) and visual editor appearance settings.
+                Manage SQLite application parameters (t_gaw_settings), Monaco IDE editor preferences, and visual appearance settings.
               </p>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 uppercase">
-            SYSTEM PLUGIN
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/25">
+            System Component
           </span>
         </div>
 
@@ -6441,7 +6523,7 @@ export default function SettingsPlugin({ gaw }) {
                 value={appName}
                 onChange={(e) => setAppName(e.target.value)}
                 placeholder="New App"
-                className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-indigo-500 transition ' + (
+                className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
                   isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
                 )}
               />
@@ -6456,7 +6538,7 @@ export default function SettingsPlugin({ gaw }) {
                 onChange={(e) => setAppDescription(e.target.value)}
                 placeholder="Custom Application Description"
                 rows={2}
-                className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-indigo-500 transition ' + (
+                className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
                   isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
                 )}
               />
@@ -6471,7 +6553,7 @@ export default function SettingsPlugin({ gaw }) {
                 value={initialPlugin}
                 onChange={(e) => setInitialPlugin(e.target.value)}
                 placeholder="main"
-                className={'w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-indigo-500 transition ' + (
+                className={'w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-blue-500 transition ' + (
                   isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
                 )}
               />
@@ -6492,12 +6574,157 @@ export default function SettingsPlugin({ gaw }) {
           </form>
         </div>
 
-        {/* Section 2: Visual Appearance Theme */}
+        {/* Section 2: IDE Editor Preferences (Monaco) */}
         <div className={'p-6 rounded-2xl border shadow-xl space-y-4 ' + (
           isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         )}>
           <div className="flex items-center justify-between border-b pb-3 border-slate-800/40">
-            <h2 className="text-sm font-bold text-indigo-400 tracking-wide">
+            <div className="flex items-center gap-2">
+              <Code2 className="w-4 h-4 text-blue-400" />
+              <h2 className="text-sm font-bold text-blue-400 tracking-wide">
+                IDE Editor Preferences (Monaco)
+              </h2>
+            </div>
+            <span className="text-[10px] font-mono text-slate-400">Browser Local Storage</span>
+          </div>
+
+          <p className={isDark ? 'text-slate-400' : 'text-slate-600'}>
+            Configure typography, indentation, code formatting, and minimap preferences for Monaco code tabs in IDE Mode. Changes apply immediately.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            <div className={'p-3.5 rounded-xl border flex items-center justify-between gap-3 ' + (
+              isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
+            )}>
+              <div>
+                <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
+                  Editor Font Size
+                </div>
+                <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                  Code font size in pixels
+                </div>
+              </div>
+              <select
+                value={editorFontSize}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  updateEditorPref({ fontSize: next });
+                  gaw.toast?.info?.('Editor font size set to ' + next + 'px.');
+                }}
+                className={'rounded-lg px-2.5 py-1.5 text-xs font-mono border focus:outline-none focus:border-blue-500 cursor-pointer ' + (
+                  isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                )}
+              >
+                <option value={12}>12 px</option>
+                <option value={13}>13 px</option>
+                <option value={14}>14 px</option>
+                <option value={16}>16 px</option>
+              </select>
+            </div>
+
+            <div className={'p-3.5 rounded-xl border flex items-center justify-between gap-3 ' + (
+              isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
+            )}>
+              <div>
+                <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
+                  Tab Size (Indentation)
+                </div>
+                <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                  Spaces per indent level
+                </div>
+              </div>
+              <select
+                value={editorTabSize}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  updateEditorPref({ tabSize: next });
+                  gaw.toast?.info?.('Editor tab size set to ' + next + ' spaces.');
+                }}
+                className={'rounded-lg px-2.5 py-1.5 text-xs font-mono border focus:outline-none focus:border-blue-500 cursor-pointer ' + (
+                  isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                )}
+              >
+                <option value={2}>2 spaces</option>
+                <option value={4}>4 spaces</option>
+              </select>
+            </div>
+
+            <label className={'p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ' + (
+              isDark ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700' : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+            )}>
+              <div>
+                <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
+                  Format on Save (Prettier)
+                </div>
+                <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                  Automatically format when saving tabs
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={formatOnSave}
+                onChange={(e) => updateEditorPref({ formatOnSave: e.target.checked })}
+                className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+              />
+            </label>
+
+            <label className={'p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ' + (
+              isDark ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700' : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+            )}>
+              <div>
+                <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
+                  Editor Minimap
+                </div>
+                <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                  Show code overview bar in Monaco
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={showMinimap}
+                onChange={(e) => updateEditorPref({ showMinimap: e.target.checked })}
+                className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+              />
+            </label>
+          </div>
+
+          <div className={'pt-3 border-t flex flex-wrap items-center justify-between gap-2 ' + (
+            isDark ? 'border-slate-800' : 'border-slate-200'
+          )}>
+            <span className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+              Keyboard bindings are managed in the dedicated Keyboard Shortcuts component.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openShortcutsTab('system')}
+                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-[11px] flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Keyboard className="w-3.5 h-3.5" />
+                <span>System shortcuts</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openShortcutsTab('custom')}
+                className={'px-3 py-1.5 rounded-lg border font-semibold text-[11px] flex items-center gap-1.5 transition cursor-pointer ' + (
+                  isDark
+                    ? 'bg-slate-950 border-blue-500/40 text-blue-300 hover:bg-blue-950/40'
+                    : 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100'
+                )}
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Custom shortcuts</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 3: Visual Appearance Theme */}
+        <div className={'p-6 rounded-2xl border shadow-xl space-y-4 ' + (
+          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+        )}>
+          <div className="flex items-center justify-between border-b pb-3 border-slate-800/40">
+            <h2 className="text-sm font-bold text-blue-400 tracking-wide">
               Visual Appearance (Browser Local Storage)
             </h2>
             <span className="text-[10px] font-mono text-slate-400">key: gaw_theme</span>
@@ -6513,13 +6740,13 @@ export default function SettingsPlugin({ gaw }) {
               onClick={() => handleThemeChange('vs-dark')}
               className={'p-4 rounded-xl border font-semibold text-xs transition flex flex-col items-center gap-2 cursor-pointer ' + (
                 currentTheme === 'vs-dark'
-                  ? 'bg-indigo-600 border-indigo-500 text-white shadow-lg ring-2 ring-indigo-400/50'
+                  ? 'bg-blue-600 border-blue-500 text-white shadow-lg ring-2 ring-blue-400/50'
                   : isDark
                   ? 'bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800'
                   : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
               )}
             >
-              <Moon className="w-5 h-5 text-indigo-300" />
+              <Moon className="w-5 h-5 text-sky-300" />
               <span>Dark Mode (vs-dark)</span>
             </button>
 
@@ -6528,19 +6755,19 @@ export default function SettingsPlugin({ gaw }) {
               onClick={() => handleThemeChange('vs-light')}
               className={'p-4 rounded-xl border font-semibold text-xs transition flex flex-col items-center gap-2 cursor-pointer ' + (
                 currentTheme === 'vs-light'
-                  ? 'bg-indigo-600 border-indigo-500 text-white shadow-lg ring-2 ring-indigo-400/50'
+                  ? 'bg-blue-600 border-blue-500 text-white shadow-lg ring-2 ring-blue-400/50'
                   : isDark
                   ? 'bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800'
                   : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
               )}
             >
-              <Sun className="w-5 h-5 text-amber-400" />
+              <Sun className="w-5 h-5 text-sky-400" />
               <span>Light Mode (vs-light)</span>
             </button>
           </div>
         </div>
 
-        {/* Section 3: Workspace Side Navigation Pane */}
+        {/* Section 4: Workspace Side Navigation Pane */}
         <div className={'p-6 rounded-2xl border shadow-xl space-y-4 ' + (
           isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         )}>
@@ -6552,7 +6779,7 @@ export default function SettingsPlugin({ gaw }) {
               </h2>
             </div>
             <span className="text-[10px] font-mono text-slate-400">
-              Shortcut: Shift+Ctrl+D
+              IDE Side Bar: Ctrl+B
             </span>
           </div>
 
@@ -6592,11 +6819,11 @@ export default function SettingsPlugin({ gaw }) {
           <div className={'p-3 rounded-xl border text-[11px] leading-relaxed ' + (
             isDark ? 'bg-sky-950/30 border-sky-800/40 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-900'
           )}>
-            <strong>Shortcut Note:</strong> Press <kbd className="px-1.5 py-0.5 rounded bg-sky-900/60 text-white font-mono text-[10px]">Ctrl+Shift+F</kbd> anywhere to switch between IDE Mode and App Mode. Inside IDE Mode, press <kbd className="px-1.5 py-0.5 rounded bg-sky-900/60 text-white font-mono text-[10px]">Ctrl+Shift+D</kbd> to toggle the IDE Side Bar.
+            <strong>Shortcut Note:</strong> Press <kbd className="px-1.5 py-0.5 rounded bg-sky-900/60 text-white font-mono text-[10px]">Ctrl+Shift+F</kbd> anywhere to switch between IDE Mode and App Mode. Inside IDE Mode, press <kbd className="px-1.5 py-0.5 rounded bg-sky-900/60 text-white font-mono text-[10px]">Ctrl+B</kbd> to toggle the IDE Primary Side Bar.
           </div>
         </div>
 
-        {/* Section 4: Application Startup Debugging & Diagnostics */}
+        {/* Section 5: Application Startup Debugging & Diagnostics */}
         <div className={'p-6 rounded-2xl border shadow-xl space-y-4 ' + (
           isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         )}>
@@ -6633,13 +6860,607 @@ export default function SettingsPlugin({ gaw }) {
               onClick={() => handleToggleDebugging(!isDebugEnabled)}
               className={'px-4 py-2 rounded-xl text-xs font-semibold transition shadow-md flex items-center gap-2 cursor-pointer active:scale-95 ' + (
                 isDebugEnabled
-                  ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                  ? 'bg-red-600 hover:bg-red-500 text-white'
                   : 'bg-emerald-600 hover:bg-emerald-500 text-white'
               )}
             >
               <Bug className="w-4 h-4" />
               <span>{isDebugEnabled ? 'Disable Startup Debugging' : 'Enable Startup Debugging'}</span>
             </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+`;
+
+export const DEFAULT_SHORTCUTS_PLUGIN_CODE = `/**
+ * Official Documentation:
+ * - React Hooks (useState, useEffect, useMemo, useRef): https://react.dev/reference/react
+ * - KeyboardEvent API (MDN): https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent
+ * - Lucide React Icons: https://lucide.dev/guide/packages/lucide-react
+ */
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  Keyboard,
+  Search,
+  RotateCcw,
+  AlertTriangle,
+  Check,
+  Sliders,
+  Trash2,
+} from 'lucide-react';
+
+const CATEGORY_ORDER = ['File', 'Edit', 'Bridge', 'View', 'Help', 'IDE'];
+
+export default function ShortcutsPlugin({ gaw }) {
+  const shortcutsApi = gaw.shortcuts;
+
+  const [activeTab, setActiveTab] = useState(() => {
+    const pending = gaw.shortcutsPendingTab;
+    return pending === 'custom' ? 'custom' : 'system';
+  });
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+
+  const [currentTheme, setCurrentTheme] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const stored = localStorage.getItem('gaw_theme');
+      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+    }
+    return gaw.theme || 'vs-dark';
+  });
+
+  const [overrides, setOverrides] = useState(() =>
+    shortcutsApi ? shortcutsApi.getCustomOverrides() : {}
+  );
+
+  // Interactive key and two-step chord recorder state for Custom shortcuts
+  const [recordingActionId, setRecordingActionId] = useState(null);
+  const [recordedSteps, setRecordedSteps] = useState([]);
+  const chordFinalizeTimerRef = useRef(null);
+
+  useEffect(() => {
+    if (gaw.shortcutsPendingTab === 'system' || gaw.shortcutsPendingTab === 'custom') {
+      setActiveTab(gaw.shortcutsPendingTab);
+    }
+  }, [gaw.shortcutsPendingTab]);
+
+  useEffect(() => {
+    const unsubTheme = gaw.eventBus?.on('theme_changed', (th) => {
+      if (th === 'vs-light' || th === 'vs-dark') setCurrentTheme(th);
+    });
+    const unsubTab = gaw.eventBus?.on('shortcuts_select_tab', (tabName) => {
+      if (tabName === 'system' || tabName === 'custom') {
+        setActiveTab(tabName);
+      }
+    });
+    const unsubChanged = gaw.eventBus?.on('ide_shortcuts_changed', (next) => {
+      if (next && typeof next === 'object') {
+        setOverrides(next);
+      } else if (shortcutsApi) {
+        setOverrides(shortcutsApi.getCustomOverrides());
+      }
+    });
+    return () => {
+      if (unsubTheme) unsubTheme();
+      if (unsubTab) unsubTab();
+      if (unsubChanged) unsubChanged();
+    };
+  }, [gaw.eventBus, shortcutsApi]);
+
+  const isDark = currentTheme === 'vs-dark';
+
+  // Pause global IDE shortcut dispatching while recording a custom shortcut
+  useEffect(() => {
+    shortcutsApi?.setRecording?.(recordingActionId !== null);
+    return () => shortcutsApi?.setRecording?.(false);
+  }, [recordingActionId, shortcutsApi]);
+
+  const stopRecording = () => {
+    if (chordFinalizeTimerRef.current) {
+      clearTimeout(chordFinalizeTimerRef.current);
+      chordFinalizeTimerRef.current = null;
+    }
+    setRecordingActionId(null);
+    setRecordedSteps([]);
+  };
+
+  const applyOverrides = (next) => {
+    setOverrides(next);
+    shortcutsApi?.saveCustomOverrides?.(next);
+  };
+
+  // Capture physical keys while recording a single shortcut or a two-step chord
+  useEffect(() => {
+    if (!recordingActionId || !shortcutsApi) return;
+
+    const handleCapture = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
+      }
+
+      if (e.key === 'Escape') {
+        stopRecording();
+        return;
+      }
+
+      // Pressing Enter while step 1 is captured saves the single-step shortcut immediately
+      if (
+        e.key === 'Enter' &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !e.metaKey &&
+        recordedSteps.length === 1
+      ) {
+        const binding = shortcutsApi.normalizeBinding(recordedSteps[0]);
+        if (binding) {
+          applyOverrides({ ...overrides, [recordingActionId]: [binding] });
+        }
+        stopRecording();
+        return;
+      }
+
+      const step = shortcutsApi.keyboardEventToStepString(e);
+      if (!step) return;
+
+      if (recordedSteps.length === 0) {
+        // Require a modifier (Ctrl, Alt, or F1-F12) on step 1 so plain typing is not hijacked
+        const hasModifier =
+          step.includes('Ctrl+') || step.includes('Alt+') || /^F([1-9]|1[0-2])$/.test(step);
+        if (!hasModifier) return;
+
+        setRecordedSteps([step]);
+
+        // Allow 1.5s for an optional second chord key; otherwise finalize as a 1-step binding
+        if (chordFinalizeTimerRef.current) clearTimeout(chordFinalizeTimerRef.current);
+        chordFinalizeTimerRef.current = setTimeout(() => {
+          const singleBinding = shortcutsApi.normalizeBinding(step);
+          if (singleBinding) {
+            applyOverrides({ ...overrides, [recordingActionId]: [singleBinding] });
+          }
+          stopRecording();
+        }, 1500);
+      } else {
+        // Second step received -> save immediately as a two-step chord (e.g. "Alt+N C")
+        if (chordFinalizeTimerRef.current) {
+          clearTimeout(chordFinalizeTimerRef.current);
+          chordFinalizeTimerRef.current = null;
+        }
+        const chordBinding = shortcutsApi.normalizeBinding(recordedSteps[0] + ' ' + step);
+        if (chordBinding) {
+          applyOverrides({ ...overrides, [recordingActionId]: [chordBinding] });
+        }
+        stopRecording();
+      }
+    };
+
+    window.addEventListener('keydown', handleCapture, true);
+    return () => window.removeEventListener('keydown', handleCapture, true);
+  }, [recordingActionId, recordedSteps, overrides, shortcutsApi]);
+
+  useEffect(() => {
+    return () => {
+      if (chordFinalizeTimerRef.current) clearTimeout(chordFinalizeTimerRef.current);
+    };
+  }, []);
+
+  const systemShortcuts = useMemo(
+    () => (shortcutsApi ? shortcutsApi.getSystemShortcuts() : []),
+    [shortcutsApi]
+  );
+
+  const conflicts = useMemo(
+    () => (shortcutsApi ? shortcutsApi.detectConflicts(overrides) : []),
+    [shortcutsApi, overrides]
+  );
+
+  const conflictingActionSet = useMemo(() => {
+    const set = new Set();
+    conflicts.forEach((c) => c.actionIds.forEach((id) => set.add(id)));
+    return set;
+  }, [conflicts]);
+
+  const filteredShortcuts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return systemShortcuts.filter((def) => {
+      if (activeTab === 'custom' && !def.customizable) return false;
+      if (selectedCategory !== 'All' && def.category !== selectedCategory) return false;
+      if (!q) return true;
+      const effective = (shortcutsApi ? shortcutsApi.getEffectiveBindings(def.id, overrides) : def.defaultBindings)
+        .join(' ')
+        .toLowerCase();
+      return (
+        def.label.toLowerCase().includes(q) ||
+        def.description.toLowerCase().includes(q) ||
+        def.category.toLowerCase().includes(q) ||
+        effective.includes(q)
+      );
+    });
+  }, [systemShortcuts, activeTab, searchQuery, selectedCategory, overrides, shortcutsApi]);
+
+  const groupedShortcuts = useMemo(() => {
+    const groups = new Map();
+    for (const cat of CATEGORY_ORDER) {
+      const items = filteredShortcuts.filter((s) => s.category === cat);
+      if (items.length > 0) groups.set(cat, items);
+    }
+    return groups;
+  }, [filteredShortcuts]);
+
+  const customOverrideCount = Object.keys(overrides).length;
+
+  const handleResetSingle = (id) => {
+    const next = { ...overrides };
+    delete next[id];
+    applyOverrides(next);
+  };
+
+  const handleClearBinding = (id) => {
+    applyOverrides({ ...overrides, [id]: [] });
+  };
+
+  const handleResetAll = () => {
+    stopRecording();
+    setOverrides({});
+    shortcutsApi?.resetCustomOverrides?.();
+  };
+
+  if (!shortcutsApi) {
+    return (
+      <div className={'w-full h-full p-6 flex items-center justify-center text-xs ' + (isDark ? 'bg-slate-950 text-slate-300' : 'bg-slate-50 text-slate-700')}>
+        Keyboard Shortcuts API is unavailable in this environment.
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={'w-full h-full p-4 md:p-6 overflow-y-auto select-text font-sans text-xs ' + (
+        isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
+      )}
+    >
+      <div className="max-w-4xl mx-auto space-y-4">
+        {/* Header Card */}
+        <div
+          className={'p-5 rounded-2xl border shadow-lg flex flex-wrap items-center justify-between gap-4 ' + (
+            isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          )}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className={'w-11 h-11 rounded-xl border flex items-center justify-center ' + (
+                isDark ? 'bg-blue-950/80 border-blue-700/50 text-blue-400' : 'bg-blue-50 border-blue-200 text-blue-600'
+              )}
+            >
+              <Keyboard className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className={'text-base font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>
+                IDE Keyboard Shortcuts
+              </h1>
+              <p className={'text-[11px] mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                Standardized shortcuts and two-step chords for Gawkyy IDE Mode (App Mode keeps native Cut, Copy, Paste, and Ctrl+Shift+F only).
+              </p>
+            </div>
+          </div>
+
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/25">
+            System Component
+          </span>
+        </div>
+
+        {/* Main Container */}
+        <div
+          className={'rounded-2xl border shadow-xl overflow-hidden flex flex-col ' + (
+            isDark ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
+          )}
+        >
+          {/* Mode Tabs & Filter Bar */}
+          <div
+            className={'px-5 py-3.5 border-b flex flex-wrap items-center justify-between gap-3 ' + (
+              isDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'
+            )}
+          >
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  stopRecording();
+                  setActiveTab('system');
+                }}
+                className={'px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer border ' + (
+                  activeTab === 'system'
+                    ? 'bg-blue-600 text-white border-blue-500 shadow-xs'
+                    : isDark
+                    ? 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
+                    : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                )}
+              >
+                <Keyboard className="w-3.5 h-3.5" />
+                <span>System shortcuts</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopRecording();
+                  setActiveTab('custom');
+                }}
+                className={'px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer border ' + (
+                  activeTab === 'custom'
+                    ? 'bg-blue-600 text-white border-blue-500 shadow-xs'
+                    : isDark
+                    ? 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
+                    : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                )}
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Custom shortcuts</span>
+                {customOverrideCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-600 text-white font-bold">
+                    {customOverrideCount}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 flex-1 justify-end min-w-[220px]">
+              <div className="relative flex-1 max-w-xs">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter by command or key..."
+                  className={'w-full pl-8 pr-3 py-1.5 rounded-lg text-xs border focus:outline-none ' + (
+                    isDark
+                      ? 'bg-slate-950 border-slate-700 text-white placeholder-slate-500 focus:border-blue-500'
+                      : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-blue-600'
+                  )}
+                />
+              </div>
+
+              {activeTab === 'custom' && customOverrideCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetAll}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-red-500/40 bg-red-600/15 hover:bg-red-600/25 text-red-400 flex items-center gap-1.5 transition cursor-pointer"
+                  title="Reset all customized shortcuts to system defaults"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset all</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Category Filter Row */}
+          <div
+            className={'px-5 py-2 border-b flex items-center gap-1.5 overflow-x-auto text-[11px] ' + (
+              isDark ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50/70'
+            )}
+          >
+            {['All', ...CATEGORY_ORDER].map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={'px-2.5 py-1 rounded-md font-semibold transition cursor-pointer whitespace-nowrap ' + (
+                  selectedCategory === cat
+                    ? 'bg-blue-600 text-white'
+                    : isDark
+                    ? 'text-slate-300 hover:bg-slate-800'
+                    : 'text-slate-700 hover:bg-slate-200'
+                )}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {/* Conflict Warning Banner */}
+          {conflicts.length > 0 && (
+            <div className={'px-5 py-2.5 border-b text-xs flex items-center gap-2 ' + (
+              isDark ? 'bg-red-950/50 border-red-700/50 text-red-200' : 'bg-red-50 border-red-200 text-red-800'
+            )}>
+              <AlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0" />
+              <span>
+                Shortcut conflict detected on:{' '}
+                <strong>{conflicts.map((c) => c.binding).join(', ')}</strong>. Reassign or reset one of the conflicting commands below.
+              </span>
+            </div>
+          )}
+
+          {/* Active Recording Helper Banner */}
+          {recordingActionId && (
+            <div className={'px-5 py-2.5 border-b text-xs flex items-center justify-between gap-3 ' + (
+              isDark ? 'bg-blue-950/60 border-blue-500/50 text-blue-100' : 'bg-blue-50 border-blue-300 text-blue-900'
+            )}>
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
+                <span>
+                  {recordedSteps.length === 0
+                    ? 'Press your shortcut starting with Ctrl, Alt, or F1-F12 (Esc cancels)...'
+                    : 'Captured "' + recordedSteps[0] + '" - press a second key within 1.5s for a chord, or press Enter to save as single key.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={stopRecording}
+                className="px-2.5 py-0.5 rounded bg-blue-700 hover:bg-blue-600 text-white text-[11px] font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          {/* Shortcut List */}
+          <div className="px-5 py-4 space-y-5">
+            {groupedShortcuts.size === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                No shortcuts match your filter.
+              </div>
+            ) : (
+              Array.from(groupedShortcuts.entries()).map(([category, items]) => (
+                <div key={category} className="space-y-2">
+                  <h4
+                    className={'text-xs font-bold pb-1 border-b ' + (
+                      isDark ? 'text-sky-300 border-slate-800' : 'text-blue-700 border-slate-200'
+                    )}
+                  >
+                    {category}
+                  </h4>
+
+                  <div className="divide-y divide-slate-800/20">
+                    {items.map((def) => {
+                      const effective = shortcutsApi.getEffectiveBindings(def.id, overrides);
+                      const isOverridden = overrides[def.id] !== undefined;
+                      const isRecordingThis = recordingActionId === def.id;
+                      const hasConflict = conflictingActionSet.has(def.id);
+
+                      return (
+                        <div
+                          key={def.id}
+                          className={'py-2.5 px-2.5 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition ' + (
+                            isRecordingThis
+                              ? isDark
+                                ? 'bg-blue-950/50 ring-1 ring-blue-500'
+                                : 'bg-blue-50 ring-1 ring-blue-500'
+                              : hasConflict
+                              ? isDark
+                                ? 'bg-red-950/30'
+                                : 'bg-red-50'
+                              : isDark
+                              ? 'hover:bg-slate-800/60'
+                              : 'hover:bg-slate-50'
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={'text-xs font-semibold ' + (isDark ? 'text-white' : 'text-slate-900')}>
+                                {def.label}
+                              </span>
+                              {isOverridden && (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-600/20 text-emerald-500 border border-emerald-500/30">
+                                  Customized
+                                </span>
+                              )}
+                              {hasConflict && (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-red-600/20 text-red-400 border border-red-500/30">
+                                  Conflict
+                                </span>
+                              )}
+                            </div>
+                            <p className={'text-[11px] mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                              {def.description}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+                            {isRecordingThis ? (
+                              <span className="px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-blue-600 text-white animate-pulse">
+                                {recordedSteps.length > 0 ? recordedSteps[0] + ' ...' : 'Listening...'}
+                              </span>
+                            ) : effective.length > 0 ? (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {effective.map((b, idx) => (
+                                  <kbd
+                                    key={idx}
+                                    className={'px-2 py-0.5 rounded text-[11px] font-mono font-semibold border ' + (
+                                      hasConflict
+                                        ? isDark
+                                          ? 'bg-red-950/60 border-red-500/60 text-red-200'
+                                          : 'bg-red-100 border-red-400 text-red-800'
+                                        : isDark
+                                        ? 'bg-slate-950 border-slate-700 text-sky-300'
+                                        : 'bg-slate-100 border-slate-300 text-blue-800'
+                                    )}
+                                  >
+                                    {b}
+                                  </kbd>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] italic text-slate-500">Unassigned</span>
+                            )}
+
+                            {activeTab === 'custom' && def.customizable && (
+                              <div className="flex items-center gap-1 ml-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isRecordingThis) {
+                                      stopRecording();
+                                    } else {
+                                      stopRecording();
+                                      setRecordingActionId(def.id);
+                                      setRecordedSteps([]);
+                                    }
+                                  }}
+                                  className={'px-2.5 py-1 rounded text-[11px] font-semibold transition cursor-pointer ' + (
+                                    isRecordingThis
+                                      ? 'bg-slate-700 text-white hover:bg-slate-600'
+                                      : 'bg-blue-600 hover:bg-blue-500 text-white'
+                                  )}
+                                >
+                                  {isRecordingThis ? 'Cancel' : 'Record'}
+                                </button>
+
+                                {effective.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleClearBinding(def.id)}
+                                    className={'p-1 rounded transition cursor-pointer ' + (
+                                      isDark
+                                        ? 'text-slate-400 hover:text-red-400 hover:bg-slate-700'
+                                        : 'text-slate-500 hover:text-red-600 hover:bg-slate-200'
+                                    )}
+                                    title="Clear shortcut"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+
+                                {isOverridden && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleResetSingle(def.id)}
+                                    className={'p-1 rounded transition cursor-pointer ' + (
+                                      isDark
+                                        ? 'text-slate-400 hover:text-emerald-400 hover:bg-slate-700'
+                                        : 'text-slate-500 hover:text-emerald-600 hover:bg-slate-200'
+                                    )}
+                                    title={'Reset to default (' + def.defaultBindings.join(' / ') + ')'}
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Footer Tip */}
+          <div
+            className={'px-5 py-3 border-t flex items-center gap-1.5 text-[11px] ' + (
+              isDark ? 'bg-slate-950 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600'
+            )}
+          >
+            <Check className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+            <span>
+              Two-step chords (e.g. <code className="font-mono">Alt+N C</code>): press and release the first combo, then press the second key within 1.5s.
+            </span>
           </div>
         </div>
       </div>

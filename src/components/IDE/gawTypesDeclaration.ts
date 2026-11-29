@@ -146,6 +146,8 @@ export interface GAWContext {
   bridge: GAWBridgeApi;
   /** Active UI color scheme ('vs-dark' or 'vs-light') */
   theme: 'vs-dark' | 'vs-light';
+  /** IDE Keyboard Shortcuts inspection and customization API */
+  shortcuts?: any;
 }
 
 /**

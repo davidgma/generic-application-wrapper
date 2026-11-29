@@ -86,10 +86,7 @@ import {
   keyboardEventToKeyToken,
   keyboardEventToStepString,
   loadCustomShortcuts,
-  resetCustomShortcuts,
-  saveCustomShortcuts,
 } from './ideShortcuts';
-import { ShortcutsModal } from './ShortcutsModal';
 import { BridgeInteractionsModal } from './BridgeInteractionsModal';
 
 export interface TabItem {
@@ -133,7 +130,6 @@ interface GAWIDEProps {
 }
 
 export type MenuKey =
-  | 'App'
   | 'File'
   | 'Edit'
   | 'Selection'
@@ -153,7 +149,7 @@ interface MenuItemDef {
   children?: MenuItemDef[];
 }
 
-type ActivityBarTab = 'explorer' | 'search' | 'extensions' | 'settings';
+type ActivityBarTab = 'explorer' | 'search' | 'extensions';
 
 export const GAWIDE: React.FC<GAWIDEProps> = ({
   initialTab,
@@ -212,7 +208,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const [customShortcuts, setCustomShortcuts] = useState<CustomShortcutOverrides>(() =>
     loadCustomShortcuts()
   );
-  const [shortcutModalTab, setShortcutModalTab] = useState<'system' | 'custom' | null>(null);
   const [isRecordingShortcut, setIsRecordingShortcut] = useState(false);
   const [showBridgeLogModal, setShowBridgeLogModal] = useState(false);
   const [pendingChordPrefix, setPendingChordPrefix] = useState<string | null>(null);
@@ -247,16 +242,21 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     setOpenSubmenuKey(null);
   }, [activeMenu]);
 
-  const handleUpdateCustomShortcuts = useCallback((next: CustomShortcutOverrides) => {
-    setCustomShortcuts(next);
-    saveCustomShortcuts(next);
-  }, []);
-
-  const handleResetCustomShortcuts = useCallback(() => {
-    resetCustomShortcuts();
-    setCustomShortcuts({});
-    gawContext?.toast?.info?.('Custom keyboard shortcuts reset to system defaults.');
-  }, [gawContext]);
+  // Keep IDE shortcut overrides & recording lock synced with the Keyboard Shortcuts system component
+  useEffect(() => {
+    const bus = gawContext?.eventBus;
+    if (!bus) return;
+    const unsubChanged = bus.on('ide_shortcuts_changed', (next: CustomShortcutOverrides) => {
+      setCustomShortcuts(next && typeof next === 'object' ? next : loadCustomShortcuts());
+    });
+    const unsubRecording = bus.on('ide_shortcut_recording', (recording: boolean) => {
+      setIsRecordingShortcut(Boolean(recording));
+    });
+    return () => {
+      unsubChanged?.();
+      unsubRecording?.();
+    };
+  }, [gawContext?.eventBus]);
 
   const menubarRef = useRef<HTMLDivElement>(null);
   const monacoRef = useRef<any>(null);
@@ -292,11 +292,42 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const [formatOnSave, setFormatOnSave] = useState(() => {
     return safeStorage.getItem('gaw_format_on_save') !== 'false';
   });
-  const [editorFontSize, setEditorFontSize] = useState(13);
-  const [editorTabSize, setEditorTabSize] = useState(2);
-  const [showMinimap, setShowMinimap] = useState(false);
+  const [editorFontSize, setEditorFontSize] = useState(() => {
+    const parsed = Number(safeStorage.getItem('gaw_editor_font_size'));
+    return [12, 13, 14, 16].includes(parsed) ? parsed : 13;
+  });
+  const [editorTabSize, setEditorTabSize] = useState(() => {
+    const parsed = Number(safeStorage.getItem('gaw_editor_tab_size'));
+    return parsed === 2 || parsed === 4 ? parsed : 2;
+  });
+  const [showMinimap, setShowMinimap] = useState(() => {
+    return safeStorage.getItem('gaw_editor_minimap') === 'true';
+  });
   const [isFormatting, setIsFormatting] = useState(false);
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
+
+  // Sync Monaco editor preferences live when updated inside Application & System Settings
+  useEffect(() => {
+    const unsub = gawContext?.eventBus?.on('ide_editor_prefs_changed', (prefs: any) => {
+      if (!prefs || typeof prefs !== 'object') return;
+      if (typeof prefs.fontSize === 'number') setEditorFontSize(prefs.fontSize);
+      if (typeof prefs.tabSize === 'number') setEditorTabSize(prefs.tabSize);
+      if (typeof prefs.formatOnSave === 'boolean') setFormatOnSave(prefs.formatOnSave);
+      if (typeof prefs.showMinimap === 'boolean') setShowMinimap(prefs.showMinimap);
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [gawContext?.eventBus]);
+
+  const handleToggleMinimap = useCallback(() => {
+    setShowMinimap((prev) => {
+      const next = !prev;
+      safeStorage.setItem('gaw_editor_minimap', String(next));
+      gawContext?.eventBus?.emit?.('ide_editor_prefs_changed', { showMinimap: next });
+      return next;
+    });
+  }, [gawContext?.eventBus]);
 
   // Explorer Tree Expansion with persistence across leaving/returning to IDE
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>(() => {
@@ -1108,13 +1139,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           clearPendingChord();
           return;
         }
-        if (shortcutModalTab) {
-          e.preventDefault();
-          e.stopPropagation();
-          setShortcutModalTab(null);
-          setTimeout(() => editorRef.current?.focus(), 10);
-          return;
-        }
         if (showBridgeLogModal) {
           e.preventDefault();
           e.stopPropagation();
@@ -1156,7 +1180,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       if (
         showCommandPalette ||
         showSaveAsModal ||
-        shortcutModalTab ||
         showBridgeLogModal ||
         showAboutModal
       ) {
@@ -1237,7 +1260,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     return () => window.removeEventListener('keydown', handleGlobalKeyDown, true);
   }, [
     isRecordingShortcut,
-    shortcutModalTab,
     showBridgeLogModal,
     showCommandPalette,
     activeMenu,
@@ -2395,14 +2417,21 @@ export default function ${componentName}({ gawContext }: PluginProps) {
   // Open plugin tab and immediately toggle view to rendered plugin host
   const openAndTogglePlugin = useCallback(
     (pluginId: string, name: string) => {
-      openOrActivateItem({ type: 'plugin', id: pluginId, name });
-      const tabId = `tab_plugin_${pluginId}`;
-      setToggledTabIds((prev) => ({
-        ...prev,
-        [tabId]: true,
-      }));
+      openOrActivateItem({ type: 'plugin', id: pluginId, name, openInView: true });
     },
     [openOrActivateItem]
+  );
+
+  // Open Keyboard Shortcuts system component on either System or Custom tab
+  const handleOpenShortcutsComponent = useCallback(
+    (tab: 'system' | 'custom') => {
+      if (gawContext) {
+        (gawContext as any).shortcutsPendingTab = tab;
+        gawContext.eventBus?.emit?.('shortcuts_select_tab', tab);
+      }
+      openAndTogglePlugin('plugin_shortcuts', 'Keyboard Shortcuts');
+    },
+    [gawContext, openAndTogglePlugin]
   );
 
   // Open spreadsheet in IDE main panel
@@ -2616,8 +2645,8 @@ export default function ${componentName}({ gawContext }: PluginProps) {
     'view.refresh': () => {
       void handleRefreshView();
     },
-    'view.shortcuts.system': () => setShortcutModalTab('system'),
-    'view.shortcuts.custom': () => setShortcutModalTab('custom'),
+    'view.shortcuts.system': () => handleOpenShortcutsComponent('system'),
+    'view.shortcuts.custom': () => handleOpenShortcutsComponent('custom'),
     'help.about': () => setShowAboutModal(true),
     'ide.commandPalette': () => setShowCommandPalette(true),
     'ide.toggleSidebar': () => setIsPrimarySidebarOpen((prev) => !prev),
@@ -2777,7 +2806,19 @@ export default function ${componentName}({ gawContext }: PluginProps) {
         id: 'cmd_toggle_minimap',
         title: 'View: Toggle Minimap',
         shortcut: '',
-        action: () => setShowMinimap((prev) => !prev),
+        action: () => handleToggleMinimap(),
+      },
+      {
+        id: 'cmd_shortcuts_system',
+        title: 'View: Keyboard Shortcuts (System)',
+        shortcut: getMenuShortcut('view.shortcuts.system'),
+        action: () => handleOpenShortcutsComponent('system'),
+      },
+      {
+        id: 'cmd_shortcuts_custom',
+        title: 'View: Keyboard Shortcuts (Custom)',
+        shortcut: getMenuShortcut('view.shortcuts.custom'),
+        action: () => handleOpenShortcutsComponent('custom'),
       },
       {
         id: 'cmd_about',
@@ -2885,6 +2926,8 @@ export default function ${componentName}({ gawContext }: PluginProps) {
     handleToggleViewInIDE,
     onNewReportVisual,
     onOpenAddPluginModal,
+    handleOpenShortcutsComponent,
+    handleToggleMinimap,
     openAndTogglePlugin,
     openOrActivateItem,
   ]);
@@ -2901,40 +2944,6 @@ export default function ${componentName}({ gawContext }: PluginProps) {
 
   // Standardized Gawkyy IDE menubar definitions aligned with Clockie H2 and Monaco IDE
   const menuDefinitions: Record<MenuKey, MenuItemDef[]> = {
-    App: [
-      {
-        label: 'About Gawkyy IDE...',
-        shortcut: getMenuShortcut('help.about'),
-        action: () => setShowAboutModal(true),
-      },
-      {
-        label: `Preferences: Color Theme (${isDark ? 'Switch to Light' : 'Switch to Dark'})`,
-        action: () => onToggleTheme?.(),
-        divider: true,
-      },
-      {
-        label: 'Editor Settings & Keybindings...',
-        action: () => {
-          setActiveActivity('settings');
-          setIsPrimarySidebarOpen(true);
-        },
-      },
-      {
-        label: 'Preferences',
-        shortcut: getMenuShortcut('edit.preferences'),
-        action: () => openAndTogglePlugin('plugin_settings', 'Settings & Workspace Preferences'),
-      },
-      {
-        label: 'Command Palette...',
-        shortcut: getMenuShortcut('ide.commandPalette'),
-        action: () => setShowCommandPalette(true),
-      },
-      {
-        label: 'Switch to App Mode',
-        shortcut: getMenuShortcut('ide.toggleMode'),
-        action: () => handleSwitchToAppMode(),
-      },
-    ],
     File: [
       {
         label: 'New',
@@ -3281,12 +3290,12 @@ export default function ${componentName}({ gawContext }: PluginProps) {
           {
             label: 'System shortcuts',
             shortcut: getMenuShortcut('view.shortcuts.system'),
-            action: () => setShortcutModalTab('system'),
+            action: () => handleOpenShortcutsComponent('system'),
           },
           {
             label: 'Custom shortcuts',
             shortcut: getMenuShortcut('view.shortcuts.custom'),
-            action: () => setShortcutModalTab('custom'),
+            action: () => handleOpenShortcutsComponent('custom'),
           },
         ],
         divider: true,
@@ -3335,7 +3344,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       },
       {
         label: 'Toggle Minimap',
-        action: () => setShowMinimap((p) => !p),
+        action: () => handleToggleMinimap(),
         divider: true,
       },
       {
@@ -3447,6 +3456,10 @@ export default function ${componentName}({ gawContext }: PluginProps) {
         label: 'Application Settings UI',
         action: () => openAndTogglePlugin('plugin_settings', 'Settings & Workspace Preferences'),
       },
+      {
+        label: 'Keyboard Shortcuts UI',
+        action: () => handleOpenShortcutsComponent('system'),
+      },
     ],
     Help: [
       {
@@ -3456,7 +3469,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
       {
         label: 'Keyboard Shortcuts Reference',
         shortcut: getMenuShortcut('view.shortcuts.system'),
-        action: () => setShortcutModalTab('system'),
+        action: () => handleOpenShortcutsComponent('system'),
         divider: true,
       },
       {
@@ -3605,29 +3618,6 @@ export default function ${componentName}({ gawContext }: PluginProps) {
         >
           {/* Left Menus */}
           <div className="flex items-center gap-1.5">
-            {/* Top-left Blue Symbol </> Application Menu */}
-            <div className="relative">
-              <button
-                onClick={() => setActiveMenu((prev) => (prev === 'App' ? null : 'App'))}
-                onMouseEnter={() => {
-                  if (activeMenu && activeMenu !== 'App') setActiveMenu('App');
-                }}
-                className={`p-1.5 rounded transition flex items-center justify-center ${
-                  activeMenu === 'App'
-                    ? isDark
-                      ? 'bg-[#3c3c3c]'
-                      : 'bg-slate-300'
-                    : isDark
-                    ? 'hover:bg-[#3c3c3c]'
-                    : 'hover:bg-slate-200'
-                }`}
-                title="Gawkyy IDE Application Menu"
-              >
-                <Code2 className="w-4 h-4 text-blue-400" />
-              </button>
-              {activeMenu === 'App' && renderMenuDropdown('App')}
-            </div>
-
             <div className="flex items-center gap-0.5 font-medium text-[11px]">
               {(['File', 'Edit', 'Selection', 'Bridge', 'View', 'Go', 'Run', 'Tools', 'Help'] as MenuKey[]).map((mKey) => (
                 <div key={mKey} className="relative">
@@ -3819,12 +3809,10 @@ export default function ${componentName}({ gawContext }: PluginProps) {
 
           <div className="flex flex-col items-center gap-2">
             <button
-              onClick={() => {
-                setActiveActivity('settings');
-                setIsPrimarySidebarOpen(true);
-              }}
-              className={`p-2 rounded transition ${
-                activeActivity === 'settings'
+              type="button"
+              onClick={() => openAndTogglePlugin('plugin_settings', 'Settings & Workspace Preferences')}
+              className={`p-2 rounded transition cursor-pointer ${
+                activeTab?.pluginId === 'plugin_settings'
                   ? isDark
                     ? 'text-white bg-[#252526]'
                     : 'text-blue-600 bg-white shadow-xs'
@@ -3832,14 +3820,14 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                   ? 'text-slate-400 hover:text-white'
                   : 'text-slate-500 hover:text-slate-900'
               }`}
-              title="Settings & Keybindings (Ctrl+,)"
+              title={`Application & Editor Settings (${getMenuShortcut('edit.preferences')})`}
             >
               <Settings className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* PRIMARY SIDE BAR (Explorer, Search, Extensions, Settings) */}
+        {/* PRIMARY SIDE BAR (Explorer, Search, Extensions) */}
         {isPrimarySidebarOpen && (
           <div
             ref={sidebarContainerRef}
@@ -3858,7 +3846,6 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                 {activeActivity === 'explorer' && 'Explorer: Workspace'}
                 {activeActivity === 'search' && 'Search in Files'}
                 {activeActivity === 'extensions' && 'Extensions'}
-                {activeActivity === 'settings' && 'Settings & Shortcuts'}
               </span>
               <button
                 onClick={() => setIsPrimarySidebarOpen(false)}
@@ -4856,8 +4843,10 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                           type="checkbox"
                           checked={formatOnSave}
                           onChange={(e) => {
-                            setFormatOnSave(e.target.checked);
-                            safeStorage.setItem('gaw_format_on_save', String(e.target.checked));
+                            const next = e.target.checked;
+                            setFormatOnSave(next);
+                            safeStorage.setItem('gaw_format_on_save', String(next));
+                            gawContext?.eventBus?.emit?.('ide_editor_prefs_changed', { formatOnSave: next });
                           }}
                           className="rounded text-indigo-500 focus:ring-0"
                         />
@@ -4897,108 +4886,6 @@ export default function ${componentName}({ gawContext }: PluginProps) {
                     <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-800'}`}>
                       Direct engine schema query introspection & performance profiling.
                     </p>
-                  </div>
-                </div>
-              )}
-
-              {/* TAB D: SETTINGS & KEYBINDINGS */}
-              {activeActivity === 'settings' && (
-                <div className="space-y-3">
-                  <div className="space-y-2">
-                    <span className={`font-bold text-[11px] ${isDark ? 'text-white' : 'text-slate-950'}`}>Keyboard Shortcuts (IDE Mode):</span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setShortcutModalTab('system')}
-                        className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition cursor-pointer"
-                      >
-                        <Keyboard className="w-3.5 h-3.5" />
-                        <span>System shortcuts</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShortcutModalTab('custom')}
-                        className={`flex items-center justify-center gap-1.5 px-2 py-1.5 rounded border text-[11px] font-semibold transition cursor-pointer ${
-                          isDark
-                            ? 'bg-[#1e1e1e] border-blue-500/40 text-blue-300 hover:bg-blue-900/30'
-                            : 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100'
-                        }`}
-                      >
-                        <Sliders className="w-3.5 h-3.5" />
-                        <span>Custom shortcuts</span>
-                      </button>
-                    </div>
-                    <div className="space-y-1.5">
-                      {[
-                        [getMenuShortcut('file.newTab'), 'New Tab'],
-                        [getMenuShortcut('file.closeTab'), 'Close Tab'],
-                        [getMenuShortcut('file.undoCloseTab'), 'Undo Close Tab'],
-                        [getMenuShortcut('file.save'), 'Save Active Tab'],
-                        [getMenuShortcut('file.saveAll'), 'Save All Tabs'],
-                        [getMenuShortcut('bridge.interactionsLog'), 'Bridge Interactions Log'],
-                        [getMenuShortcut('view.refresh'), 'Refresh Workspace'],
-                        [getMenuShortcut('ide.toggleMode'), 'Switch to App Mode'],
-                      ].map(([keys, desc], idx) => (
-                        <div
-                          key={idx}
-                          className={`p-1.5 rounded border flex items-center justify-between gap-2 text-[10px] ${
-                            isDark ? 'bg-[#1e1e1e] border-[#333]' : 'bg-white border-slate-200 text-slate-950 shadow-2xs'
-                          }`}
-                        >
-                          <span className={isDark ? 'text-slate-400' : 'text-slate-950 font-medium'}>{desc}</span>
-                          <kbd className={`px-1.5 py-0.5 rounded font-mono whitespace-nowrap ${
-                            isDark ? 'bg-[#2d2d2d] border border-[#444] text-slate-200' : 'bg-slate-100 border border-slate-300 text-slate-950 font-bold'
-                          }`}>
-                            {keys}
-                          </kbd>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className={`space-y-2 pt-2 border-t ${isDark ? 'border-[#333]' : 'border-slate-200'}`}>
-                    <span className={`font-bold text-[11px] ${isDark ? 'text-white' : 'text-slate-950'}`}>Editor & Theme Preferences:</span>
-                    {onToggleTheme && (
-                      <div className="flex items-center justify-between">
-                        <span className={isDark ? 'text-slate-400' : 'text-slate-950 font-semibold'}>Color Theme:</span>
-                        <button
-                          onClick={onToggleTheme}
-                          className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold border transition cursor-pointer ${
-                            isDark
-                              ? 'bg-[#1e1e1e] border-[#444] text-amber-300 hover:bg-[#2a2d2e]'
-                              : 'bg-white border-slate-300 text-slate-900 hover:bg-slate-100 font-semibold'
-                          }`}
-                        >
-                          {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-700" />}
-                          <span>{isDark ? 'Dark Theme' : 'Light Theme'}</span>
-                        </button>
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between">
-                      <span className={isDark ? 'text-slate-400' : 'text-slate-950 font-semibold'}>Font Size:</span>
-                      <select
-                        value={editorFontSize}
-                        onChange={(e) => setEditorFontSize(Number(e.target.value))}
-                        className={`rounded px-2 py-0.5 text-xs border ${
-                          isDark ? 'bg-[#1e1e1e] border-[#444] text-white' : 'bg-white border-slate-300 text-slate-950 font-semibold'
-                        }`}
-                      >
-                        <option value={12}>12 px</option>
-                        <option value={13}>13 px</option>
-                        <option value={14}>14 px</option>
-                        <option value={16}>16 px</option>
-                      </select>
-                    </div>
-
-                    <div className="flex items-center justify-between">
-                      <span className={isDark ? 'text-slate-400' : 'text-slate-950 font-semibold'}>Minimap:</span>
-                      <input
-                        type="checkbox"
-                        checked={showMinimap}
-                        onChange={(e) => setShowMinimap(e.target.checked)}
-                        className="rounded text-indigo-500"
-                      />
-                    </div>
                   </div>
                 </div>
               )}
@@ -5866,7 +5753,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.24 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.25 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)
@@ -5998,24 +5885,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
         </div>
       )}
 
-      {/* 8. SYSTEM & CUSTOM KEYBOARD SHORTCUTS MODAL (View -> Shortcuts) */}
-      {shortcutModalTab && (
-        <ShortcutsModal
-          initialTab={shortcutModalTab}
-          isDark={isDark}
-          overrides={customShortcuts}
-          onUpdateOverrides={handleUpdateCustomShortcuts}
-          onResetAll={handleResetCustomShortcuts}
-          onRecordingChange={setIsRecordingShortcut}
-          onClose={() => {
-            setIsRecordingShortcut(false);
-            setShortcutModalTab(null);
-            setTimeout(() => editorRef.current?.focus(), 10);
-          }}
-        />
-      )}
-
-      {/* 9. CLOCKIE H2 BRIDGE INTERACTIONS LOG MODAL (Bridge -> Show Interactions Log) */}
+      {/* 8. CLOCKIE H2 BRIDGE INTERACTIONS LOG MODAL (Bridge -> Show Interactions Log) */}
       {showBridgeLogModal && (
         <BridgeInteractionsModal
           isDark={isDark}
