@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.26
+                      v1.27
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -7766,7 +7766,7 @@ export default function NewComponentPlugin({ gaw }) {
       '  );',
       '}',
       '',
-    ].join('\n');
+    ].join('\\n');
 
     saveAndOpenComponent({
       id: cleanId,
@@ -7799,9 +7799,9 @@ export default function NewComponentPlugin({ gaw }) {
       });
       const code = res?.content || '';
       const cleanName = String(node.name || 'Imported Component')
-        .replace(/\.(tsx|ts|jsx|js)$/i, '')
+        .replace(/\\.(tsx|ts|jsx|js)$/i, '')
         .replace(/[_-]+/g, ' ')
-        .replace(/\b\w/g, (c) => c.toUpperCase());
+        .replace(/\\b\\w/g, (c) => c.toUpperCase());
 
       const pluginId =
         'plugin_h2_' +
@@ -7845,9 +7845,9 @@ export default function NewComponentPlugin({ gaw }) {
 
     setLocalFileName(file.name);
     const derivedName = file.name
-      .replace(/\.(tsx|ts|jsx|js)$/i, '')
+      .replace(/\\.(tsx|ts|jsx|js)$/i, '')
       .replace(/[_-]+/g, ' ')
-      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+      .replace(/\\b\\w/g, (ch) => ch.toUpperCase());
     setLocalName(derivedName);
 
     const reader = new FileReader();
@@ -7895,7 +7895,7 @@ export default function NewComponentPlugin({ gaw }) {
   const visibleEntries = entries.filter((node) => {
     if (isFolderNode(node)) return true;
     if (showAllFiles) return true;
-    return /\.(tsx|ts|jsx|js)$/i.test(String(node.name || ''));
+    return /\\.(tsx|ts|jsx|js)$/i.test(String(node.name || ''));
   });
 
   const hiddenOtherFileCount = entries.length - visibleEntries.length;
@@ -8267,7 +8267,7 @@ export default function NewComponentPlugin({ gaw }) {
                           {visibleEntries.map((item) => {
                             const dir = isFolderNode(item);
                             const relPath = item.relativePath || (currentPath ? currentPath + '/' + item.name : item.name);
-                            const isComponentFile = /\.(tsx|ts|jsx|js)$/i.test(String(item.name || ''));
+                            const isComponentFile = /\\.(tsx|ts|jsx|js)$/i.test(String(item.name || ''));
                             const isImportingThis = importingPath === relPath;
 
                             return (
@@ -8358,7 +8358,7 @@ export default function NewComponentPlugin({ gaw }) {
                   {localFileContent && (
                     <div className="mt-2.5 text-emerald-500 text-xs font-mono flex items-center justify-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Loaded {localFileContent.split('\n').length} lines of code</span>
+                      <span>Loaded {localFileContent.split('\\n').length} lines of code</span>
                     </div>
                   )}
                 </div>
