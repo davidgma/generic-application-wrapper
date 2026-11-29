@@ -231,6 +231,10 @@ const renderMnemonicLabel = (label: string, mnemonic?: string): React.ReactNode 
   );
 };
 
+// Format a plugin name as a filename without appending a duplicate extension
+const formatPluginFilename = (name: string): string =>
+  /\.(tsx|ts|jsx|js)$/i.test(name) ? name : `${name}.tsx`;
+
 type ActivityBarTab = 'explorer' | 'search' | 'extensions';
 
 export const GAWIDE: React.FC<GAWIDEProps> = ({
@@ -577,7 +581,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         initialList = [
           {
             id: `tab_plugin_${p.id}`,
-            title: `${p.name}.tsx`,
+            title: formatPluginFilename(p.name),
             type: 'plugin',
             content: p.code,
             pluginId: p.id,
@@ -593,7 +597,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           ? [
               {
                 id: `tab_plugin_${helloPlugin.id}`,
-                title: `${helloPlugin.name}.tsx`,
+                title: formatPluginFilename(helloPlugin.name),
                 type: 'plugin' as const,
                 content: helloPlugin.code,
                 pluginId: helloPlugin.id,
@@ -1052,7 +1056,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         const p = plugins.find((x) => x.id === item.id) || plugins.find((x) => x.name === item.name);
         if (p) {
           tabId = `tab_plugin_${p.id}`;
-          title = `${p.name}.tsx`;
+          title = formatPluginFilename(p.name);
           content = p.code;
         }
       } else if (item.type === 'table' && item.name) {
@@ -2387,7 +2391,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         setTabs((prev) =>
           prev.map((t) =>
             t.pluginId === pId || t.id === (currentTabToSave as TabItem).id
-              ? { ...t, title: `${cleanName}.tsx`, content: editorVal, savedContent: editorVal, isDirty: false }
+              ? { ...t, title: formatPluginFilename(cleanName), content: editorVal, savedContent: editorVal, isDirty: false }
               : t
           )
         );
@@ -2413,7 +2417,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       }
       engine.notifyChange(true);
       setDbVersion((v) => v + 1);
-      gawContext?.toast?.success?.(`Saved plugin "${cleanName}.tsx"`);
+      gawContext?.toast?.success?.(`Saved plugin "${formatPluginFilename(cleanName)}"`);
     } else if (type === 'report') {
       const rId = (currentTabToSave as TabItem).reportId || (currentTabToSave as TargetTabInfo).id;
       if (rId) {
@@ -2920,7 +2924,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         const cmp = searchMatchCase ? lineText : lineText.toLowerCase();
         if (cmp.includes(q)) {
           results.push({
-            file: `${p.name}.tsx`,
+            file: formatPluginFilename(p.name),
             tabItem: { type: 'plugin', id: p.id, name: p.name },
             line: idx + 1,
             text: lineText.trim(),
@@ -3138,7 +3142,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     allPlugins.forEach((p) => {
       list.push({
         id: `file_plugin_${p.id}`,
-        title: `Go to File: ${p.name}.tsx`,
+        title: `Go to File: ${formatPluginFilename(p.name)}`,
         shortcut: 'Plugin',
         action: () => openOrActivateItem({ type: 'plugin', id: p.id, name: p.name }),
       });
@@ -4320,7 +4324,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                 <div
                                   key={p.id}
                                   onClick={() => openOrActivateItem({ type: 'plugin', id: p.id, name: p.name })}
-                                  title={`Open "${p.name}.tsx" Code View (Ctrl+Shift+K for Live UI)`}
+                                  title={`Open "${formatPluginFilename(p.name)}" Code View (Ctrl+Shift+K for Live UI)`}
                                   className={`group flex items-center justify-between gap-1.5 px-2 py-1 rounded cursor-pointer transition truncate ${getItemClass(
                                     'plugin',
                                     p.id,
@@ -4331,7 +4335,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0 truncate">
                                     <FileCode className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-500'}`} />
-                                    <span className="truncate">{p.name}.tsx</span>
+                                    <span className="truncate">{formatPluginFilename(p.name)}</span>
                                   </div>
                                   <button
                                     type="button"
@@ -6030,7 +6034,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.28 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.29 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)

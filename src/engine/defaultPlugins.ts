@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.28
+                      v1.29
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -7491,6 +7491,7 @@ import {
   RefreshCw,
   ChevronRight,
   Plug,
+  ClipboardPaste,
 } from 'lucide-react';
 
 const PROVIDERS = [
@@ -7547,6 +7548,29 @@ export default function NewComponentPlugin({ gaw }) {
   const [localDescription, setLocalDescription] = useState('Imported local TSX component');
   const [formError, setFormError] = useState('');
   const fileInputRef = useRef(null);
+
+  // Paste Component State
+  const [pasteName, setPasteName] = useState('');
+  const [pasteCode, setPasteCode] = useState('');
+  const pasteNameInputRef = useRef(null);
+
+  // Move cursor to the start of the Component Name input whenever Paste Component is selected
+  useEffect(() => {
+    if (activeTab === 'paste') {
+      const timer = setTimeout(() => {
+        const el = pasteNameInputRef.current;
+        if (el) {
+          el.focus();
+          try {
+            el.setSelectionRange(0, 0);
+          } catch (_err) {
+            // Ignore if selection range is unsupported
+          }
+        }
+      }, 10);
+      return () => clearTimeout(timer);
+    }
+  }, [activeTab]);
 
   // Clockie H2 Bridge State (supports nested folders via pathStack + baseFolderId)
   const [bridgeState, setBridgeState] = useState(() =>
@@ -7888,6 +7912,79 @@ export default function NewComponentPlugin({ gaw }) {
     });
   };
 
+  // Tab 4: Paste Component Helpers
+  const stripMarkdownCodeFences = (raw) => {
+    const fence = String.fromCharCode(96, 96, 96);
+    const text = String(raw || '');
+    const trimmed = text.trim();
+    if (trimmed.startsWith(fence) && trimmed.endsWith(fence)) {
+      const firstNewline = trimmed.indexOf('\\n');
+      const lastFence = trimmed.lastIndexOf(fence);
+      if (firstNewline !== -1 && lastFence > firstNewline) {
+        return trimmed.slice(firstNewline + 1, lastFence).replace(/\\r?\\n$/, '');
+      }
+    }
+    return text;
+  };
+
+  const handlePasteFromClipboard = async () => {
+    setFormError('');
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        const clip = await navigator.clipboard.readText();
+        if (clip) {
+          setPasteCode(clip);
+        } else {
+          setFormError('Clipboard is empty.');
+        }
+      } else {
+        setFormError('Clipboard read is not available here — click inside the code box and press Ctrl+V.');
+      }
+    } catch (_err) {
+      setFormError('Browser blocked direct clipboard access — click inside the code box and press Ctrl+V.');
+    }
+  };
+
+  const canCreatePasted = Boolean(pasteName.trim() && pasteCode.trim());
+  const pasteLineCount = pasteCode ? pasteCode.split('\\n').length : 0;
+
+  const handleCreatePasted = (e) => {
+    if (e) e.preventDefault();
+    setFormError('');
+    const rawName = pasteName.trim();
+    const cleanedCode = stripMarkdownCodeFences(pasteCode);
+    if (!rawName || !cleanedCode.trim()) {
+      setFormError('Please enter a component name and paste the component code.');
+      return;
+    }
+
+    // Append .tsx if no file extension was provided in the name
+    const finalFilename = /\\.[a-zA-Z0-9]+$/.test(rawName) ? rawName : rawName + '.tsx';
+    const baseSlug =
+      finalFilename
+        .replace(/\\.(tsx|ts|jsx|js)$/i, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'pasted_component';
+    const pluginId = 'plugin_' + baseSlug + '_' + Date.now();
+    const now = new Date().toISOString();
+
+    saveAndOpenComponent({
+      id: pluginId,
+      name: finalFilename,
+      version: '1.0.0',
+      enabled: 1,
+      icon: 'Boxes',
+      menu_category: 'Custom',
+      route: '/' + baseSlug.replace(/_/g, '-'),
+      description: 'Pasted TSX component',
+      code: cleanedCode,
+      target_area: 'middle',
+      created_at: now,
+      updated_at: now,
+    });
+  };
+
   const visibleEntries = entries.filter((node) => {
     if (isFolderNode(node)) return true;
     if (showAllFiles) return true;
@@ -7984,6 +8081,21 @@ export default function NewComponentPlugin({ gaw }) {
             >
               <HardDrive className="w-3.5 h-3.5" />
               <span>Import from Local File</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setFormError(''); setActiveTab('paste'); }}
+              className={'flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ' + (
+                activeTab === 'paste'
+                  ? 'bg-blue-600 text-white border-blue-500 shadow-xs'
+                  : isDark
+                  ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+              )}
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              <span>Paste Component</span>
             </button>
           </div>
 
@@ -8358,6 +8470,93 @@ export default function NewComponentPlugin({ gaw }) {
                     </div>
                   </div>
                 )}
+              </form>
+            )}
+
+            {/* TAB 4: PASTE COMPONENT */}
+            {activeTab === 'paste' && (
+              <form onSubmit={handleCreatePasted} className="space-y-4">
+                <div>
+                  <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                    Component Name
+                  </label>
+                  <input
+                    ref={pasteNameInputRef}
+                    type="text"
+                    value={pasteName}
+                    onChange={(e) => setPasteName(e.target.value)}
+                    placeholder="e.g. CustomerSummary (adds .tsx automatically if no extension is given)"
+                    className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
+                      isDark
+                        ? 'bg-slate-950 border-slate-700 text-white placeholder-slate-500'
+                        : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                    )}
+                  />
+                  {pasteName.trim() && (
+                    <p className={'text-[11px] font-mono mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                      Filename: {/\\.[a-zA-Z0-9]+$/.test(pasteName.trim()) ? pasteName.trim() : pasteName.trim() + '.tsx'}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <div className="flex items-center gap-2">
+                      <label className={'text-xs font-semibold ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                        Component Code
+                      </label>
+                      {pasteLineCount > 0 && (
+                        <span className={'text-[11px] font-mono ' + (isDark ? 'text-emerald-400' : 'text-emerald-700')}>
+                          ({pasteLineCount} {pasteLineCount === 1 ? 'line' : 'lines'})
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handlePasteFromClipboard}
+                      className={'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ' + (
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-sky-300 hover:bg-slate-800'
+                          : 'bg-white border-slate-300 text-blue-700 hover:bg-slate-100'
+                      )}
+                    >
+                      <ClipboardPaste className="w-3 h-3" />
+                      <span>Paste from Clipboard</span>
+                    </button>
+                  </div>
+                  <textarea
+                    value={pasteCode}
+                    onChange={(e) => setPasteCode(e.target.value)}
+                    spellCheck={false}
+                    rows={14}
+                    placeholder="Paste your React / TypeScript (.tsx) component source code here..."
+                    className={'w-full px-3 py-2.5 rounded-xl border font-mono text-xs leading-relaxed focus:outline-none focus:border-blue-500 transition resize-y ' + (
+                      isDark
+                        ? 'bg-slate-950 border-slate-700 text-slate-100 placeholder-slate-500'
+                        : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                    )}
+                  />
+                </div>
+
+                <div className="pt-1 flex items-center justify-between flex-wrap gap-3">
+                  <span className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                    Outer markdown code fences are stripped automatically if pasted from an AI response.
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={!canCreatePasted}
+                    className={'px-4 py-2 rounded-xl font-semibold text-xs transition flex items-center gap-2 ' + (
+                      canCreatePasted
+                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow cursor-pointer'
+                        : isDark
+                        ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
+                        : 'bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed'
+                    )}
+                  >
+                    <FilePlus className="w-4 h-4" />
+                    <span>Create Component</span>
+                  </button>
+                </div>
               </form>
             )}
           </div>
