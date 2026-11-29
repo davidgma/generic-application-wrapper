@@ -4244,19 +4244,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                               <Folder className={`w-3 h-3 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
                               <span>System ({systemPlugins.length})</span>
                             </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleOpenNewComponent();
-                              }}
-                              className={`p-0.5 rounded transition cursor-pointer ${
-                                isDark ? 'hover:bg-slate-700 text-sky-400 hover:text-white' : 'hover:bg-slate-200 text-sky-600 hover:text-black'
-                              }`}
-                              title="New / Import Component (Alt+N C)"
-                            >
-                              <Plus className="w-3 h-3" />
-                            </button>
                           </div>
                           {expandedFolders.pluginsSystem && (
                             <div className="pl-4 space-y-0.5 mt-0.5 border-l ml-2 border-sky-500/20">
@@ -6043,7 +6030,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.27 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.28 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)

@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.27
+                      v1.28
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -7538,17 +7538,13 @@ export default function NewComponentPlugin({ gaw }) {
 
   // Blank Component Form State
   const [blankName, setBlankName] = useState('');
-  const [blankCategory, setBlankCategory] = useState('Custom');
   const [blankDescription, setBlankDescription] = useState('Custom dynamic TSX component');
-  const [blankTargetArea, setBlankTargetArea] = useState('middle');
 
   // Local File Import State
   const [localFileContent, setLocalFileContent] = useState('');
   const [localFileName, setLocalFileName] = useState('');
   const [localName, setLocalName] = useState('');
-  const [localCategory, setLocalCategory] = useState('Custom');
   const [localDescription, setLocalDescription] = useState('Imported local TSX component');
-  const [localTargetArea, setLocalTargetArea] = useState('middle');
   const [formError, setFormError] = useState('');
   const fileInputRef = useRef(null);
 
@@ -7774,11 +7770,11 @@ export default function NewComponentPlugin({ gaw }) {
       version: '1.0.0',
       enabled: 1,
       icon: 'Boxes',
-      menu_category: blankCategory,
+      menu_category: 'Custom',
       route: '/' + finalName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
       description: blankDescription.trim() || 'Custom dynamic TSX component',
       code: starterCode,
-      target_area: blankTargetArea,
+      target_area: 'middle',
       created_at: now,
       updated_at: now,
     });
@@ -7882,11 +7878,11 @@ export default function NewComponentPlugin({ gaw }) {
       version: '1.0.0',
       enabled: 1,
       icon: 'Boxes',
-      menu_category: localCategory,
+      menu_category: 'Custom',
       route: '/' + finalName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
       description: localDescription.trim() || 'Imported local TSX component',
       code: localFileContent,
-      target_area: localTargetArea,
+      target_area: 'middle',
       created_at: now,
       updated_at: now,
     });
@@ -7926,14 +7922,10 @@ export default function NewComponentPlugin({ gaw }) {
                 New Component
               </h1>
               <p className={'text-[11px] mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                Create a new blank TSX component in the IDE or import an existing component from Clockie H2 cloud drives or your computer.
+                Create a new blank User TSX component in the IDE or import an existing component from Clockie H2 cloud drives or your computer.
               </p>
             </div>
           </div>
-
-          <span className="px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/25">
-            System Component
-          </span>
         </div>
 
         {/* Main Card */}
@@ -8025,46 +8017,6 @@ export default function NewComponentPlugin({ gaw }) {
                         : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
                     )}
                   />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
-                      Category
-                    </label>
-                    <select
-                      value={blankCategory}
-                      onChange={(e) => setBlankCategory(e.target.value)}
-                      className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
-                        isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                      )}
-                    >
-                      <option value="Custom">Custom</option>
-                      <option value="Commercial">Commercial</option>
-                      <option value="Logistics">Logistics</option>
-                      <option value="Analytics">Analytics</option>
-                      <option value="Finance">Finance</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
-                      App Mode Layout Area
-                    </label>
-                    <select
-                      value={blankTargetArea}
-                      onChange={(e) => setBlankTargetArea(e.target.value)}
-                      className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
-                        isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                      )}
-                    >
-                      <option value="middle">Middle (Main Workspace)</option>
-                      <option value="top">Top Bar</option>
-                      <option value="left">Left Sidebar</option>
-                      <option value="right">Right Panel</option>
-                      <option value="bottom">Bottom Footer</option>
-                    </select>
-                  </div>
                 </div>
 
                 <div>
@@ -8378,46 +8330,6 @@ export default function NewComponentPlugin({ gaw }) {
                           isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
                         )}
                       />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
-                          Category
-                        </label>
-                        <select
-                          value={localCategory}
-                          onChange={(e) => setLocalCategory(e.target.value)}
-                          className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 ' + (
-                            isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                          )}
-                        >
-                          <option value="Custom">Custom</option>
-                          <option value="Commercial">Commercial</option>
-                          <option value="Logistics">Logistics</option>
-                          <option value="Analytics">Analytics</option>
-                          <option value="Finance">Finance</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className={'block text-xs font-semibold mb-1 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
-                          App Mode Layout Area
-                        </label>
-                        <select
-                          value={localTargetArea}
-                          onChange={(e) => setLocalTargetArea(e.target.value)}
-                          className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 ' + (
-                            isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                          )}
-                        >
-                          <option value="middle">Middle (Main Workspace)</option>
-                          <option value="top">Top Bar</option>
-                          <option value="left">Left Sidebar</option>
-                          <option value="right">Right Panel</option>
-                          <option value="bottom">Bottom Footer</option>
-                        </select>
-                      </div>
                     </div>
 
                     <div>
