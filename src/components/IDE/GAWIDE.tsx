@@ -119,7 +119,6 @@ interface GAWIDEProps {
   targetTab?: TargetTabInfo | null;
   onClearTargetTab?: () => void;
   onOpenSpreadsheet?: (data: { columns: string[]; values: any[][] }, sheetName?: string) => void;
-  onOpenAI?: () => void;
   onOpenAddPluginModal?: () => void;
   onEditReportVisual?: (report: SavedReport) => void;
   onNewReportVisual?: () => void;
@@ -142,7 +141,6 @@ export type MenuKey =
   | 'View'
   | 'Go'
   | 'Run'
-  | 'Terminal'
   | 'Tools'
   | 'Help';
 
@@ -162,7 +160,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   targetTab,
   onClearTargetTab,
   onOpenSpreadsheet,
-  onOpenAI,
   onOpenAddPluginModal,
   onEditReportVisual,
   onNewReportVisual,
@@ -2770,7 +2767,11 @@ export default function ${componentName}({ gawContext }: PluginProps) {
         id: 'cmd_ai_spec',
         title: 'Tools: AI Specification Generator...',
         shortcut: '',
-        action: () => onOpenAI?.(),
+        action: () =>
+          openAndTogglePlugin(
+            'plugin_ai_spec_generator',
+            'AI Specification & Component Generator'
+          ),
       },
       {
         id: 'cmd_toggle_minimap',
@@ -2884,7 +2885,6 @@ export default function ${componentName}({ gawContext }: PluginProps) {
     handleToggleViewInIDE,
     onNewReportVisual,
     onOpenAddPluginModal,
-    onOpenAI,
     openAndTogglePlugin,
     openOrActivateItem,
   ]);
@@ -3401,27 +3401,14 @@ export default function ${componentName}({ gawContext }: PluginProps) {
         action: () => setQueryResults([]),
       },
     ],
-    Terminal: [
-      {
-        label: 'Toggle Output / Terminal Panel',
-        shortcut: 'Ctrl+`',
-        action: () => {
-          if (queryResults.length === 0 && activeTab) {
-            runCurrentQuery();
-          } else {
-            setQueryResults([]);
-          }
-        },
-      },
-      {
-        label: 'Clear Terminal Output',
-        action: () => setQueryResults([]),
-      },
-    ],
     Tools: [
       {
         label: 'AI Specification Generator...',
-        action: () => onOpenAI?.(),
+        action: () =>
+          openAndTogglePlugin(
+            'plugin_ai_spec_generator',
+            'AI Specification & Component Generator'
+          ),
       },
       {
         label: 'Visual Report Builder...',
@@ -3642,7 +3629,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
             </div>
 
             <div className="flex items-center gap-0.5 font-medium text-[11px]">
-              {(['File', 'Edit', 'Selection', 'Bridge', 'View', 'Go', 'Run', 'Terminal', 'Tools', 'Help'] as MenuKey[]).map((mKey) => (
+              {(['File', 'Edit', 'Selection', 'Bridge', 'View', 'Go', 'Run', 'Tools', 'Help'] as MenuKey[]).map((mKey) => (
                 <div key={mKey} className="relative">
                   <button
                     onClick={() => setActiveMenu((prev) => (prev === mKey ? null : mKey))}
@@ -3737,21 +3724,24 @@ export default function ${componentName}({ gawContext }: PluginProps) {
               </div>
             )}
 
-            {onOpenAI && (
-              <button
-                type="button"
-                onClick={onOpenAI}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition cursor-pointer ${
-                  isDark
-                    ? 'hover:bg-[#3c3c3c] text-sky-300'
-                    : 'hover:bg-slate-200 text-blue-700'
-                }`}
-                title="Open AI Specification Generator"
-              >
-                <Sparkles className="w-3 h-3 text-sky-400" />
-                <span>AI Spec</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() =>
+                openAndTogglePlugin(
+                  'plugin_ai_spec_generator',
+                  'AI Specification & Component Generator'
+                )
+              }
+              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition cursor-pointer ${
+                isDark
+                  ? 'hover:bg-[#3c3c3c] text-sky-300'
+                  : 'hover:bg-slate-200 text-blue-700'
+              }`}
+              title="Open AI Specification & Component Prompt Exporter"
+            >
+              <Sparkles className="w-3 h-3 text-sky-400" />
+              <span>AI Spec</span>
+            </button>
 
             {onToggleTheme && (
               <button
@@ -5876,7 +5866,7 @@ export default function ${componentName}({ gawContext }: PluginProps) {
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.22 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.24 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)

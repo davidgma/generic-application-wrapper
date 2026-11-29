@@ -20,6 +20,12 @@ import { logDebugStage, APP_START_TIME } from './utils/debugLogger';
 import { QueryGrid } from './components/QueryGrid';
 import { MultiQueryResultsView } from './components/MultiQueryResultsView';
 import type { TargetTabInfo } from './components/IDE/GAWIDE';
+import {
+  getEffectiveBindings,
+  keyboardEventToStepString,
+  loadCustomShortcuts,
+  splitBindingSteps,
+} from './components/IDE/ideShortcuts';
 import { PluginHost } from './components/PluginHost';
 import { ConflictDialog } from './components/ConflictDialog';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -31,7 +37,6 @@ const GAWIDE = lazy(() => import('./components/IDE/GAWIDE').then((m) => ({ defau
 const SpreadsheetView = lazy(() => import('./components/SpreadsheetView').then((m) => ({ default: m.SpreadsheetView })));
 const ReportViewer = lazy(() => import('./components/ReportViewer').then((m) => ({ default: m.ReportViewer })));
 const ReportBuilder = lazy(() => import('./components/ReportBuilder').then((m) => ({ default: m.ReportBuilder })));
-const AIAssistant = lazy(() => import('./components/AIAssistant').then((m) => ({ default: m.AIAssistant })));
 const AddPluginModal = lazy(() => import('./components/AddPluginModal').then((m) => ({ default: m.AddPluginModal })));
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 
@@ -224,7 +229,6 @@ export default function App() {
 
   // Modals
   const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [showAIModal, setShowAIModal] = useState(false);
   const [showReportBuilder, setShowReportBuilder] = useState(false);
   const [reportToEdit, setReportToEdit] = useState<SavedReport | null>(null);
   const [showAddPluginModal, setShowAddPluginModal] = useState(false);
@@ -1169,9 +1173,68 @@ export default function App() {
     }
   }, [spreadsheetSource, handleSelectTable, handleSelectQuery, navigateTo, plugins, appSettings.initialPlugin, getInitialAppView]);
 
-  // IDE-only keyboard shortcuts (including Ctrl+Shift+F mode switch and Ctrl+Shift+D sidebar toggle)
-  // are handled centrally inside GAWIDE's unified customizable chord/shortcut engine so App Mode
-  // remains free of custom keyboard shortcuts (native browser cut/copy/paste only).
+  // In App Mode, keep all custom keyboard shortcuts disabled EXCEPT the IDE mode toggle
+  // (default Ctrl+Shift+F, automatically honoring any custom binding saved for 'ide.toggleMode').
+  // Native browser Cut / Copy / Paste remain untouched. In IDE Mode, GAWIDE handles all shortcuts.
+  useEffect(() => {
+    if (mode !== 'app') return;
+    let pendingPrefix: string | null = null;
+    let chordTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearChord = () => {
+      if (chordTimer) {
+        clearTimeout(chordTimer);
+        chordTimer = null;
+      }
+      pendingPrefix = null;
+    };
+
+    const handleAppModeToggleKey = (e: KeyboardEvent) => {
+      const step = keyboardEventToStepString(e);
+      if (!step) return;
+
+      const bindings = getEffectiveBindings('ide.toggleMode', loadCustomShortcuts());
+      const parsed = bindings.map(splitBindingSteps).filter((s) => s.length > 0);
+
+      if (pendingPrefix) {
+        const matchedTwoStep = parsed.some(
+          (steps) => steps.length === 2 && steps[0] === pendingPrefix && steps[1] === step
+        );
+        clearChord();
+        if (matchedTwoStep) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleToggleMode('ide');
+        }
+        return;
+      }
+
+      const matchedSingle = parsed.some((steps) => steps.length === 1 && steps[0] === step);
+      if (matchedSingle) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') {
+          e.stopImmediatePropagation();
+        }
+        handleToggleMode('ide');
+        return;
+      }
+
+      const startsTwoStep = parsed.some((steps) => steps.length === 2 && steps[0] === step);
+      if (startsTwoStep) {
+        e.preventDefault();
+        e.stopPropagation();
+        pendingPrefix = step;
+        chordTimer = setTimeout(clearChord, 1800);
+      }
+    };
+
+    window.addEventListener('keydown', handleAppModeToggleKey, true);
+    return () => {
+      clearChord();
+      window.removeEventListener('keydown', handleAppModeToggleKey, true);
+    };
+  }, [mode, handleToggleMode]);
 
 
   const isEngineReadyRef = useRef(isEngineReady);
@@ -1401,7 +1464,21 @@ export default function App() {
           eventBusApi.emit('view_changed', `plugin:${plgId}`, 'plugins');
         },
         openIDE: (tab?: any) => handleOpenInIDE(tab),
-        openAI: () => setShowAIModal(true),
+        openAI: () => {
+          if (mode === 'ide') {
+            handleOpenInIDE({
+              type: 'plugin',
+              id: 'plugin_ai_spec_generator',
+              name: 'AI Specification & Component Generator',
+              openInView: true,
+            });
+          } else {
+            setActiveView('plugin:plugin_ai_spec_generator');
+            setActiveRoute('plugins');
+            navigateTo('plugins', 'plugin:plugin_ai_spec_generator');
+            eventBusApi.emit('view_changed', 'plugin:plugin_ai_spec_generator', 'plugins');
+          }
+        },
         openSettings: () => {
           if (mode === 'ide') {
             handleOpenInIDE({ type: 'plugin', id: 'plugin_settings', name: 'Settings & Workspace Preferences', openInView: true });
@@ -1813,7 +1890,6 @@ export default function App() {
               targetTab={ideTargetTab}
               onClearTargetTab={() => setIdeTargetTab(null)}
               onOpenSpreadsheet={handleOpenSpreadsheet}
-              onOpenAI={() => setShowAIModal(true)}
               onOpenAddPluginModal={() => setShowAddPluginModal(true)}
               onEditReportVisual={(rep) => {
                 setReportToEdit(rep);
@@ -2162,33 +2238,7 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* 4. AI Specification Exporter Modal */}
-      {showAIModal && (
-        <Suspense fallback={null}>
-          <AIAssistant
-            onClose={() => setShowAIModal(false)}
-            onInstallPlugin={(plg) => {
-              const engine = SQLiteEngine.getInstance();
-              const now = new Date().toISOString();
-              engine.run(
-                'INSERT OR REPLACE INTO t_gaw_plugins (id, name, version, enabled, icon, menu_category, route, description, code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [plg.id, plg.name, '1.0.0', 1, plg.icon, plg.menu_category, plg.route, plg.description, plg.code, now, now]
-              );
-              engine.notifyChange(true);
-              toastApi.success(`Installed plugin "${plg.name}" into SQLite!`);
-              refreshDatabaseState();
-              if (mode === 'ide') {
-                handleOpenInIDE({ type: 'plugin', id: plg.id, name: plg.name });
-              } else {
-                setActiveView(`plugin:${plg.id}`);
-              }
-            }}
-            theme={theme}
-          />
-        </Suspense>
-      )}
-
-      {/* 5. Report Builder Modal */}
+      {/* 4. Report Builder Modal */}
       {showReportBuilder && (
         <Suspense fallback={null}>
           <ReportBuilder
