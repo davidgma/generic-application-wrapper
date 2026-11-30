@@ -623,6 +623,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const toggledTabIdsRef = useRef<Record<string, boolean>>(toggledTabIds);
   toggledTabIdsRef.current = toggledTabIds;
   const isViewToggled = !!(activeTabId && toggledTabIds[activeTabId]);
+  const isEditingCode = Boolean(activeTab && !isViewToggled);
 
   const handleToggleViewInIDE = useCallback(() => {
     if (!activeTabId) return;
@@ -2859,6 +2860,45 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     gawContext?.toast?.success?.('Workspace schema, Explorer, and component caches refreshed.');
   }, [gawContext, h2BridgeEngine]);
 
+  // Go -> Go to Line / Column... (focus Monaco on next frame after menu closes so Quick Input opens reliably)
+  const handleGoToLine = useCallback(() => {
+    if (!activeTab || isViewToggled) return;
+    requestAnimationFrame(() => {
+      editorRef.current?.focus();
+      editorRef.current?.getAction('editor.action.gotoLine')?.run();
+    });
+  }, [activeTab, isViewToggled]);
+
+  // Go -> Next Tab (Alt+Down) and Previous Tab (Alt+Up)
+  const handleNextTab = useCallback(() => {
+    if (tabs.length < 2) return;
+    const idx = tabs.findIndex((t) => t.id === activeTabId);
+    if (idx !== -1) {
+      setActiveTabId(tabs[(idx + 1) % tabs.length].id);
+    }
+  }, [tabs, activeTabId]);
+
+  const handlePrevTab = useCallback(() => {
+    if (tabs.length < 2) return;
+    const idx = tabs.findIndex((t) => t.id === activeTabId);
+    if (idx !== -1) {
+      setActiveTabId(tabs[(idx - 1 + tabs.length) % tabs.length].id);
+    }
+  }, [tabs, activeTabId]);
+
+  // Go -> Move Line Up (Ctrl+Shift+Up) and Move Line Down (Ctrl+Shift+Down)
+  const handleMoveLineUp = useCallback(() => {
+    if (!activeTab || isViewToggled) return;
+    editorRef.current?.focus();
+    editorRef.current?.getAction('editor.action.moveLinesUpAction')?.run();
+  }, [activeTab, isViewToggled]);
+
+  const handleMoveLineDown = useCallback(() => {
+    if (!activeTab || isViewToggled) return;
+    editorRef.current?.focus();
+    editorRef.current?.getAction('editor.action.moveLinesDownAction')?.run();
+  }, [activeTab, isViewToggled]);
+
   // Keep latest action closures wired into the unified capture-phase shortcut dispatcher
   shortcutActionHandlersRef.current = {
     'file.new.component': () => handleOpenNewComponent(),
@@ -2891,6 +2931,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     },
     'view.shortcuts.system': () => handleOpenShortcutsComponent('system'),
     'view.shortcuts.custom': () => handleOpenShortcutsComponent('custom'),
+    'view.toggleLivePreview': () => setShowLivePreview((p) => !p),
+    'view.toggleMinimap': () => handleToggleMinimap(),
+    'go.nextTab': () => handleNextTab(),
+    'go.prevTab': () => handlePrevTab(),
+    'go.moveLineUp': () => handleMoveLineUp(),
+    'go.moveLineDown': () => handleMoveLineDown(),
     'help.about': () => setShowAboutModal(true),
     'ide.commandPalette': () => setShowCommandPalette(true),
     'ide.toggleSidebar': () => setIsPrimarySidebarOpen((prev) => !prev),
@@ -3049,7 +3095,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       {
         id: 'cmd_toggle_minimap',
         title: 'View: Toggle Minimap',
-        shortcut: '',
+        shortcut: getMenuShortcut('view.toggleMinimap'),
         action: () => handleToggleMinimap(),
       },
       {
@@ -3288,11 +3334,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             action: () => handleOpenDrive('local'),
           },
         ],
-      },
-      {
-        label: 'Open Object / Command Palette...',
-        shortcut: getMenuShortcut('ide.commandPalette'),
-        action: () => setShowCommandPalette(true),
         divider: true,
       },
       {
@@ -3414,6 +3455,15 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         divider: true,
       },
       {
+        label: 'Toggle Line Comment',
+        shortcut: getMenuShortcut('ide.toggleComment'),
+        disabled: !isEditingCode,
+        action: () => {
+          editorRef.current?.focus();
+          handleToggleCommentsRef.current?.();
+        },
+      },
+      {
         label: 'Format Document (Prettier)',
         shortcut: getMenuShortcut('ide.formatDocument'),
         action: () => handleFormatDocument(),
@@ -3476,20 +3526,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         shortcut: 'Shift+Alt+Down',
         action: () => {
           editorRef.current?.getAction('editor.action.copyLinesDownAction')?.run();
-        },
-      },
-      {
-        label: 'Move Line Up',
-        shortcut: 'Alt+Up',
-        action: () => {
-          editorRef.current?.getAction('editor.action.moveLinesUpAction')?.run();
-        },
-      },
-      {
-        label: 'Move Line Down',
-        shortcut: 'Alt+Down',
-        action: () => {
-          editorRef.current?.getAction('editor.action.moveLinesDownAction')?.run();
         },
       },
     ],
@@ -3599,6 +3635,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       },
       {
         label: 'Toggle Live TSX Preview',
+        mnemonic: 'P',
+        shortcut: getMenuShortcut('view.toggleLivePreview'),
         action: () => setShowLivePreview((p) => !p),
       },
       {
@@ -3609,6 +3647,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       {
         label: 'Toggle Minimap',
         mnemonic: 'M',
+        shortcut: getMenuShortcut('view.toggleMinimap'),
         action: () => handleToggleMinimap(),
         divider: true,
       },
@@ -3622,34 +3661,38 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         label: 'Go to Line / Column...',
         mnemonic: 'G',
         shortcut: 'Ctrl+G',
-        action: () => {
-          editorRef.current?.getAction('editor.action.gotoLine')?.run();
-        },
+        disabled: !isEditingCode,
+        action: () => handleGoToLine(),
         divider: true,
       },
       {
         label: 'Next Tab',
         mnemonic: 'N',
-        shortcut: 'Alt+Right',
-        action: () => {
-          const idx = tabs.findIndex((t) => t.id === activeTabId);
-          if (idx !== -1 && tabs.length > 1) {
-            const nextTab = tabs[(idx + 1) % tabs.length];
-            setActiveTabId(nextTab.id);
-          }
-        },
+        shortcut: getMenuShortcut('go.nextTab'),
+        disabled: tabs.length < 2,
+        action: () => handleNextTab(),
       },
       {
         label: 'Previous Tab',
         mnemonic: 'P',
-        shortcut: 'Alt+Left',
-        action: () => {
-          const idx = tabs.findIndex((t) => t.id === activeTabId);
-          if (idx !== -1 && tabs.length > 1) {
-            const prevTab = tabs[(idx - 1 + tabs.length) % tabs.length];
-            setActiveTabId(prevTab.id);
-          }
-        },
+        shortcut: getMenuShortcut('go.prevTab'),
+        disabled: tabs.length < 2,
+        action: () => handlePrevTab(),
+        divider: true,
+      },
+      {
+        label: 'Move Line Up',
+        mnemonic: 'U',
+        shortcut: getMenuShortcut('go.moveLineUp'),
+        disabled: !isEditingCode,
+        action: () => handleMoveLineUp(),
+      },
+      {
+        label: 'Move Line Down',
+        mnemonic: 'D',
+        shortcut: getMenuShortcut('go.moveLineDown'),
+        disabled: !isEditingCode,
+        action: () => handleMoveLineDown(),
       },
     ],
     Run: [
@@ -6034,7 +6077,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.29 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.31 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)

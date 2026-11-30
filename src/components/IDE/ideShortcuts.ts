@@ -5,7 +5,7 @@
  * - Window.localStorage (MDN): https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage
  */
 
-export type ShortcutCategory = 'File' | 'Edit' | 'Bridge' | 'View' | 'Help' | 'IDE';
+export type ShortcutCategory = 'File' | 'Edit' | 'Bridge' | 'View' | 'Go' | 'Help' | 'IDE';
 
 export type ShortcutActionId =
   | 'file.new.component'
@@ -37,6 +37,12 @@ export type ShortcutActionId =
   | 'view.refresh'
   | 'view.shortcuts.system'
   | 'view.shortcuts.custom'
+  | 'view.toggleLivePreview'
+  | 'view.toggleMinimap'
+  | 'go.nextTab'
+  | 'go.prevTab'
+  | 'go.moveLineUp'
+  | 'go.moveLineDown'
   | 'help.about'
   | 'ide.commandPalette'
   | 'ide.toggleSidebar'
@@ -303,6 +309,56 @@ export const SYSTEM_SHORTCUTS: ShortcutDefinition[] = [
     category: 'View',
     defaultBindings: ['Alt+V C'],
     description: 'Customize keyboard shortcuts and chords for IDE Mode.',
+    customizable: true,
+  },
+  {
+    id: 'view.toggleLivePreview',
+    label: 'View: Toggle Live TSX Preview',
+    category: 'View',
+    defaultBindings: ['Alt+V P'],
+    description: 'Show or hide the side-by-side live TSX preview pane.',
+    customizable: true,
+  },
+  {
+    id: 'view.toggleMinimap',
+    label: 'View: Toggle Minimap',
+    category: 'View',
+    defaultBindings: ['Alt+V M'],
+    description: 'Show or hide the code minimap on the right side of the editor.',
+    customizable: true,
+  },
+
+  // --- Go ---
+  {
+    id: 'go.nextTab',
+    label: 'Go: Next Tab',
+    category: 'Go',
+    defaultBindings: ['Alt+Down'],
+    description: 'Switch to the next open IDE tab (aligned with Google Sheets).',
+    customizable: true,
+  },
+  {
+    id: 'go.prevTab',
+    label: 'Go: Previous Tab',
+    category: 'Go',
+    defaultBindings: ['Alt+Up'],
+    description: 'Switch to the previous open IDE tab (aligned with Google Sheets).',
+    customizable: true,
+  },
+  {
+    id: 'go.moveLineUp',
+    label: 'Go: Move Line Up',
+    category: 'Go',
+    defaultBindings: ['Ctrl+Shift+Up'],
+    description: 'Move the current line or selected lines up by one row in the editor.',
+    customizable: true,
+  },
+  {
+    id: 'go.moveLineDown',
+    label: 'Go: Move Line Down',
+    category: 'Go',
+    defaultBindings: ['Ctrl+Shift+Down'],
+    description: 'Move the current line or selected lines down by one row in the editor.',
     customizable: true,
   },
 

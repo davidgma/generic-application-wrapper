@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.29
+                      v1.31
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -6893,7 +6893,7 @@ import {
   Trash2,
 } from 'lucide-react';
 
-const CATEGORY_ORDER = ['File', 'Edit', 'Bridge', 'View', 'Help', 'IDE'];
+const CATEGORY_ORDER = ['File', 'Edit', 'Bridge', 'View', 'Go', 'Help', 'IDE'];
 
 export default function ShortcutsPlugin({ gaw }) {
   const shortcutsApi = gaw.shortcuts;
