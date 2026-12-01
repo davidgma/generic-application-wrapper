@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.38
+                      v1.39
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -6385,6 +6385,13 @@ export default function SettingsPlugin({ gaw }) {
     return false;
   });
 
+  const [defaultCodeView, setDefaultCodeView] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('gaw_default_code_view') !== 'false';
+    }
+    return true;
+  });
+
   const [ideSidebarWidth, setIdeSidebarWidth] = useState(() => {
     if (typeof window !== 'undefined') {
       const parsed = Number(localStorage.getItem('gaw_ide_sidebar_width'));
@@ -6426,6 +6433,7 @@ export default function SettingsPlugin({ gaw }) {
 
     setFormatOnSave(localStorage.getItem('gaw_format_on_save') !== 'false');
     setShowMinimap(localStorage.getItem('gaw_editor_minimap') === 'true');
+    setDefaultCodeView(localStorage.getItem('gaw_default_code_view') !== 'false');
 
     const sWidth = Number(localStorage.getItem('gaw_ide_sidebar_width'));
     setIdeSidebarWidth(Number.isFinite(sWidth) && sWidth >= 180 && sWidth <= 650 ? Math.round(sWidth) : 260);
@@ -6450,6 +6458,7 @@ export default function SettingsPlugin({ gaw }) {
       if (typeof prefs.tabSize === 'number') setEditorTabSize(prefs.tabSize);
       if (typeof prefs.formatOnSave === 'boolean') setFormatOnSave(prefs.formatOnSave);
       if (typeof prefs.showMinimap === 'boolean') setShowMinimap(prefs.showMinimap);
+      if (typeof prefs.defaultCodeView === 'boolean') setDefaultCodeView(prefs.defaultCodeView);
     });
     const unsubLayout = gaw.eventBus?.on('ide_layout_prefs_changed', (layout) => {
       if (layout && typeof layout.ideSidebarWidth === 'number') {
@@ -6571,17 +6580,20 @@ export default function SettingsPlugin({ gaw }) {
     const nextTabSize = patch.tabSize !== undefined ? patch.tabSize : editorTabSize;
     const nextFormatOnSave = patch.formatOnSave !== undefined ? patch.formatOnSave : formatOnSave;
     const nextShowMinimap = patch.showMinimap !== undefined ? patch.showMinimap : showMinimap;
+    const nextDefaultCodeView = patch.defaultCodeView !== undefined ? patch.defaultCodeView : defaultCodeView;
 
     setEditorFontSize(nextFontSize);
     setEditorTabSize(nextTabSize);
     setFormatOnSave(nextFormatOnSave);
     setShowMinimap(nextShowMinimap);
+    setDefaultCodeView(nextDefaultCodeView);
 
     if (typeof window !== 'undefined') {
       localStorage.setItem('gaw_editor_font_size', String(nextFontSize));
       localStorage.setItem('gaw_editor_tab_size', String(nextTabSize));
       localStorage.setItem('gaw_format_on_save', String(nextFormatOnSave));
       localStorage.setItem('gaw_editor_minimap', String(nextShowMinimap));
+      localStorage.setItem('gaw_default_code_view', String(nextDefaultCodeView));
     }
 
     gaw.eventBus?.emit('ide_editor_prefs_changed', {
@@ -6589,6 +6601,7 @@ export default function SettingsPlugin({ gaw }) {
       tabSize: nextTabSize,
       formatOnSave: nextFormatOnSave,
       showMinimap: nextShowMinimap,
+      defaultCodeView: nextDefaultCodeView,
     });
   };
 
@@ -7412,6 +7425,30 @@ export default function SettingsPlugin({ gaw }) {
                     type="checkbox"
                     checked={showMinimap}
                     onChange={(e) => updateEditorPref({ showMinimap: e.target.checked })}
+                    className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+                  />
+                </label>
+
+                <label
+                  className={
+                    'sm:col-span-2 p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ' +
+                    (isDark
+                      ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                      : 'bg-slate-50 border-slate-200 hover:border-slate-300')
+                  }
+                >
+                  <div>
+                    <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
+                      Default Code View (Explorer)
+                    </div>
+                    <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                      When on, newly opened Explorer items start in Code / SQL / JSON view; when off, they open in Live UI / Data / Results / Report view (View → Toggle Default Code View)
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={defaultCodeView}
+                    onChange={(e) => updateEditorPref({ defaultCodeView: e.target.checked })}
                     className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
                   />
                 </label>

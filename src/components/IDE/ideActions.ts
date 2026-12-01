@@ -85,6 +85,7 @@ export type IDEActionId =
   | 'view.toggleSidebar'
   | 'view.toggleLivePreview'
   | 'view.toggleView'
+  | 'view.toggleDefaultCodeView'
   | 'view.toggleMinimap'
   | 'view.toggleTheme'
   // Go
@@ -702,6 +703,15 @@ export const IDE_ACTIONS_CATALOGUE: IDEActionDefinition[] = [
     defaultColor: 'blue',
     shortcutActionId: 'ide.toggleView',
     description: 'Switch the active tab between source code and rendered preview/data/report.',
+  },
+  {
+    id: 'view.toggleDefaultCodeView',
+    label: 'Toggle Default Code View',
+    menuPath: 'View → Toggle Default Code View',
+    category: 'View',
+    defaultIcon: 'FileCode',
+    defaultColor: 'blue',
+    description: 'Toggle whether newly opened Explorer items start in Code View or Alternate View (Live UI / Data / Results / Report).',
   },
   {
     id: 'view.toggleMinimap',

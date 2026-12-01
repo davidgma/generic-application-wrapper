@@ -422,6 +422,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const [showMinimap, setShowMinimap] = useState(() => {
     return safeStorage.getItem('gaw_editor_minimap') === 'true';
   });
+  // Builder Preference: when true (default), clicking an unopened Explorer item opens Code View;
+  // when false, newly opened Explorer tabs start in Alternate View (Live UI / Data / Results / Report).
+  const [defaultCodeView, setDefaultCodeView] = useState(() => {
+    return safeStorage.getItem('gaw_default_code_view') !== 'false';
+  });
+  const defaultCodeViewRef = useRef<boolean>(defaultCodeView);
+  defaultCodeViewRef.current = defaultCodeView;
   const [toolbarsConfig, setToolbarsConfig] = useState<BuilderToolbarsPrefs>(() =>
     loadToolbarsConfig()
   );
@@ -437,6 +444,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       if (typeof prefs.tabSize === 'number') setEditorTabSize(prefs.tabSize);
       if (typeof prefs.formatOnSave === 'boolean') setFormatOnSave(prefs.formatOnSave);
       if (typeof prefs.showMinimap === 'boolean') setShowMinimap(prefs.showMinimap);
+      if (typeof prefs.defaultCodeView === 'boolean') setDefaultCodeView(prefs.defaultCodeView);
     });
     const unsubLayout = gawContext?.eventBus?.on('ide_layout_prefs_changed', (layout: any) => {
       if (!layout || typeof layout !== 'object') return;
@@ -454,6 +462,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     });
     const unsubBuilderPrefs = gawContext?.eventBus?.on('builder_prefs_changed', () => {
       setToolbarsConfig(loadToolbarsConfig());
+      setDefaultCodeView(safeStorage.getItem('gaw_default_code_view') !== 'false');
     });
     const unsubExecuteAction = gawContext?.eventBus?.on(
       'ide_execute_action',
@@ -481,6 +490,20 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       return next;
     });
   }, [gawContext?.eventBus]);
+
+  const handleToggleDefaultCodeView = useCallback(() => {
+    setDefaultCodeView((prev) => {
+      const next = !prev;
+      safeStorage.setItem('gaw_default_code_view', String(next));
+      gawContext?.eventBus?.emit?.('ide_editor_prefs_changed', { defaultCodeView: next });
+      gawContext?.toast?.info?.(
+        next
+          ? 'Default Code View: On (new Explorer tabs open in Code / SQL / JSON).'
+          : 'Default Code View: Off (new Explorer tabs open in Live UI / Data / Results / Report).'
+      );
+      return next;
+    });
+  }, [gawContext]);
 
   // Explorer Tree Expansion with persistence across leaving/returning to IDE
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>(() => {
@@ -926,6 +949,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   // Asynchronous query/view result computation for toggled view in IDE (Code <-> Preview/Data/Results/Report)
   const [toggledResultsState, setToggledResultsState] = useState<QueryResult[]>([]);
   const lastExecutedTabContentRef = useRef<string>('');
+  const queryResultsTabIdRef = useRef<string>('');
 
   useEffect(() => {
     if (!isViewToggled || !activeTab) {
@@ -936,8 +960,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
     const currentTabKey = `${activeTab.id}:${activeTab.type}:${activeTab.content}`;
 
-    // If queryResults from runCurrentQuery exists and activeTab is a query, use it
-    if ((activeTab.type === 'query' || activeTab.type === 'sql') && queryResults.length > 0) {
+    // Only reuse queryResults from runCurrentQuery if they belong to this exact active tab
+    if (
+      (activeTab.type === 'query' || activeTab.type === 'sql') &&
+      queryResults.length > 0 &&
+      queryResultsTabIdRef.current === activeTab.id
+    ) {
       const formatted = queryResults.map((r) => {
         if (!r.columns || r.columns.length === 0 || (r.columns.length === 2 && r.columns[0] === 'status')) {
           return { ...r, columns: ['Status'], values: [['Sql statement ran successfully']] };
@@ -1127,9 +1155,16 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     [isItemActive, isDark]
   );
 
-  // Open or Activate an item in a tab
+  // Open or Activate an item in a tab.
+  // - source: 'explorer' preserves existing tab view state when already open, and applies the
+  //   Default Code View builder preference when opening a brand-new tab.
+  // - source: 'forceView' always displays the Alternate/Live View (used by menu-launched System UIs & hover Play).
+  // - source: 'forceCode' always displays Code View (used by Search-in-Files matches & hover Code icon).
   const openOrActivateItem = useCallback(
-    (item: TargetTabInfo | { type: 'types' | 'json'; id?: string; name?: string }) => {
+    (
+      item: TargetTabInfo | { type: 'types' | 'json'; id?: string; name?: string },
+      options?: { source?: 'explorer' | 'forceCode' | 'forceView' }
+    ) => {
       let tabId = '';
       let title = '';
       let content = '';
@@ -1237,12 +1272,45 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           (item.type === 'report' && item.id && t.reportId === item.id)
       );
       const resolvedTabId = existingMatch ? existingMatch.id : tabId;
+      const supportsAlternateView =
+        item.type === 'plugin' ||
+        item.type === 'table' ||
+        item.type === 'query' ||
+        item.type === 'report';
+      const source = options?.source;
 
-      if ((item as TargetTabInfo).openInView && resolvedTabId) {
-        setToggledTabIds((prev) => ({
-          ...prev,
-          [resolvedTabId]: true,
-        }));
+      if (resolvedTabId) {
+        if (existingMatch) {
+          // Existing open tab: preserve its current Code/Alternate state on Explorer clicks;
+          // only force a switch when explicitly requested by a menu UI action or hover quick-button.
+          if (source === 'forceView' || (!source && (item as TargetTabInfo).openInView)) {
+            setToggledTabIds((prev) => ({
+              ...prev,
+              [resolvedTabId]: true,
+            }));
+          } else if (source === 'forceCode') {
+            setToggledTabIds((prev) => ({
+              ...prev,
+              [resolvedTabId]: false,
+            }));
+          }
+        } else {
+          // Brand-new tab: explicitly initialize toggled state (clearing any stale closed-tab flag).
+          let openAlternate = false;
+          if (supportsAlternateView) {
+            if (source === 'forceView' || (!source && (item as TargetTabInfo).openInView)) {
+              openAlternate = true;
+            } else if (source === 'forceCode') {
+              openAlternate = false;
+            } else if (source === 'explorer') {
+              openAlternate = !defaultCodeViewRef.current;
+            }
+          }
+          setToggledTabIds((prev) => ({
+            ...prev,
+            [resolvedTabId]: openAlternate,
+          }));
+        }
       }
 
       setTabs((prev) => {
@@ -2030,6 +2098,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                 }
                 return r;
               });
+          queryResultsTabIdRef.current = activeTab.id;
           setQueryResults(results);
           setActiveResultIndex(0);
           engine.notifyChange(true);
@@ -2051,10 +2120,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     }
                     return r;
                   });
+              queryResultsTabIdRef.current = activeTab.id;
               setQueryResults(results);
               setActiveResultIndex(0);
               engine.notifyChange(true);
             } else {
+              queryResultsTabIdRef.current = activeTab.id;
               setQueryResults([
                 {
                   columns: ['status', 'message'],
@@ -2063,6 +2134,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
               ]);
             }
           } catch (e: any) {
+            queryResultsTabIdRef.current = activeTab.id;
             setQueryResults([
               {
                 columns: ['json_error'],
@@ -2077,6 +2149,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           setShowLivePreview(true);
         }
       } catch (err: any) {
+        queryResultsTabIdRef.current = activeTab.id;
         setQueryResults([
           {
             columns: ['error'],
@@ -2755,10 +2828,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     gawContext?.toast?.success?.(`Created new report "${baseName}.json"`);
   }, [engine, gawContext, openOrActivateItem]);
 
-  // Open plugin tab and immediately toggle view to rendered plugin host
+  // Open plugin tab and immediately force Live UI view (used by menu-launched System UIs)
   const openAndTogglePlugin = useCallback(
     (pluginId: string, name: string) => {
-      openOrActivateItem({ type: 'plugin', id: pluginId, name, openInView: true });
+      openOrActivateItem({ type: 'plugin', id: pluginId, name, openInView: true }, { source: 'forceView' });
     },
     [openOrActivateItem]
   );
@@ -3194,6 +3267,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           ),
       },
       {
+        id: 'cmd_toggle_default_code_view',
+        title: `View: Toggle Default Code View (${defaultCodeView ? 'On' : 'Off'})`,
+        shortcut: '',
+        action: () => handleToggleDefaultCodeView(),
+      },
+      {
         id: 'cmd_toggle_minimap',
         title: 'View: Toggle Minimap',
         shortcut: getMenuShortcut('view.toggleMinimap'),
@@ -3325,6 +3404,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     handleOpenNewComponent,
     handleOpenShortcutsComponent,
     handleToggleMinimap,
+    handleToggleDefaultCodeView,
+    defaultCodeView,
     getMenuShortcut,
     openAndTogglePlugin,
     openOrActivateItem,
@@ -3585,6 +3666,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       disabled: !activeTab,
       active: isViewToggled,
       run: () => handleToggleViewInIDE(),
+    },
+    'view.toggleDefaultCodeView': {
+      active: defaultCodeView,
+      tooltipOverride: defaultCodeView
+        ? 'Default Code View: On (new Explorer tabs open in Code View — click to switch to Alternate View)'
+        : 'Default Code View: Off (new Explorer tabs open in Alternate View — click to switch to Code View)',
+      run: () => handleToggleDefaultCodeView(),
     },
     'view.toggleMinimap': {
       active: showMinimap,
@@ -4009,6 +4097,11 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         shortcut: getMenuShortcut('ide.toggleView'),
         disabled: actionRuntimeMap['view.toggleView'].disabled,
         action: () => actionRuntimeMap['view.toggleView'].run(),
+      },
+      {
+        label: `Toggle Default Code View (${defaultCodeView ? 'On' : 'Off'})`,
+        mnemonic: 'D',
+        action: () => actionRuntimeMap['view.toggleDefaultCodeView'].run(),
       },
       {
         label: 'Toggle Minimap',
@@ -4592,8 +4685,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                               {systemPlugins.map((p) => (
                                 <div
                                   key={p.id}
-                                  onClick={() => openAndTogglePlugin(p.id, p.name)}
-                                  title={`Open "${p.name}" in Interactive UI View (Ctrl+Shift+K for Code)`}
+                                  onClick={() => openOrActivateItem({ type: 'plugin', id: p.id, name: p.name }, { source: 'explorer' })}
+                                  title={
+                                    defaultCodeView
+                                      ? `Open "${p.name}" in Code View (or activate existing tab; Ctrl+Shift+K for Live UI)`
+                                      : `Open "${p.name}" in Live UI View (or activate existing tab; Ctrl+Shift+K for Code)`
+                                  }
                                   className={`group flex items-center justify-between gap-1.5 px-2 py-1 rounded cursor-pointer transition truncate ${getItemClass(
                                     'plugin',
                                     p.id,
@@ -4603,22 +4700,28 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                   )}`}
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0 truncate">
-                                    <Play className={`w-3 h-3 flex-shrink-0 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
+                                    {defaultCodeView ? (
+                                      <FileCode className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
+                                    ) : (
+                                      <Play className={`w-3 h-3 flex-shrink-0 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
+                                    )}
                                     <span className="truncate">{p.name}</span>
                                   </div>
                                   <button
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      openOrActivateItem({ type: 'plugin', id: p.id, name: p.name });
-                                      setToggledTabIds((prev) => ({ ...prev, [`tab_plugin_${p.id}`]: false }));
+                                      openOrActivateItem(
+                                        { type: 'plugin', id: p.id, name: p.name },
+                                        { source: defaultCodeView ? 'forceView' : 'forceCode' }
+                                      );
                                     }}
                                     className={`p-0.5 rounded opacity-0 group-hover:opacity-100 transition flex-shrink-0 cursor-pointer ${
                                       isDark ? 'hover:bg-slate-700 text-slate-300 hover:text-white' : 'hover:bg-slate-200 text-slate-600 hover:text-black'
                                     }`}
-                                    title="Open TSX Source Code"
+                                    title={defaultCodeView ? 'Open Live UI View (Ctrl+Shift+K)' : 'Open TSX Source Code (Ctrl+Shift+K)'}
                                   >
-                                    <Code2 className="w-3 h-3" />
+                                    {defaultCodeView ? <Play className="w-3 h-3" /> : <Code2 className="w-3 h-3" />}
                                   </button>
                                 </div>
                               ))}
@@ -4661,8 +4764,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                               {userPlugins.map((p) => (
                                 <div
                                   key={p.id}
-                                  onClick={() => openOrActivateItem({ type: 'plugin', id: p.id, name: p.name })}
-                                  title={`Open "${formatPluginFilename(p.name)}" Code View (Ctrl+Shift+K for Live UI)`}
+                                  onClick={() => openOrActivateItem({ type: 'plugin', id: p.id, name: p.name }, { source: 'explorer' })}
+                                  title={
+                                    defaultCodeView
+                                      ? `Open "${formatPluginFilename(p.name)}" in Code View (or activate existing tab; Ctrl+Shift+K for Live UI)`
+                                      : `Open "${formatPluginFilename(p.name)}" in Live UI View (or activate existing tab; Ctrl+Shift+K for Code)`
+                                  }
                                   className={`group flex items-center justify-between gap-1.5 px-2 py-1 rounded cursor-pointer transition truncate ${getItemClass(
                                     'plugin',
                                     p.id,
@@ -4672,21 +4779,28 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                   )}`}
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0 truncate">
-                                    <FileCode className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-500'}`} />
+                                    {defaultCodeView ? (
+                                      <FileCode className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-500'}`} />
+                                    ) : (
+                                      <Play className={`w-3 h-3 flex-shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-500'}`} />
+                                    )}
                                     <span className="truncate">{formatPluginFilename(p.name)}</span>
                                   </div>
                                   <button
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      openAndTogglePlugin(p.id, p.name);
+                                      openOrActivateItem(
+                                        { type: 'plugin', id: p.id, name: p.name },
+                                        { source: defaultCodeView ? 'forceView' : 'forceCode' }
+                                      );
                                     }}
                                     className={`p-0.5 rounded opacity-0 group-hover:opacity-100 transition flex-shrink-0 cursor-pointer ${
                                       isDark ? 'hover:bg-emerald-800 text-emerald-300 hover:text-white' : 'hover:bg-emerald-100 text-emerald-700 hover:text-black'
                                     }`}
-                                    title="Run / Open Live UI View (Ctrl+Shift+K)"
+                                    title={defaultCodeView ? 'Run / Open Live UI View (Ctrl+Shift+K)' : 'Open TSX Source Code (Ctrl+Shift+K)'}
                                   >
-                                    <Play className="w-3 h-3" />
+                                    {defaultCodeView ? <Play className="w-3 h-3" /> : <Code2 className="w-3 h-3" />}
                                   </button>
                                 </div>
                               ))}
@@ -4776,7 +4890,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                     >
                                       <div
                                         className="flex items-center gap-1 min-w-0 flex-1 truncate"
-                                        onClick={() => openOrActivateItem({ type: 'table', name: t.name })}
+                                        onClick={() => openOrActivateItem({ type: 'table', name: t.name }, { source: 'explorer' })}
                                       >
                                         <button
                                           type="button"
@@ -4903,7 +5017,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                       >
                                         <div
                                           className="flex items-center gap-1 min-w-0 flex-1 truncate"
-                                          onClick={() => openOrActivateItem({ type: 'table', name: t.name })}
+                                          onClick={() => openOrActivateItem({ type: 'table', name: t.name }, { source: 'explorer' })}
                                         >
                                           <button
                                             type="button"
@@ -5066,7 +5180,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                     >
                                       <div
                                         className="flex items-center gap-1 min-w-0 flex-1 truncate"
-                                        onClick={() => openOrActivateItem({ type: 'table', name: v.name })}
+                                        onClick={() => openOrActivateItem({ type: 'table', name: v.name }, { source: 'explorer' })}
                                       >
                                         <button
                                           type="button"
@@ -5184,7 +5298,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                       >
                                         <div
                                           className="flex items-center gap-1 min-w-0 flex-1 truncate"
-                                          onClick={() => openOrActivateItem({ type: 'table', name: v.name })}
+                                          onClick={() => openOrActivateItem({ type: 'table', name: v.name }, { source: 'explorer' })}
                                         >
                                           <button
                                             type="button"
@@ -5291,7 +5405,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                         {allQueries.map((q) => (
                           <div
                             key={q.id}
-                            onClick={() => openOrActivateItem({ type: 'query', id: q.id, name: q.name })}
+                            onClick={() => openOrActivateItem({ type: 'query', id: q.id, name: q.name }, { source: 'explorer' })}
                             className={`group flex items-center justify-between px-2 py-1 rounded cursor-pointer transition select-text ${getItemClass(
                               'query',
                               q.id,
@@ -5357,7 +5471,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                         {allReports.map((r) => (
                           <div
                             key={r.id}
-                            onClick={() => openOrActivateItem({ type: 'report', id: r.id, name: r.name })}
+                            onClick={() => openOrActivateItem({ type: 'report', id: r.id, name: r.name }, { source: 'explorer' })}
                             className={`flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer transition truncate ${getItemClass(
                               'report',
                               r.id,
@@ -5428,7 +5542,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     {searchResults.map((res, i) => (
                       <div
                         key={i}
-                        onClick={() => openOrActivateItem(res.tabItem)}
+                        onClick={() => openOrActivateItem(res.tabItem, { source: 'forceCode' })}
                         className={`p-2 rounded border cursor-pointer text-xs space-y-0.5 transition ${
                           isDark ? 'bg-[#1e1e1e] hover:bg-[#2a2d2e] border-[#333]' : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-950 shadow-2xs'
                         }`}
@@ -6301,7 +6415,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.38 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.39 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)

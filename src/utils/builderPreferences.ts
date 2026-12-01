@@ -52,6 +52,7 @@ export interface BuilderEditorPrefs {
   tabSize: 2 | 4;
   formatOnSave: boolean;
   showMinimap: boolean;
+  defaultCodeView: boolean;
 }
 
 export interface BuilderLayoutPrefs {
@@ -131,6 +132,7 @@ export const DEFAULT_BUILDER_PREFERENCES: BuilderPreferencesSections = {
     tabSize: 2,
     formatOnSave: true,
     showMinimap: false,
+    defaultCodeView: true,
   },
   layout: {
     ideSidebarWidth: 260,
@@ -157,7 +159,7 @@ const clampSidebarWidth = (val: unknown): number => {
  * excluded because those live inside each app's SQLite database (t_gaw_settings).
  */
 export function getBuilderPreferencesSnapshot(
-  appVersion = '1.38',
+  appVersion = '1.39',
   fallbackToolbars?: BuilderToolbarsPrefs | null
 ): BuilderPreferencesFile {
   const rawTheme = safeStorage.getItem('gaw_theme');
@@ -171,6 +173,7 @@ export function getBuilderPreferencesSnapshot(
 
   const formatOnSave = safeStorage.getItem('gaw_format_on_save') !== 'false';
   const showMinimap = safeStorage.getItem('gaw_editor_minimap') === 'true';
+  const defaultCodeView = safeStorage.getItem('gaw_default_code_view') !== 'false';
 
   const ideSidebarWidth = clampSidebarWidth(safeStorage.getItem('gaw_ide_sidebar_width'));
 
@@ -205,7 +208,7 @@ export function getBuilderPreferencesSnapshot(
     appVersion,
     sections: {
       appearance: { theme },
-      editor: { fontSize, tabSize, formatOnSave, showMinimap },
+      editor: { fontSize, tabSize, formatOnSave, showMinimap, defaultCodeView },
       layout: { ideSidebarWidth },
       shortcuts,
       diagnostics: { startupDebuggingEnabled },
@@ -218,7 +221,7 @@ export function getBuilderPreferencesSnapshot(
  * Serializes current Builder Preferences into a readable, indented JSON string.
  */
 export function serializeBuilderPreferencesJson(
-  appVersion = '1.38',
+  appVersion = '1.39',
   fallbackToolbars?: BuilderToolbarsPrefs | null
 ): string {
   return JSON.stringify(getBuilderPreferencesSnapshot(appVersion, fallbackToolbars), null, 2);
@@ -280,12 +283,15 @@ export function parseBuilderPreferencesJson(rawText: string): BuilderPreferences
     const tabSize: 2 | 4 = Number(ed.tabSize) === 4 ? 4 : 2;
     const formatOnSave = ed.formatOnSave !== false;
     const showMinimap = Boolean(ed.showMinimap);
+    const defaultCodeView = ed.defaultCodeView !== false;
 
-    sanitized.editor = { fontSize, tabSize, formatOnSave, showMinimap };
+    sanitized.editor = { fontSize, tabSize, formatOnSave, showMinimap, defaultCodeView };
     availableSections.push('editor');
     sectionSummaries.editor = `${fontSize}px font, ${tabSize}-space indent, format-on-save ${
       formatOnSave ? 'on' : 'off'
-    }, minimap ${showMinimap ? 'on' : 'off'}`;
+    }, minimap ${showMinimap ? 'on' : 'off'}, default explorer view ${
+      defaultCodeView ? 'code' : 'alternate'
+    }`;
   }
 
   // 3. IDE Layout
@@ -405,11 +411,13 @@ export function applyBuilderPreferencesToStorage(
 
   if (selectedSet.has('editor') && data.sections.editor) {
     const ed = data.sections.editor;
+    const defaultCodeView = ed.defaultCodeView !== false;
     safeStorage.setItem('gaw_editor_font_size', String(ed.fontSize));
     safeStorage.setItem('gaw_editor_tab_size', String(ed.tabSize));
     safeStorage.setItem('gaw_format_on_save', String(ed.formatOnSave));
     safeStorage.setItem('gaw_editor_minimap', String(ed.showMinimap));
-    applied.editor = { ...ed };
+    safeStorage.setItem('gaw_default_code_view', String(defaultCodeView));
+    applied.editor = { ...ed, defaultCodeView };
   }
 
   if (selectedSet.has('layout') && data.sections.layout) {
@@ -460,6 +468,7 @@ export function resetBuilderPreferencesInStorage(
     safeStorage.setItem('gaw_editor_tab_size', String(ed.tabSize));
     safeStorage.setItem('gaw_format_on_save', String(ed.formatOnSave));
     safeStorage.setItem('gaw_editor_minimap', String(ed.showMinimap));
+    safeStorage.setItem('gaw_default_code_view', String(ed.defaultCodeView));
     reset.editor = { ...ed };
   }
 
@@ -497,7 +506,7 @@ export function resetBuilderPreferencesInStorage(
  */
 export function downloadBuilderPreferencesJson(
   filename?: string,
-  appVersion = '1.38',
+  appVersion = '1.39',
   fallbackToolbars?: BuilderToolbarsPrefs | null
 ): string {
   const today = new Date().toISOString().slice(0, 10);

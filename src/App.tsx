@@ -1818,8 +1818,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.38', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.38', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.39', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.39', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -1864,7 +1864,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.38', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.39', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
