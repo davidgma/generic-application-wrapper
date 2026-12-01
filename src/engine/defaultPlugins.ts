@@ -1613,8 +1613,8 @@ export default function ClockieH2Plugin({ gaw }) {
       gaw.toast.warning('Please enter a file name to save.');
       return;
     }
-    const cleanFile = /\.(db|sqlite|sqlite3)$/i.test(trimmed) ? trimmed : trimmed + '.sqlite';
-    const fullPath = currentPath ? currentPath.replace(/\/+$/, '') + '/' + cleanFile : cleanFile;
+    const cleanFile = /\\.(db|sqlite|sqlite3)$/i.test(trimmed) ? trimmed : trimmed + '.sqlite';
+    const fullPath = currentPath ? currentPath.replace(/\\/+$/, '') + '/' + cleanFile : cleanFile;
     setIsSaving(true);
     try {
       await gaw.bridge.saveDatabaseAs({
@@ -2049,7 +2049,7 @@ export default function ClockieH2Plugin({ gaw }) {
           )}>
             {entries.map((node, idx) => {
               const isDir = node.type === 'folder' || node.type === 'directory';
-              const isSqlite = !isDir && /\.(db|sqlite|sqlite3)$/i.test(node.name || '');
+              const isSqlite = !isDir && /\\.(db|sqlite|sqlite3)$/i.test(node.name || '');
               return (
                 <div
                   key={node.relativePath || node.id || idx}
@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.31
+                      v1.32
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
