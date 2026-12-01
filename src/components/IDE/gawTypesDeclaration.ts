@@ -110,7 +110,7 @@ export interface GAWNavigationApi {
   openPlugin: (pluginId: string) => void;
   /** Open a specific object in the Gawkyy IDE */
   openIDE?: (tab?: { type: 'plugin' | 'table' | 'query' | 'report' | 'sql'; id?: string; name?: string }) => void;
-  /** Open the AI Spec Generator */
+  /** Open AI Spec and API Reference */
   openAI?: () => void;
   /** Open Application & System Settings */
   openSettings?: () => void;
@@ -278,6 +278,27 @@ export interface GAWIDEActionsApi {
   getColorPresets: () => any[];
 }
 
+export interface GAWRuntimePackageEntry {
+  name: string;
+  version: string;
+  role: string;
+}
+
+export interface GAWRuntimePackageInfo {
+  name: string;
+  version: string;
+  description: string;
+  runtimeStack: GAWRuntimePackageEntry[];
+  packageJson: Record<string, any>;
+}
+
+export interface GAWReferenceApi {
+  /** Returns the live TypeScript declaration source (gaw.d.ts) injected into Monaco IDE */
+  getGawTypesDeclaration: () => string;
+  /** Returns the live Gawkyy runtime stack and package.json manifest available to components */
+  getRuntimePackageInfo: () => GAWRuntimePackageInfo;
+}
+
 export interface GAWContext {
   /** Full SQLite database operations */
   db: GAWDatabaseApi;
@@ -313,6 +334,8 @@ export interface GAWContext {
   preferences?: GAWPreferencesApi;
   /** Shared IDE Main Menu Action Catalogue & Toolbar Manager API */
   ideActions?: GAWIDEActionsApi;
+  /** Live Gawkyy API type definitions (gaw.d.ts) and runtime stack reference */
+  reference?: GAWReferenceApi;
   /** Optional runtime handoff & UI helpers */
   [key: string]: any;
 }

@@ -2853,6 +2853,18 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     [gawContext, openAndTogglePlugin]
   );
 
+  // Open AI Spec and API Reference directly on Prompt Builder, API Types (gaw.d.ts), or Runtime Stack tab
+  const handleOpenAISpecTab = useCallback(
+    (tab: 'prompt' | 'types' | 'runtime' = 'prompt') => {
+      if (gawContext) {
+        (gawContext as any).aiSpecPendingTab = tab;
+        gawContext.eventBus?.emit?.('ai_spec_select_tab', tab);
+      }
+      openAndTogglePlugin('plugin_ai_spec_generator', 'AI Spec and API Reference');
+    },
+    [gawContext, openAndTogglePlugin]
+  );
+
   // Open spreadsheet in IDE main panel
   const handleIDEOpenSpreadsheet = useCallback(
     (data: { columns: string[]; values: any[][] }, sheetName?: string) => {
@@ -3258,13 +3270,9 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       },
       {
         id: 'cmd_ai_spec',
-        title: 'Tools: AI Specification Generator...',
+        title: 'Tools: AI Spec and API Reference',
         shortcut: '',
-        action: () =>
-          openAndTogglePlugin(
-            'plugin_ai_spec_generator',
-            'AI Specification & Component Generator'
-          ),
+        action: () => handleOpenAISpecTab('prompt'),
       },
       {
         id: 'cmd_toggle_default_code_view',
@@ -3358,15 +3366,15 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       },
       {
         id: 'cmd_open_types',
-        title: 'Preferences: Open GAW TypeScript Definitions (gaw.d.ts)',
+        title: 'Reference: Open Gawkyy API Types (gaw.d.ts)',
         shortcut: '',
-        action: () => openOrActivateItem({ type: 'types' }),
+        action: () => handleOpenAISpecTab('types'),
       },
       {
         id: 'cmd_open_pkg',
-        title: 'Preferences: Open package.json',
+        title: 'Reference: Open Runtime Stack (package.json)',
         shortcut: '',
-        action: () => openOrActivateItem({ type: 'json', name: 'package.json' }),
+        action: () => handleOpenAISpecTab('runtime'),
       },
     ];
 
@@ -3403,6 +3411,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     handleAddNewReport,
     handleOpenNewComponent,
     handleOpenShortcutsComponent,
+    handleOpenAISpecTab,
     handleToggleMinimap,
     handleToggleDefaultCodeView,
     defaultCodeView,
@@ -3745,11 +3754,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
     // --- Tools ---
     'tools.aiSpecGenerator': {
-      run: () =>
-        openAndTogglePlugin(
-          'plugin_ai_spec_generator',
-          'AI Specification & Component Generator'
-        ),
+      run: () => handleOpenAISpecTab('prompt'),
     },
     'tools.databaseManagement': {
       run: () => openAndTogglePlugin('plugin_database_management', 'Database Management'),
@@ -4191,7 +4196,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     ],
     Tools: [
       {
-        label: 'AI Specification Generator...',
+        label: 'AI Spec and API Reference',
         mnemonic: 'A',
         action: () => actionRuntimeMap['tools.aiSpecGenerator'].run(),
         divider: true,
@@ -5487,36 +5492,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                       </div>
                     )}
                   </div>
-
-                  {/* Root Files */}
-                  <div className={`pt-2 border-t space-y-0.5 ${isDark ? 'border-[#333333]' : 'border-slate-200'}`}>
-                    <div
-                      onClick={() => openOrActivateItem({ type: 'types' })}
-                      className={`flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer transition truncate ${getItemClass(
-                        'types',
-                        undefined,
-                        'gaw.d.ts',
-                        'text-slate-300',
-                        'text-slate-900'
-                      )}`}
-                    >
-                      <FileCode className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
-                      <span>types/gaw.d.ts</span>
-                    </div>
-                    <div
-                      onClick={() => openOrActivateItem({ type: 'json', name: 'package.json' })}
-                      className={`flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer transition truncate ${getItemClass(
-                        'json',
-                        undefined,
-                        'package.json',
-                        'text-slate-300',
-                        'text-slate-900'
-                      )}`}
-                    >
-                      <FileText className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
-                      <span>package.json</span>
-                    </div>
-                  </div>
                 </div>
               )}
 
@@ -6415,7 +6390,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.39 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.40 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)

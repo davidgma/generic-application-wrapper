@@ -52,6 +52,7 @@ import { PluginHost } from './components/PluginHost';
 import { ConflictDialog } from './components/ConflictDialog';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { DEFAULT_HELP_PLUGIN_CODE } from './engine/defaultPlugins';
+import { GAW_TYPES_DECLARATION } from './components/IDE/gawTypesDeclaration';
 import { FiveRegionLayout } from './components/FiveRegionLayout';
 
 // Code-split heavy secondary views and modals so initial app startup stays lightweight
@@ -1494,7 +1495,7 @@ export default function App() {
             handleOpenInIDE({
               type: 'plugin',
               id: 'plugin_ai_spec_generator',
-              name: 'AI Specification & Component Generator',
+              name: 'AI Spec and API Reference',
               openInView: true,
             });
           } else {
@@ -1818,8 +1819,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.39', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.39', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.40', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.40', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -1864,7 +1865,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.39', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.40', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -1896,6 +1897,75 @@ export default function App() {
           return true;
         },
         getColorPresets: () => TOOLBAR_COLOR_PRESETS,
+      },
+      // Live API reference metadata consumed by AI Spec and API Reference component
+      reference: {
+        getGawTypesDeclaration: () => GAW_TYPES_DECLARATION.trim(),
+        getRuntimePackageInfo: () => {
+          const runtimeStack = [
+            {
+              name: 'react',
+              version: '^19.0.1',
+              role: 'UI component runtime and hooks (useState, useEffect, useMemo, useCallback, useRef)',
+            },
+            {
+              name: 'react-dom',
+              version: '^19.0.1',
+              role: 'Browser DOM renderer backing live Gawkyy components in IDE and App modes',
+            },
+            {
+              name: 'lucide-react',
+              version: '^0.546.0',
+              role: 'Vector icon library available via named imports or the global LucideIcons object',
+            },
+            {
+              name: 'sql.js',
+              version: '^1.14.2',
+              role: 'In-browser SQLite WebAssembly engine powering gaw.db queries, views, and DDL/DML',
+            },
+            {
+              name: 'sucrase',
+              version: '^3.35.1',
+              role: 'Fast in-browser TypeScript and TSX transpiler compiling components without reloads',
+            },
+            {
+              name: 'prettier',
+              version: '^3.9.9',
+              role: 'Standalone in-browser code formatter used by Format Document and Format on Save',
+            },
+            {
+              name: 'tailwindcss',
+              version: '^4.3.3',
+              role: 'Utility-first styling system available across all custom and system components',
+            },
+          ];
+
+          const packageJson = {
+            name: 'gawkyy-studio-app',
+            version: '1.4.0',
+            private: true,
+            type: 'module',
+            description:
+              'Gawkyy Studio in-browser SQLite and React TSX runtime environment for dynamic components.',
+            dependencies: {
+              react: '^19.0.1',
+              'react-dom': '^19.0.1',
+              'lucide-react': '^0.546.0',
+              'sql.js': '^1.14.2',
+              sucrase: '^3.35.1',
+              prettier: '^3.9.9',
+              tailwindcss: '^4.3.3',
+            },
+          };
+
+          return {
+            name: packageJson.name,
+            version: packageJson.version,
+            description: packageJson.description,
+            runtimeStack,
+            packageJson,
+          };
+        },
       },
     };
   }, [

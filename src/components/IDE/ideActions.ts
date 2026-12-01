@@ -838,12 +838,12 @@ export const IDE_ACTIONS_CATALOGUE: IDEActionDefinition[] = [
   // --- Tools ---
   {
     id: 'tools.aiSpecGenerator',
-    label: 'AI Specification Generator',
-    menuPath: 'Tools → AI Specification Generator...',
+    label: 'AI Spec and API Reference',
+    menuPath: 'Tools → AI Spec and API Reference',
     category: 'Tools',
     defaultIcon: 'Sparkles',
     defaultColor: 'sky',
-    description: 'Open the AI Specification & Component Prompt Exporter.',
+    description: 'Open AI Spec and API Reference (Prompt Builder, gaw.d.ts API types, and Runtime Stack).',
   },
   {
     id: 'tools.databaseManagement',

@@ -395,6 +395,27 @@ export interface GAWIDEActionsApi {
   getColorPresets: () => ToolbarColorPreset[];
 }
 
+export interface GAWRuntimePackageEntry {
+  name: string;
+  version: string;
+  role: string;
+}
+
+export interface GAWRuntimePackageInfo {
+  name: string;
+  version: string;
+  description: string;
+  runtimeStack: GAWRuntimePackageEntry[];
+  packageJson: Record<string, any>;
+}
+
+export interface GAWReferenceApi {
+  /** Returns the live TypeScript declaration source (gaw.d.ts) injected into Monaco IDE. */
+  getGawTypesDeclaration: () => string;
+  /** Returns the live Gawkyy runtime stack and package.json manifest available to components. */
+  getRuntimePackageInfo: () => GAWRuntimePackageInfo;
+}
+
 export interface GAWContext {
   db: GAWDatabaseApi;
   toast: GAWToastApi;
@@ -415,6 +436,7 @@ export interface GAWContext {
   shortcuts?: GAWShortcutsApi;
   preferences?: GAWPreferencesApi;
   ideActions?: GAWIDEActionsApi;
+  reference?: GAWReferenceApi;
 }
 
 export type GAWPluginComponent = React.ComponentType<{ gaw: GAWContext }>;

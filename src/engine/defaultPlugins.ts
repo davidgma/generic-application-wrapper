@@ -2786,24 +2786,23 @@ export default function HelpPlugin({ gaw }) {
           <div className="space-y-6">
             {/* Primary Action Cards: AI Spec Generator + PWA Installation */}
             <div className="grid grid-cols-1 @[600px]:grid-cols-2 gap-4 cq-stack">
-              {/* 1. AI Specification Generator */}
+              {/* 1. AI Spec and API Reference */}
               <div className={'p-5 rounded-2xl border flex flex-col justify-between shadow-sm transition hover:scale-[1.005] ' + (
                 isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
               )}>
                 <div className="space-y-2.5">
-                  <div className="w-10 h-10 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center">
+                  <div className="w-10 h-10 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center">
                     <Sparkles className="w-5 h-5" />
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <span>AI Specification Generator</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                        Prompt Exporter
+                      <span>AI Spec and API Reference</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/20 text-sky-300 border border-blue-500/30">
+                        Prompt and Docs
                       </span>
                     </h3>
                     <p className={'text-xs mt-1 leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                      Generate customized engineering prompts embedded with your active SQLite schema and the Gawkyy TypeScript SDK.
-                      Paste into Gemini, Claude, or ChatGPT to generate dynamic plugins instantly.
+                      Generate schema-aware AI prompts, browse live Gawkyy API type definitions (gaw.d.ts), and inspect the available runtime stack (package.json).
                     </p>
                   </div>
                 </div>
@@ -2812,13 +2811,13 @@ export default function HelpPlugin({ gaw }) {
                     if (gaw.navigation.openAI) {
                       gaw.navigation.openAI();
                     } else {
-                      gaw.toast.info('Opening AI Prompt Exporter from main menu...');
+                      gaw.toast.info('Opening AI Spec and API Reference from main menu...');
                     }
                   }}
-                  className="mt-4 w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow transition active:scale-95 flex items-center justify-center gap-2"
+                  className="mt-4 w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow transition active:scale-95 flex items-center justify-center gap-2"
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>Launch AI Prompt Generator</span>
+                  <span>Open AI Spec and API Reference</span>
                 </button>
               </div>
 
@@ -2870,7 +2869,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.39
+                      v1.40
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -3100,7 +3099,8 @@ export default function HelpPlugin({ gaw }) {
                   ['gaw.navigation.navigate(route)', 'Switches views (e.g. "view", "database", "ide", "spreadsheet", "plugin:id").'],
                   ['gaw.navigation.openSpreadsheet(data, name)', 'Pushes dataset directly into Spreadsheet Studio workbook tab.'],
                   ['gaw.navigation.openIDE(tab)', 'Opens the Internal Monaco IDE focused on a specific plugin or query.'],
-                  ['gaw.navigation.openAI()', 'Opens the AI Specification & Component Prompt Exporter component.'],
+                  ['gaw.navigation.openAI()', 'Opens AI Spec and API Reference (Prompt Builder, gaw.d.ts API types, and Runtime Stack).'],
+                  ['gaw.reference.getGawTypesDeclaration() / .getRuntimePackageInfo()', 'Returns live gaw.d.ts TypeScript declarations and runtime stack package metadata.'],
                   ['gaw.eventBus.on(event, cb) / .emit(event, ...args)', 'Decoupled pub/sub event bus for plugin-to-plugin real-time events.'],
                   ['gaw.storage.save() / .saveAs()', 'Manual local disk save with pre-save timestamp conflict guard.'],
                   ['gaw.bridge.readFile() / .saveFile() / .observeFile()', 'Clockie H2 Bridge v1.6 multi-drive read, clash-free save, live observation, and auto-recovering sessions.'],
@@ -6170,11 +6170,11 @@ export default function ComponentsListPlugin({ gaw }) {
               <button
                 onClick={() => gaw.navigation?.openAI()}
                 className={'w-full text-left px-2 py-1 rounded flex items-center gap-2 transition ' + (
-                  isDark ? 'hover:bg-slate-900 text-amber-400' : 'hover:bg-slate-200/70 text-amber-700'
+                  isDark ? 'hover:bg-slate-900 text-sky-400' : 'hover:bg-slate-200/70 text-blue-700'
                 )}
               >
-                <LucideIcons.Sparkles className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 animate-pulse" />
-                <span>AI Spec Generator</span>
+                <LucideIcons.Sparkles className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
+                <span>AI Spec and API Reference</span>
               </button>
             </div>
           )}
@@ -9635,18 +9635,64 @@ export const DEFAULT_AI_SPEC_GENERATOR_PLUGIN_CODE = `/**
  * - React Hooks (useState, useEffect, useMemo): https://react.dev/reference/react
  * - Clipboard API (MDN): https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText
  * - sql.js (SQLite WebAssembly): https://sql.js.org/
+ * - TypeScript Declaration Files (.d.ts): https://www.typescriptlang.org/docs/handbook/declaration-files/introduction.html
  */
 import React, { useState, useEffect, useMemo } from 'react';
-import { Copy, Check, Database, Sparkles } from 'lucide-react';
+import { Copy, Check, Database, Sparkles, FileCode, Package, Search, X } from 'lucide-react';
+
+const FALLBACK_RUNTIME_INFO = {
+  name: 'gawkyy-studio-app',
+  version: '1.4.0',
+  description:
+    'Gawkyy Studio in-browser SQLite and React TSX runtime environment for dynamic components.',
+  runtimeStack: [
+    { name: 'react', version: '^19.0.1', role: 'UI component runtime and hooks' },
+    { name: 'react-dom', version: '^19.0.1', role: 'Browser DOM renderer' },
+    { name: 'lucide-react', version: '^0.546.0', role: 'Vector icon library' },
+    { name: 'sql.js', version: '^1.14.2', role: 'In-browser SQLite WebAssembly engine' },
+    { name: 'sucrase', version: '^3.35.1', role: 'In-browser TypeScript and TSX transpiler' },
+    { name: 'prettier', version: '^3.9.9', role: 'In-browser code formatter' },
+    { name: 'tailwindcss', version: '^4.3.3', role: 'Utility-first CSS styling' },
+  ],
+  packageJson: {
+    name: 'gawkyy-studio-app',
+    version: '1.4.0',
+    private: true,
+    type: 'module',
+    dependencies: {
+      react: '^19.0.1',
+      'react-dom': '^19.0.1',
+      'lucide-react': '^0.546.0',
+      'sql.js': '^1.14.2',
+      sucrase: '^3.35.1',
+      prettier: '^3.9.9',
+      tailwindcss: '^4.3.3',
+    },
+  },
+};
+
+const VALID_TABS = new Set(['prompt', 'types', 'runtime']);
 
 export default function AISpecGeneratorPlugin({ gaw }) {
+  // Support direct deep-linking from Command Palette into Prompt Builder, API Types, or Runtime Stack
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    const pending = gaw?.aiSpecPendingTab;
+    if (typeof pending === 'string' && VALID_TABS.has(pending)) {
+      gaw.aiSpecPendingTab = undefined;
+      return pending;
+    }
+    return 'prompt';
+  });
+
   const [customGoal, setCustomGoal] = useState(
     'Build an interactive Order Processing and Invoice Dispatch dashboard with status filtering and total metrics calculation.'
   );
   const [includeSchema, setIncludeSchema] = useState(true);
   const [includeSystemTables, setIncludeSystemTables] = useState(false);
+  const [includeLiveApiTypes, setIncludeLiveApiTypes] = useState(true);
   const [schemaVersion, setSchemaVersion] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [typesSearch, setTypesSearch] = useState('');
+  const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -9656,7 +9702,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
     return gaw?.theme || 'vs-dark';
   });
 
-  // Keep theme synchronized live when the user toggles Light / Dark mode
+  // Listen for live theme toggles across the IDE and App modes
   useEffect(() => {
     const unsub = gaw?.eventBus?.on('theme_changed', (th) => {
       if (th === 'vs-light' || th === 'vs-dark') setCurrentTheme(th);
@@ -9664,7 +9710,18 @@ export default function AISpecGeneratorPlugin({ gaw }) {
     return () => { if (unsub) unsub(); };
   }, [gaw?.eventBus]);
 
-  // Refresh exported SQLite schema & sample rows automatically when tables/data change
+  // Listen for Command Palette tab-selection events when this component is already open
+  useEffect(() => {
+    const unsub = gaw?.eventBus?.on('ai_spec_select_tab', (tab) => {
+      if (typeof tab === 'string' && VALID_TABS.has(tab)) {
+        setActiveTab(tab);
+        if (gaw) gaw.aiSpecPendingTab = undefined;
+      }
+    });
+    return () => { if (unsub) unsub(); };
+  }, [gaw]);
+
+  // Refresh exported SQLite schema and sample rows automatically when tables or data change
   useEffect(() => {
     const unsub = gaw?.eventBus?.on('db_changed', () => {
       setSchemaVersion((v) => v + 1);
@@ -9673,6 +9730,42 @@ export default function AISpecGeneratorPlugin({ gaw }) {
   }, [gaw?.eventBus]);
 
   const isDark = currentTheme === 'vs-dark';
+
+  // Read live gaw.d.ts declarations directly from the host IDE runtime so docs never drift
+  const liveGawTypes = useMemo(() => {
+    try {
+      const raw = gaw?.reference?.getGawTypesDeclaration?.();
+      if (typeof raw === 'string' && raw.trim()) return raw.trim();
+    } catch {
+      // Fall back below if reference service is unavailable
+    }
+    return '// Live gaw.d.ts type declarations are unavailable in this host context.';
+  }, [gaw?.reference]);
+
+  // Read live runtime stack and package.json manifest from the host runtime
+  const runtimeInfo = useMemo(() => {
+    try {
+      const info = gaw?.reference?.getRuntimePackageInfo?.();
+      if (info && Array.isArray(info.runtimeStack)) return info;
+    } catch {
+      // Fall back to default manifest
+    }
+    return FALLBACK_RUNTIME_INFO;
+  }, [gaw?.reference]);
+
+  const formattedPackageJson = useMemo(() => {
+    return JSON.stringify(runtimeInfo.packageJson || FALLBACK_RUNTIME_INFO.packageJson, null, 2);
+  }, [runtimeInfo]);
+
+  // Split gaw.d.ts into numbered lines and compute live search matches for Tab 2
+  const gawTypesLines = useMemo(() => liveGawTypes.split('\\n'), [liveGawTypes]);
+
+  const filteredGawTypesLines = useMemo(() => {
+    const needle = typesSearch.trim().toLowerCase();
+    return gawTypesLines
+      .map((text, idx) => ({ lineNumber: idx + 1, text }))
+      .filter((entry) => !needle || entry.text.toLowerCase().includes(needle));
+  }, [gawTypesLines, typesSearch]);
 
   // Extract live database schema and up to 2 sample rows per table from SQLite
   const schemaDetails = useMemo(() => {
@@ -9686,20 +9779,20 @@ export default function AISpecGeneratorPlugin({ gaw }) {
           return !table.isSystem && !name.startsWith('t_gaw_') && !name.startsWith('sqlite_');
         })
         .map((table) => {
-          let sampleRows = [];
+          const sampleRows: Record<string, any>[] = [];
           try {
             const res = gaw.db.query('SELECT * FROM "' + table.name + '" LIMIT 2;');
             if (res && Array.isArray(res.values) && Array.isArray(res.columns)) {
-              sampleRows = res.values.map((row) => {
-                const obj = {};
+              res.values.forEach((row) => {
+                const obj: Record<string, any> = {};
                 res.columns.forEach((col, i) => {
                   obj[col] = row[i];
                 });
-                return obj;
+                sampleRows.push(obj);
               });
             }
           } catch {
-            // Skip sample rows if a view/table query fails
+            // Skip sample rows if a view or table query fails
           }
 
           return {
@@ -9719,135 +9812,124 @@ export default function AISpecGeneratorPlugin({ gaw }) {
     }
   }, [gaw?.db, includeSchema, includeSystemTables, schemaVersion]);
 
+  // Assemble the AI prompt with live runtime stack versions, optional full gaw.d.ts, and SQLite schema
   const generatedPrompt = useMemo(() => {
+    const stackSummary = (runtimeInfo.runtimeStack || [])
+      .map((pkg) => '- ' + pkg.name + ' (' + pkg.version + '): ' + pkg.role)
+      .join('\\n');
+
     const lines = [
-      "Write a dynamic runtime component for Gawkyy — a modern, web-native database platform powered by in-browser SQLite (sql.js).",
-      "",
-      "### Objective",
-      customGoal || "Build a high-performance React component for Gawkyy.",
-      "",
-      "### Host Environment & Runtime Stack",
-      "- Technology Summary: React TSX, TypeScript, SQLite WebAssembly (sql.js), Tailwind CSS, Lucide React icons.",
-      "- The component is compiled in-browser at runtime using Sucrase (0 restarts required).",
-      "- Standard React hooks (useState, useEffect, useMemo, useCallback, useRef) and Lucide icons (from lucide-react) are available in global scope.",
-      "- The component MUST export a default React component function accepting a single prop { gaw }:",
-      "  export default function MyComponent({ gaw }: { gaw: GAWContext }) { ... }",
-      "",
-      "### Common Gawkyy Services & API Specification",
-      "1. SQLite Database Service (gaw.db / gaw.sqlite):",
-      "   - gaw.db.queryObjects<T>(sql: string, params?: any[]): T[] -> Returns array of plain objects matching row column names.",
-      "   - gaw.db.query(sql: string, params?: any[]): { columns: string[]; values: any[][] } -> Returns raw matrix structure.",
-      "   - gaw.db.run(sql: string, params?: any[]): void -> Executes DML/DDL (INSERT, UPDATE, DELETE, CREATE).",
-      "   - gaw.db.getSchema(): Array<{ name: string; type: string; columns: any[] }> -> Returns database tables & schema.",
-      "",
-      "2. UI & Feedback Services (gaw.toast / gaw.ui.toast):",
-      "   - gaw.toast.success(message: string): void",
-      "   - gaw.toast.error(message: string): void",
-      "   - gaw.toast.info(message: string): void",
-      "   - gaw.toast.warning(message: string): void",
-      "",
-      "3. Workspace Navigation & Event Bus (gaw.navigation & gaw.eventBus):",
-      "   - gaw.navigation.openQuery(sql: string): void",
-      "   - gaw.navigation.openTable(tableName: string): void",
-      "   - gaw.navigation.openPlugin(componentId: string): void",
-      "   - gaw.navigation.openSpreadsheet(data?: any, title?: string): void",
-      "   - gaw.eventBus.on('db_changed', callback: () => void): () => void -> Subscribe to database mutations.",
-      "   - gaw.eventBus.emit('db_changed'): void -> Trigger database refresh across components.",
-      "   - gaw.eventBus.on('theme_changed', callback: (theme) => void): () => void -> Subscribe to Light/Dark theme toggles.",
-      "",
-      "### TypeScript Types & Interfaces",
-      "interface GAWContext {",
-      "  db: {",
-      "    queryObjects: (sql: string, params?: any[]) => any[];",
-      "    query: (sql: string, params?: any[]) => { columns: string[]; values: any[][] };",
-      "    run: (sql: string, params?: any[]) => void;",
-      "    getSchema: () => any[];",
-      "  };",
-      "  toast: {",
-      "    success: (msg: string) => void;",
-      "    error: (msg: string) => void;",
-      "    info: (msg: string) => void;",
-      "    warning: (msg: string) => void;",
-      "  };",
-      "  navigation: {",
-      "    openQuery: (sql: string) => void;",
-      "    openTable: (tableName: string) => void;",
-      "    openPlugin: (id: string) => void;",
-      "    openSpreadsheet: (data?: any, title?: string) => void;",
-      "  };",
-      "  eventBus: {",
-      "    on: (event: string, fn: any) => () => void;",
-      "    emit: (event: string, payload?: any) => void;",
-      "  };",
-      "  theme: 'vs-dark' | 'vs-light';",
-      "}",
+      'Write a dynamic runtime component for Gawkyy — a web-native database platform powered by in-browser SQLite (sql.js).',
+      '',
+      '### Objective',
+      customGoal || 'Build a high-performance React component for Gawkyy.',
+      '',
+      '### Host Environment and Runtime Stack (v' + (runtimeInfo.version || '1.4.0') + ')',
+      stackSummary,
+      '- Components are compiled in-browser at runtime using Sucrase (no server restart required).',
+      '- Standard React hooks (useState, useEffect, useMemo, useCallback, useRef) and Lucide icons (from lucide-react) are available.',
+      '- The component must export a default React function accepting { gaw }:',
+      '  export default function MyComponent({ gaw }: { gaw: GAWContext }) { ... }',
     ];
+
+    if (includeLiveApiTypes) {
+      lines.push(
+        '',
+        '### Live Gawkyy API TypeScript Definitions (gaw.d.ts)',
+        '\`\`\`ts',
+        liveGawTypes,
+        '\`\`\`'
+      );
+    } else {
+      lines.push(
+        '',
+        '### Core Gawkyy Context Summary',
+        '- gaw.db: query(sql, params), queryObjects<T>(sql, params), run(sql, params), exec(sql), getTables(), getSchema(), getTableData(tableName, limit)',
+        '- gaw.toast: success(msg), error(msg), info(msg), warning(msg)',
+        '- gaw.dialog: confirm(msg), alert(msg), prompt(msg, defaultValue)',
+        '- gaw.navigation: navigate(route), openQuery(sql), openSpreadsheet(data, name), openReport(id), openPlugin(id), openIDE(tab), openAI(), openSettings()',
+        '- gaw.eventBus: on(event, cb), emit(event, ...args) — e.g. db_changed and theme_changed',
+        '- gaw.storage, gaw.bridge, gaw.plugins, gaw.workspace, gaw.preferences, gaw.ideActions, gaw.reference, gaw.theme'
+      );
+    }
 
     if (includeSchema) {
       lines.push(
-        "",
-        "### Active SQLite Database Schema & Sample Data",
-        "The following tables and sample rows currently exist in the user's active SQLite database:",
-        "\`\`\`json",
+        '',
+        '### Active SQLite Database Schema and Sample Data',
+        'The following tables and sample rows currently exist in the active SQLite database:',
+        '\`\`\`json',
         JSON.stringify(schemaDetails, null, 2),
-        "\`\`\`"
+        '\`\`\`'
       );
     }
 
     lines.push(
-      "",
-      "### Example Pro-Forma Component Structure",
+      '',
+      '### Example Component Skeleton',
+      '\`\`\`tsx',
       "import React, { useState, useEffect } from 'react';",
-      "",
-      "export default function ProFormaComponent({ gaw }) {",
-      "  const [records, setRecords] = useState([]);",
+      '',
+      'export default function ProFormaComponent({ gaw }) {',
+      '  const [records, setRecords] = useState([]);',
       "  const [currentTheme, setCurrentTheme] = useState(gaw.theme || 'vs-dark');",
       "  const isDark = currentTheme === 'vs-dark';",
-      "",
-      "  const loadData = () => {",
-      "    try {",
+      '',
+      '  const loadData = () => {',
+      '    try {',
       "      const data = gaw.db.queryObjects('SELECT * FROM customers LIMIT 10;');",
-      "      setRecords(data || []);",
-      "    } catch (err) {",
+      '      setRecords(data || []);',
+      '    } catch (err) {',
       "      gaw.toast?.error('Query failed: ' + err.message);",
-      "    }",
-      "  };",
-      "",
-      "  useEffect(() => {",
-      "    loadData();",
+      '    }',
+      '  };',
+      '',
+      '  useEffect(() => {',
+      '    loadData();',
       "    const unsubDb = gaw.eventBus?.on('db_changed', loadData);",
       "    const unsubTheme = gaw.eventBus?.on('theme_changed', (th) => {",
       "      if (th === 'vs-light' || th === 'vs-dark') setCurrentTheme(th);",
-      "    });",
-      "    return () => {",
-      "      if (unsubDb) unsubDb();",
-      "      if (unsubTheme) unsubTheme();",
-      "    };",
-      "  }, []);",
-      "",
-      "  return (",
+      '    });',
+      '    return () => {',
+      '      if (unsubDb) unsubDb();',
+      '      if (unsubTheme) unsubTheme();',
+      '    };',
+      '  }, []);',
+      '',
+      '  return (',
       '    <div className={"p-6 min-h-full " + (isDark ? "bg-slate-900 text-slate-100" : "bg-slate-50 text-slate-900")}>',
       '      <h1 className="text-xl font-bold">Pro-Forma Component Header</h1>',
       '      <p className="text-xs text-slate-400 mt-1">Total Loaded Records: {records.length}</p>',
-      "    </div>",
-      "  );",
-      "}",
-      "",
-      "### Guidelines",
-      "1. Return ONLY pristine TSX source code inside a typescript codeblock.",
-      "2. Ensure clean dark and light mode support using Tailwind CSS utilities, favoring blue, green, and red accents.",
-      "3. All data updates MUST execute DML with gaw.db.run() and emit 'db_changed' on gaw.eventBus."
+      '    </div>',
+      '  );',
+      '}',
+      '\`\`\`',
+      '',
+      '### Guidelines',
+      '1. Return only clean TSX source code inside a typescript code block.',
+      '2. Support both dark and light themes using Tailwind CSS utilities, favoring blue, green, and red accents.',
+      "3. Execute database mutations with gaw.db.run() and emit 'db_changed' on gaw.eventBus."
     );
 
     return lines.join('\\n');
-  }, [customGoal, includeSchema, schemaDetails]);
+  }, [customGoal, includeSchema, includeLiveApiTypes, liveGawTypes, runtimeInfo, schemaDetails]);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(generatedPrompt);
-    setCopied(true);
-    gaw.toast?.success('AI Prompt copied to clipboard!');
-    setTimeout(() => setCopied(false), 2500);
+  const copyText = (text: string, targetId: string, toastLabel: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text);
+    }
+    setCopiedTarget(targetId);
+    gaw.toast?.success(toastLabel + ' copied to clipboard.');
+    setTimeout(() => {
+      setCopiedTarget((prev) => (prev === targetId ? null : prev));
+    }, 2500);
   };
+
+  const tabs = [
+    { id: 'prompt', label: 'Prompt Builder', icon: Sparkles },
+    { id: 'types', label: 'API Types (gaw.d.ts)', icon: FileCode },
+    { id: 'runtime', label: 'Runtime Stack (package.json)', icon: Package },
+  ];
 
   return (
     <div className={'p-6 max-w-5xl mx-auto space-y-6 pb-28 select-text ' + (isDark ? 'bg-slate-900 text-slate-100' : 'bg-slate-50 text-slate-900')}>
@@ -9865,127 +9947,332 @@ export default function AISpecGeneratorPlugin({ gaw }) {
           </div>
           <div>
             <h1 className={'text-xl font-bold tracking-tight ' + (isDark ? 'text-white' : 'text-slate-900')}>
-              AI Specification & Component Prompt Exporter
+              AI Spec and API Reference
             </h1>
             <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
-              Generate schema-aware prompts tailored for Google Gemini, Claude, or ChatGPT to build production-ready Gawkyy TSX components.
+              Build schema-aware AI prompts, inspect live Gawkyy TypeScript API definitions (gaw.d.ts), and view the runtime libraries available to components.
             </p>
           </div>
         </div>
-        <span className={'px-3 py-1 rounded-full text-xs font-semibold border ' + (
+        <span className={'px-3 py-1 rounded-full text-xs font-semibold border font-mono ' + (
           isDark
             ? 'bg-blue-500/20 text-sky-300 border-blue-500/30'
             : 'bg-blue-100 text-blue-800 border-blue-300'
         )}>
-          Prompt Exporter
+          Runtime v{runtimeInfo.version || '1.4.0'}
         </span>
       </div>
 
-      <div className="space-y-6">
-        {/* Step 1: Feature Goal & Schema Export Controls */}
-        <div className={'p-5 rounded-2xl border space-y-4 shadow-sm ' + (
-          isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
-        )}>
-          <h2 className={'text-sm font-bold ' + (isDark ? 'text-sky-400' : 'text-blue-700')}>
-            1. Describe Your Desired Component Feature
-          </h2>
-          <textarea
-            rows={3}
-            value={customGoal}
-            onChange={(e) => setCustomGoal(e.target.value)}
-            placeholder="Describe the component logic, layout, filters, or SQLite queries..."
-            className={'w-full px-3.5 py-2.5 rounded-xl text-xs border focus:outline-none focus:border-blue-500 ' + (
-              isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-            )}
-          />
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        {tabs.map((tab) => {
+          const IconComp = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={'flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ' + (
+                isActive
+                  ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
+                  : isDark
+                  ? 'bg-slate-950/80 text-slate-300 border-slate-800 hover:bg-slate-800 hover:text-white'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100 hover:text-slate-900'
+              )}
+            >
+              <IconComp className="w-4 h-4" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
-          {/* Live SQLite Schema Export Toggles */}
-          <div className={'flex flex-wrap items-center justify-between gap-3 pt-2 border-t text-xs ' + (
-            isDark ? 'border-slate-800' : 'border-slate-200'
+      {/* TAB 1: Prompt Builder */}
+      {activeTab === 'prompt' && (
+        <div className="space-y-6">
+          {/* Step 1: Feature Goal and Prompt Context Controls */}
+          <div className={'p-5 rounded-2xl border space-y-4 shadow-sm ' + (
+            isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
           )}>
-            <div className="flex flex-wrap items-center gap-4">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeSchema}
-                  onChange={(e) => setIncludeSchema(e.target.checked)}
-                  className="rounded border-slate-400 text-blue-600 focus:ring-blue-500"
-                />
-                <span className={'font-medium ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
-                  Include active database schema & sample rows
-                </span>
-              </label>
+            <h2 className={'text-sm font-bold ' + (isDark ? 'text-sky-400' : 'text-blue-700')}>
+              1. Describe Your Desired Component Feature
+            </h2>
+            <textarea
+              rows={3}
+              value={customGoal}
+              onChange={(e) => setCustomGoal(e.target.value)}
+              placeholder="Describe the component logic, layout, filters, or SQLite queries..."
+              className={'w-full px-3.5 py-2.5 rounded-xl text-xs border focus:outline-none focus:border-blue-500 ' + (
+                isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+              )}
+            />
 
-              {includeSchema && (
+            {/* Prompt Context Toggles */}
+            <div className={'flex flex-wrap items-center justify-between gap-3 pt-2 border-t text-xs ' + (
+              isDark ? 'border-slate-800' : 'border-slate-200'
+            )}>
+              <div className="flex flex-wrap items-center gap-4">
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={includeSystemTables}
-                    onChange={(e) => setIncludeSystemTables(e.target.checked)}
+                    checked={includeLiveApiTypes}
+                    onChange={(e) => setIncludeLiveApiTypes(e.target.checked)}
                     className="rounded border-slate-400 text-blue-600 focus:ring-blue-500"
                   />
-                  <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>
-                    Include system tables (t_gaw_*)
+                  <span className={'font-medium ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                    Include full live API types (gaw.d.ts)
                   </span>
                 </label>
-              )}
+
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeSchema}
+                    onChange={(e) => setIncludeSchema(e.target.checked)}
+                    className="rounded border-slate-400 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span className={'font-medium ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                    Include active database schema and sample rows
+                  </span>
+                </label>
+
+                {includeSchema && (
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeSystemTables}
+                      onChange={(e) => setIncludeSystemTables(e.target.checked)}
+                      className="rounded border-slate-400 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>
+                      Include system tables (t_gaw_*)
+                    </span>
+                  </label>
+                )}
+              </div>
+
+              <span className={'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border ' + (
+                includeSchema
+                  ? isDark
+                    ? 'bg-emerald-950/60 border-emerald-500/30 text-emerald-300'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : isDark
+                  ? 'bg-slate-900 border-slate-700 text-slate-400'
+                  : 'bg-slate-100 border-slate-300 text-slate-600'
+              )}>
+                <Database className="w-3 h-3" />
+                <span>
+                  {includeSchema
+                    ? schemaDetails.length + (schemaDetails.length === 1 ? ' table included' : ' tables included')
+                    : 'Schema excluded'}
+                </span>
+              </span>
+            </div>
+          </div>
+
+          {/* Step 2: Pre-Engineered Prompt Exporter */}
+          <div className={'p-5 rounded-2xl border space-y-4 shadow-sm ' + (
+            isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
+          )}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className={'text-sm font-bold ' + (isDark ? 'text-emerald-400' : 'text-emerald-700')}>
+                2. Pre-Engineered AI Prompt (Ready for Gemini, Claude, or ChatGPT)
+              </h2>
+              <button
+                type="button"
+                onClick={() => copyText(generatedPrompt, 'prompt', 'AI Prompt')}
+                className={'flex items-center gap-2 px-4 py-2 rounded-xl text-white font-semibold text-xs transition shadow cursor-pointer active:scale-95 ' + (
+                  copiedTarget === 'prompt' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-blue-600 hover:bg-blue-500'
+                )}
+              >
+                {copiedTarget === 'prompt' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedTarget === 'prompt' ? 'Copied to Clipboard!' : 'Copy AI Prompt'}</span>
+              </button>
             </div>
 
-            <span className={'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border ' + (
-              includeSchema
-                ? isDark
-                  ? 'bg-emerald-950/60 border-emerald-500/30 text-emerald-300'
-                  : 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                : isDark
-                ? 'bg-slate-900 border-slate-700 text-slate-400'
-                : 'bg-slate-100 border-slate-300 text-slate-600'
+            <div className={'p-4 rounded-xl border text-xs font-mono overflow-auto max-h-96 whitespace-pre-wrap ' + (
+              isDark ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
             )}>
-              <Database className="w-3 h-3" />
-              <span>
-                {includeSchema
-                  ? schemaDetails.length + (schemaDetails.length === 1 ? ' table included' : ' tables included')
-                  : 'Schema excluded'}
-              </span>
-            </span>
+              {generatedPrompt}
+            </div>
+
+            <div className={'p-4 rounded-xl border space-y-1.5 text-xs ' + (
+              isDark ? 'bg-blue-950/30 border-blue-500/20 text-sky-200' : 'bg-blue-50 border-blue-200 text-blue-900'
+            )}>
+              <span className="font-bold">How to use this prompt:</span>
+              <p>1. Click <strong>Copy AI Prompt</strong> above.</p>
+              <p>2. Paste it into <strong>Google Gemini, Claude, or ChatGPT</strong>.</p>
+              <p>3. Copy the generated TSX code block and paste it directly into <strong>Gawkyy IDE</strong> as a new component.</p>
+            </div>
           </div>
         </div>
+      )}
 
-        {/* Step 2: Pre-Engineered Prompt Exporter */}
+      {/* TAB 2: Live API Types (gaw.d.ts) */}
+      {activeTab === 'types' && (
         <div className={'p-5 rounded-2xl border space-y-4 shadow-sm ' + (
           isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
         )}>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className={'text-sm font-bold ' + (isDark ? 'text-emerald-400' : 'text-emerald-700')}>
-              2. Pre-Engineered AI Prompt (Ready for Gemini / Claude / ChatGPT)
-            </h2>
+            <div>
+              <h2 className={'text-sm font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-400' : 'text-blue-700')}>
+                <FileCode className="w-4 h-4" />
+                <span>Live Gawkyy TypeScript Definitions (gaw.d.ts)</span>
+              </h2>
+              <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                This read-only reference reflects the exact TypeScript interfaces injected into Monaco IDE for autocomplete and type checking across all Gawkyy components.
+              </p>
+            </div>
             <button
               type="button"
-              onClick={handleCopy}
+              onClick={() => copyText(liveGawTypes, 'types', 'gaw.d.ts')}
               className={'flex items-center gap-2 px-4 py-2 rounded-xl text-white font-semibold text-xs transition shadow cursor-pointer active:scale-95 ' + (
-                copied ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-blue-600 hover:bg-blue-500'
+                copiedTarget === 'types' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-blue-600 hover:bg-blue-500'
               )}
             >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied ? 'Copied to Clipboard!' : 'Copy AI Prompt'}</span>
+              {copiedTarget === 'types' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedTarget === 'types' ? 'Copied gaw.d.ts!' : 'Copy gaw.d.ts'}</span>
             </button>
           </div>
 
-          <div className={'p-4 rounded-xl border text-xs font-mono overflow-auto max-h-96 whitespace-pre-wrap ' + (
-            isDark ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
-          )}>
-            {generatedPrompt}
+          {/* Search bar for filtering API type lines */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className={'w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ' + (isDark ? 'text-slate-400' : 'text-slate-500')} />
+              <input
+                type="text"
+                value={typesSearch}
+                onChange={(e) => setTypesSearch(e.target.value)}
+                placeholder="Filter gaw.d.ts (for example: queryObjects, bridge, ideActions, Window)..."
+                className={'w-full pl-9 pr-8 py-2 rounded-xl text-xs border focus:outline-none focus:border-blue-500 ' + (
+                  isDark ? 'bg-slate-900 border-slate-700 text-white placeholder:text-slate-500' : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-500'
+                )}
+              />
+              {typesSearch && (
+                <button
+                  type="button"
+                  onClick={() => setTypesSearch('')}
+                  title="Clear filter"
+                  className={'absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded cursor-pointer ' + (
+                    isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
+                  )}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <span className={'px-2.5 py-1 rounded-full text-[11px] font-mono border ' + (
+              isDark ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-300 text-slate-700'
+            )}>
+              {typesSearch.trim()
+                ? filteredGawTypesLines.length + ' of ' + gawTypesLines.length + ' lines matching'
+                : gawTypesLines.length + ' lines'}
+            </span>
           </div>
 
-          <div className={'p-4 rounded-xl border space-y-1.5 text-xs ' + (
-            isDark ? 'bg-blue-950/30 border-blue-500/20 text-sky-200' : 'bg-blue-50 border-blue-200 text-blue-900'
+          {/* Numbered read-only code viewer */}
+          <div className={'rounded-xl border overflow-auto max-h-[540px] font-mono text-xs ' + (
+            isDark ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
           )}>
-            <span className="font-bold">How to use this prompt:</span>
-            <p>1. Click <strong>Copy AI Prompt</strong> above.</p>
-            <p>2. Paste into <strong>Google Gemini, Claude, or ChatGPT</strong>.</p>
-            <p>3. Copy the generated TSX code block and paste it directly into <strong>Gawkyy IDE</strong> as a new component!</p>
+            {filteredGawTypesLines.length === 0 ? (
+              <div className={'p-6 text-center text-xs ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                No lines in gaw.d.ts match "{typesSearch}".
+              </div>
+            ) : (
+              <div className="p-3 space-y-0.5">
+                {filteredGawTypesLines.map((entry) => (
+                  <div key={entry.lineNumber} className="flex items-start gap-3 leading-5">
+                    <span className={'w-10 text-right flex-shrink-0 ' + (isDark ? 'text-slate-600' : 'text-slate-400')}>
+                      {entry.lineNumber}
+                    </span>
+                    <span className="whitespace-pre-wrap break-words flex-1">{entry.text || ' '}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
-      </div>
+      )}
+
+      {/* TAB 3: Runtime Stack (package.json) */}
+      {activeTab === 'runtime' && (
+        <div className="space-y-6">
+          {/* Runtime Stack Cards */}
+          <div className={'p-5 rounded-2xl border space-y-4 shadow-sm ' + (
+            isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
+          )}>
+            <div>
+              <h2 className={'text-sm font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-400' : 'text-blue-700')}>
+                <Package className="w-4 h-4" />
+                <span>Available Component Runtime Libraries</span>
+              </h2>
+              <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                Gawkyy components run inside the browser with these core packages pre-loaded—no npm install or build server is required.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(runtimeInfo.runtimeStack || []).map((pkg) => (
+                <div
+                  key={pkg.name}
+                  className={'p-3.5 rounded-xl border flex flex-col justify-between gap-1.5 ' + (
+                    isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-slate-50 border-slate-200'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={'font-mono text-xs font-bold ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
+                      {pkg.name}
+                    </span>
+                    <span className={'px-2 py-0.5 rounded-full text-[11px] font-mono border ' + (
+                      isDark
+                        ? 'bg-emerald-950/60 border-emerald-500/30 text-emerald-300'
+                        : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    )}>
+                      {pkg.version}
+                    </span>
+                  </div>
+                  <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
+                    {pkg.role}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Copyable package.json block */}
+          <div className={'p-5 rounded-2xl border space-y-4 shadow-sm ' + (
+            isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
+          )}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className={'text-sm font-bold ' + (isDark ? 'text-emerald-400' : 'text-emerald-700')}>
+                  Runtime Manifest (package.json)
+                </h2>
+                <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.4.0'}).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => copyText(formattedPackageJson, 'package', 'package.json')}
+                className={'flex items-center gap-2 px-4 py-2 rounded-xl text-white font-semibold text-xs transition shadow cursor-pointer active:scale-95 ' + (
+                  copiedTarget === 'package' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-blue-600 hover:bg-blue-500'
+                )}
+              >
+                {copiedTarget === 'package' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedTarget === 'package' ? 'Copied package.json!' : 'Copy package.json'}</span>
+              </button>
+            </div>
+
+            <pre className={'p-4 rounded-xl border text-xs font-mono overflow-auto max-h-96 whitespace-pre ' + (
+              isDark ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
+            )}>
+              {formattedPackageJson}
+            </pre>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
