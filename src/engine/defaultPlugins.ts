@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.32
+                      v1.33
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -2905,7 +2905,7 @@ export default function HelpPlugin({ gaw }) {
 
               <div className="grid grid-cols-1 @[450px]:grid-cols-2 gap-2.5 pt-3 text-xs cq-stack">
                 {[
-                  ['Alt+F / E / S / B / V / G / R / L / H', 'Open Main Menu (then Arrows / Enter / follow-on key)'],
+                  ['Alt+F / E / B / V / G / R / L / H', 'Open Main Menu (then Arrows / Enter / follow-on key)'],
                   ['Alt+N C / Q / T / V / R', 'New Component, Query, Table, View, or Report'],
                   ['Alt+T N / C / A / U', 'New Tab, Close Tab, Close All, Undo Close Tab'],
                   ['Alt+O O', 'Open File & Workspace Manager'],

@@ -127,7 +127,6 @@ interface GAWIDEProps {
 export type MenuKey =
   | 'File'
   | 'Edit'
-  | 'Select'
   | 'Bridge'
   | 'View'
   | 'Go'
@@ -150,7 +149,6 @@ interface MenuItemDef {
 const MENU_ORDER: MenuKey[] = [
   'File',
   'Edit',
-  'Select',
   'Bridge',
   'View',
   'Go',
@@ -162,7 +160,6 @@ const MENU_ORDER: MenuKey[] = [
 const MENU_SHORTCUTS: Record<MenuKey, string> = {
   File: 'Alt+F',
   Edit: 'Alt+E',
-  Select: 'Alt+S',
   Bridge: 'Alt+B',
   View: 'Alt+V',
   Go: 'Alt+G',
@@ -174,7 +171,6 @@ const MENU_SHORTCUTS: Record<MenuKey, string> = {
 const ALT_STEP_TO_MENU: Record<string, MenuKey> = {
   'Alt+F': 'File',
   'Alt+E': 'Edit',
-  'Alt+S': 'Select',
   'Alt+B': 'Bridge',
   'Alt+V': 'View',
   'Alt+G': 'Go',
@@ -186,7 +182,6 @@ const ALT_STEP_TO_MENU: Record<string, MenuKey> = {
 const MENU_MNEMONICS: Record<MenuKey, string> = {
   File: 'F',
   Edit: 'E',
-  Select: 'S',
   Bridge: 'B',
   View: 'V',
   Go: 'G',
@@ -3356,15 +3351,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         action: () => {
           saveDirtyTabsRef.current?.();
         },
-      },
-      {
-        label: 'Format with Prettier & Save',
-        shortcut: getMenuShortcut('ide.formatDocument'),
-        disabled: !activeTab,
-        action: async () => {
-          await handleFormatDocument();
-          handleSaveActiveTabRef.current?.();
-        },
         divider: true,
       },
       {
@@ -3418,23 +3404,52 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         divider: true,
       },
       {
-        label: 'Select All',
-        shortcut: getMenuShortcut('edit.selectAll'),
-        action: () => {
-          if (editorRef.current) {
-            const model = editorRef.current.getModel();
-            if (model) {
-              editorRef.current.setSelection(model.getFullModelRange());
-              editorRef.current.focus();
-            }
-          }
-        },
-      },
-      {
-        label: 'Invert Selection',
-        mnemonic: 'I',
-        shortcut: getMenuShortcut('edit.invertSelection'),
-        action: () => handleInvertSelection(),
+        label: 'Select',
+        mnemonic: 'S',
+        children: [
+          {
+            label: 'Select All',
+            mnemonic: 'A',
+            shortcut: getMenuShortcut('edit.selectAll'),
+            disabled: !isEditingCode,
+            action: () => {
+              if (editorRef.current) {
+                const model = editorRef.current.getModel();
+                if (model) {
+                  editorRef.current.setSelection(model.getFullModelRange());
+                  editorRef.current.focus();
+                }
+              }
+            },
+          },
+          {
+            label: 'Invert Selection',
+            mnemonic: 'I',
+            shortcut: getMenuShortcut('edit.invertSelection'),
+            disabled: !isEditingCode,
+            action: () => handleInvertSelection(),
+          },
+          {
+            label: 'Expand Selection',
+            mnemonic: 'E',
+            shortcut: 'Shift+Alt+Right',
+            disabled: !isEditingCode,
+            action: () => {
+              editorRef.current?.focus();
+              editorRef.current?.getAction('editor.action.smartSelect.expand')?.run();
+            },
+          },
+          {
+            label: 'Shrink Selection',
+            mnemonic: 'S',
+            shortcut: 'Shift+Alt+Left',
+            disabled: !isEditingCode,
+            action: () => {
+              editorRef.current?.focus();
+              editorRef.current?.getAction('editor.action.smartSelect.shrink')?.run();
+            },
+          },
+        ],
         divider: true,
       },
       {
@@ -3474,59 +3489,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         mnemonic: 'P',
         shortcut: getMenuShortcut('edit.preferences'),
         action: () => openAndTogglePlugin('plugin_settings', 'Settings & Workspace Preferences'),
-      },
-    ],
-    Select: [
-      {
-        label: 'Select All',
-        mnemonic: 'A',
-        shortcut: getMenuShortcut('edit.selectAll'),
-        action: () => {
-          if (editorRef.current) {
-            const model = editorRef.current.getModel();
-            if (model) {
-              editorRef.current.setSelection(model.getFullModelRange());
-              editorRef.current.focus();
-            }
-          }
-        },
-      },
-      {
-        label: 'Invert Selection',
-        mnemonic: 'I',
-        shortcut: getMenuShortcut('edit.invertSelection'),
-        action: () => handleInvertSelection(),
-      },
-      {
-        label: 'Expand Selection',
-        mnemonic: 'E',
-        shortcut: 'Shift+Alt+Right',
-        action: () => {
-          editorRef.current?.getAction('editor.action.smartSelect.expand')?.run();
-        },
-      },
-      {
-        label: 'Shrink Selection',
-        mnemonic: 'S',
-        shortcut: 'Shift+Alt+Left',
-        action: () => {
-          editorRef.current?.getAction('editor.action.smartSelect.shrink')?.run();
-        },
-        divider: true,
-      },
-      {
-        label: 'Copy Line Up',
-        shortcut: 'Shift+Alt+Up',
-        action: () => {
-          editorRef.current?.getAction('editor.action.copyLinesUpAction')?.run();
-        },
-      },
-      {
-        label: 'Copy Line Down',
-        shortcut: 'Shift+Alt+Down',
-        action: () => {
-          editorRef.current?.getAction('editor.action.copyLinesDownAction')?.run();
-        },
       },
     ],
     Bridge: [
@@ -3693,6 +3655,25 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         shortcut: getMenuShortcut('go.moveLineDown'),
         disabled: !isEditingCode,
         action: () => handleMoveLineDown(),
+        divider: true,
+      },
+      {
+        label: 'Copy Line Up',
+        shortcut: 'Shift+Alt+Up',
+        disabled: !isEditingCode,
+        action: () => {
+          editorRef.current?.focus();
+          editorRef.current?.getAction('editor.action.copyLinesUpAction')?.run();
+        },
+      },
+      {
+        label: 'Copy Line Down',
+        shortcut: 'Shift+Alt+Down',
+        disabled: !isEditingCode,
+        action: () => {
+          editorRef.current?.focus();
+          editorRef.current?.getAction('editor.action.copyLinesDownAction')?.run();
+        },
       },
     ],
     Run: [
@@ -3726,12 +3707,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     ],
     Tools: [
       {
-        label: 'New Component UI',
-        mnemonic: 'N',
-        shortcut: getMenuShortcut('file.new.component'),
-        action: () => handleOpenNewComponent(),
-      },
-      {
         label: 'AI Specification Generator...',
         mnemonic: 'A',
         action: () =>
@@ -3742,44 +3717,29 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         divider: true,
       },
       {
-        label: 'Database Management UI',
+        label: 'Database Management',
         mnemonic: 'D',
         action: () => openAndTogglePlugin('plugin_database_management', 'Database Management'),
       },
       {
-        label: 'Components Manager UI',
+        label: 'Components Manager',
         mnemonic: 'C',
         action: () => openAndTogglePlugin('plugin_manager', 'Components Manager'),
       },
       {
-        label: 'Spreadsheet Studio UI',
+        label: 'Spreadsheet Studio',
         mnemonic: 'S',
         action: () => openAndTogglePlugin('plugin_spreadsheet_studio', 'Spreadsheet Studio'),
       },
       {
-        label: 'Clockie H2 Drives UI',
-        mnemonic: 'H',
-        action: () => openAndTogglePlugin('plugin_clockie_h2', 'Clockie H2 Drives'),
-      },
-      {
-        label: 'Local Storage & Persistence UI',
+        label: 'Local Storage & Persistence',
         mnemonic: 'L',
         action: () => openAndTogglePlugin('plugin_local_storage', 'Local Storage & Persistence'),
       },
       {
-        label: 'Startup Debugging & Benchmarks UI',
+        label: 'Startup Debugging & Benchmarks',
         mnemonic: 'B',
         action: () => openAndTogglePlugin('plugin_debugging', 'Debugging & Diagnostics'),
-      },
-      {
-        label: 'Application Settings UI',
-        mnemonic: 'P',
-        action: () => openAndTogglePlugin('plugin_settings', 'Settings & Workspace Preferences'),
-      },
-      {
-        label: 'Keyboard Shortcuts UI',
-        mnemonic: 'K',
-        action: () => handleOpenShortcutsComponent('system'),
       },
     ],
     Help: [
@@ -3787,12 +3747,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         label: 'Help & System Guide',
         mnemonic: 'H',
         action: () => openAndTogglePlugin('plugin_help', 'Help & System Guide'),
-      },
-      {
-        label: 'Keyboard Shortcuts Reference',
-        mnemonic: 'K',
-        shortcut: getMenuShortcut('view.shortcuts.system'),
-        action: () => handleOpenShortcutsComponent('system'),
         divider: true,
       },
       {
@@ -6077,7 +6031,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.32 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.33 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)
