@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.36
+                      v1.37
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -10558,11 +10558,10 @@ export default function ToolbarManagerPlugin({ gaw }) {
     return initial && initial.toolbars && initial.toolbars.length > 0 ? initial.toolbars[0].id : null;
   });
 
-  // UI state for item customization drawer and menu action picker
+  // UI state for item customization drawer and always-visible menu action catalogue
   const [editingItemId, setEditingItemId] = useState(null);
   const [iconSearch, setIconSearch] = useState('');
   const [customIconInput, setCustomIconInput] = useState('');
-  const [showActionPicker, setShowActionPicker] = useState(false);
   const [actionCategory, setActionCategory] = useState('All');
   const [actionSearch, setActionSearch] = useState('');
 
@@ -10644,7 +10643,6 @@ export default function ToolbarManagerPlugin({ gaw }) {
     commitConfig(nextConfig);
     setSelectedToolbarId(newId);
     setEditingItemId(null);
-    setShowActionPicker(true);
     gaw.toast?.success?.('Created "' + newToolbar.name + '". Choose actions below to populate it.');
   };
 
@@ -10840,10 +10838,8 @@ export default function ToolbarManagerPlugin({ gaw }) {
   const RotateCcwIcon = LucideIcons.RotateCcw;
   const SearchIcon = LucideIcons.Search;
   const PaletteIcon = LucideIcons.Palette;
-  const SettingsIcon = LucideIcons.SlidersHorizontal;
   const CheckIcon = LucideIcons.Check;
   const MinusIcon = LucideIcons.Minus;
-  const XIcon = LucideIcons.X;
 
   if (!ideActions) {
     return (
@@ -10881,19 +10877,6 @@ export default function ToolbarManagerPlugin({ gaw }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => gaw.navigation?.openPlugin?.('plugin_settings')}
-              className={
-                'px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ' +
-                (isDark
-                  ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
-                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200')
-              }
-            >
-              <SettingsIcon className="w-3.5 h-3.5 text-blue-500" />
-              <span>Export / Import JSON</span>
-            </button>
             <button
               type="button"
               onClick={handleResetAllToolbars}
@@ -11269,7 +11252,7 @@ export default function ToolbarManagerPlugin({ gaw }) {
                     </div>
                   </div>
 
-                  {/* Items Header & Quick Add Controls */}
+                  {/* Items Header & Separator Control */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-xs font-bold">
@@ -11280,14 +11263,6 @@ export default function ToolbarManagerPlugin({ gaw }) {
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowActionPicker((prev) => !prev)}
-                        className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                      >
-                        <PlusIcon className="w-3.5 h-3.5" />
-                        <span>{showActionPicker ? 'Hide Action Catalogue' : 'Add Menu Action'}</span>
-                      </button>
                       <button
                         type="button"
                         onClick={handleAddSeparator}
@@ -11312,7 +11287,7 @@ export default function ToolbarManagerPlugin({ gaw }) {
                         (isDark ? 'border-slate-700 text-slate-400' : 'border-slate-300 text-slate-500')
                       }
                     >
-                      This toolbar has no items yet. Click Add Menu Action above to pick commands from the main menu catalogue.
+                      This toolbar has no items yet. Choose commands from the Main Menu Action catalogue below to populate it.
                     </div>
                   ) : (
                     <div className="space-y-2">
@@ -11728,35 +11703,23 @@ export default function ToolbarManagerPlugin({ gaw }) {
                   )}
                 </div>
 
-                {/* Searchable Main Menu Action Catalogue Picker */}
-                {showActionPicker && (
-                  <div
-                    className={
-                      'p-5 rounded-2xl border shadow-sm space-y-3 ' +
-                      (isDark ? 'bg-slate-900 border-blue-500/40' : 'bg-white border-blue-300')
-                    }
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-bold text-blue-500">
-                          Add Main Menu Action to {selectedToolbar.name}
-                        </h3>
-                        <p className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                          Every command in the Gawkyy IDE main menu is available here ({catalogue.length} total actions).
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowActionPicker(false)}
-                        className={
-                          'p-1.5 rounded-lg transition cursor-pointer ' +
-                          (isDark ? 'hover:bg-slate-800 text-slate-400' : 'hover:bg-slate-100 text-slate-600')
-                        }
-                        title="Close action catalogue"
-                      >
-                        <XIcon className="w-4 h-4" />
-                      </button>
+                {/* Searchable Main Menu Action Catalogue (always visible below the selected toolbar) */}
+                <div
+                  className={
+                    'p-5 rounded-2xl border shadow-sm space-y-3 ' +
+                    (isDark ? 'bg-slate-900 border-blue-500/40' : 'bg-white border-blue-300')
+                  }
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-blue-500">
+                        Add Main Menu Action to {selectedToolbar.name}
+                      </h3>
+                      <p className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                        Every command in the Gawkyy IDE main menu is available here ({catalogue.length} total actions).
+                      </p>
                     </div>
+                  </div>
 
                     {/* Search & Category Filter */}
                     <div className="space-y-2.5">
@@ -11855,7 +11818,6 @@ export default function ToolbarManagerPlugin({ gaw }) {
                       )}
                     </div>
                   </div>
-                )}
               </>
             )}
           </div>

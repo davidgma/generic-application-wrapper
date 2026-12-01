@@ -156,7 +156,10 @@ const clampSidebarWidth = (val: unknown): number => {
  * App-specific values (like app_name, app_description, initial_plugin) are intentionally
  * excluded because those live inside each app's SQLite database (t_gaw_settings).
  */
-export function getBuilderPreferencesSnapshot(appVersion = '1.36'): BuilderPreferencesFile {
+export function getBuilderPreferencesSnapshot(
+  appVersion = '1.37',
+  fallbackToolbars?: BuilderToolbarsPrefs | null
+): BuilderPreferencesFile {
   const rawTheme = safeStorage.getItem('gaw_theme');
   const theme: 'vs-dark' | 'vs-light' = rawTheme === 'vs-light' ? 'vs-light' : 'vs-dark';
 
@@ -189,6 +192,12 @@ export function getBuilderPreferencesSnapshot(appVersion = '1.36'): BuilderPrefe
     toolbars = null;
   }
 
+  // Fall back to the active default toolbars layout when provided so every JSON export
+  // includes a complete toolbar layout for predictable cross-machine syncing.
+  if (!toolbars && fallbackToolbars && Array.isArray(fallbackToolbars.toolbars)) {
+    toolbars = fallbackToolbars;
+  }
+
   return {
     format: BUILDER_PREFS_FORMAT,
     schemaVersion: BUILDER_PREFS_SCHEMA_VERSION,
@@ -208,8 +217,11 @@ export function getBuilderPreferencesSnapshot(appVersion = '1.36'): BuilderPrefe
 /**
  * Serializes current Builder Preferences into a readable, indented JSON string.
  */
-export function serializeBuilderPreferencesJson(appVersion = '1.36'): string {
-  return JSON.stringify(getBuilderPreferencesSnapshot(appVersion), null, 2);
+export function serializeBuilderPreferencesJson(
+  appVersion = '1.37',
+  fallbackToolbars?: BuilderToolbarsPrefs | null
+): string {
+  return JSON.stringify(getBuilderPreferencesSnapshot(appVersion, fallbackToolbars), null, 2);
 }
 
 /**
@@ -483,10 +495,14 @@ export function resetBuilderPreferencesInStorage(
 /**
  * Triggers a browser download of the current Builder Preferences as a formatted .json file.
  */
-export function downloadBuilderPreferencesJson(filename?: string, appVersion = '1.36'): string {
+export function downloadBuilderPreferencesJson(
+  filename?: string,
+  appVersion = '1.37',
+  fallbackToolbars?: BuilderToolbarsPrefs | null
+): string {
   const today = new Date().toISOString().slice(0, 10);
   const resolvedName = filename?.trim() || `gawkyy-builder-preferences-${today}.json`;
-  const jsonText = serializeBuilderPreferencesJson(appVersion);
+  const jsonText = serializeBuilderPreferencesJson(appVersion, fallbackToolbars);
 
   if (typeof document !== 'undefined') {
     const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
