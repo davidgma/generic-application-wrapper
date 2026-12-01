@@ -157,7 +157,7 @@ const clampSidebarWidth = (val: unknown): number => {
  * excluded because those live inside each app's SQLite database (t_gaw_settings).
  */
 export function getBuilderPreferencesSnapshot(
-  appVersion = '1.37',
+  appVersion = '1.38',
   fallbackToolbars?: BuilderToolbarsPrefs | null
 ): BuilderPreferencesFile {
   const rawTheme = safeStorage.getItem('gaw_theme');
@@ -218,7 +218,7 @@ export function getBuilderPreferencesSnapshot(
  * Serializes current Builder Preferences into a readable, indented JSON string.
  */
 export function serializeBuilderPreferencesJson(
-  appVersion = '1.37',
+  appVersion = '1.38',
   fallbackToolbars?: BuilderToolbarsPrefs | null
 ): string {
   return JSON.stringify(getBuilderPreferencesSnapshot(appVersion, fallbackToolbars), null, 2);
@@ -497,7 +497,7 @@ export function resetBuilderPreferencesInStorage(
  */
 export function downloadBuilderPreferencesJson(
   filename?: string,
-  appVersion = '1.37',
+  appVersion = '1.38',
   fallbackToolbars?: BuilderToolbarsPrefs | null
 ): string {
   const today = new Date().toISOString().slice(0, 10);

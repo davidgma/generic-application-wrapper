@@ -1,3 +1,10 @@
+/**
+ * Official Documentation:
+ * - Monaco Editor TypeScript Extra Libs: https://microsoft.github.io/monaco-editor/typedoc/interfaces/languages.typescript.LanguageServiceDefaults.html
+ * - React TypeScript Guide: https://react.dev/learn/typescript
+ * - Lucide React Icons: https://lucide.dev/guide/packages/lucide-react
+ */
+
 export const REACT_TYPES_DECLARATION = `
 declare namespace React {
   export type ReactNode = any;
@@ -338,6 +345,51 @@ declare module 'lucide-react' {
   export const ZapOff: LucideIcon;
   export const ZoomIn: LucideIcon;
   export const ZoomOut: LucideIcon;
+
+  // Additional modern Lucide React icons used by Gawkyy IDE & System Components
+  export const ArrowDownCircle: LucideIcon;
+  export const ArrowUpCircle: LucideIcon;
+  export const BookMarked: LucideIcon;
+  export const Braces: LucideIcon;
+  export const Brackets: LucideIcon;
+  export const Bug: LucideIcon;
+  export const CircleDot: LucideIcon;
+  export const DatabaseBackup: LucideIcon;
+  export const FileJson: LucideIcon;
+  export const FilePlus2: LucideIcon;
+  export const FileSearch: LucideIcon;
+  export const FolderSync: LucideIcon;
+  export const FolderTree: LucideIcon;
+  export const GripVertical: LucideIcon;
+  export const HardDriveDownload: LucideIcon;
+  export const HardDriveUpload: LucideIcon;
+  export const LayoutList: LucideIcon;
+  export const LayoutPanelLeft: LucideIcon;
+  export const ListFilter: LucideIcon;
+  export const ListTree: LucideIcon;
+  export const Paintbrush: LucideIcon;
+  export const Palette: LucideIcon;
+  export const PanelBottom: LucideIcon;
+  export const PanelTop: LucideIcon;
+  export const Pencil: LucideIcon;
+  export const Plug: LucideIcon;
+  export const PlugZap: LucideIcon;
+  export const Replace: LucideIcon;
+  export const SaveAll: LucideIcon;
+  export const ScrollText: LucideIcon;
+  export const Settings2: LucideIcon;
+  export const SlidersHorizontal: LucideIcon;
+  export const Sparkle: LucideIcon;
+  export const SquareCode: LucideIcon;
+  export const SquarePlay: LucideIcon;
+  export const SquareTerminal: LucideIcon;
+  export const StickyNote: LucideIcon;
+  export const SunMoon: LucideIcon;
+  export const Table2: LucideIcon;
+  export const TableProperties: LucideIcon;
+  export const Unplug: LucideIcon;
+  export const Wand2: LucideIcon;
+  export const WrapText: LucideIcon;
 
   const icons: { [key: string]: LucideIcon } & Record<string, any>;
   export default icons;

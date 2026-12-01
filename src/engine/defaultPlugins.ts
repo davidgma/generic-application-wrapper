@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.37
+                      v1.38
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -5664,6 +5664,7 @@ export default function ComponentsListPlugin({ gaw }) {
   const [collapsed, setCollapsed] = useState({
     plugins: false,
     tables: false,
+    views: false,
     queries: false,
     reports: false,
     tools: false,
@@ -10383,7 +10384,7 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
                   const evaluated = evaluateCellValue(cellObj);
                   const isSelected = selectedCell.row === rowIdx && selectedCell.col === colIdx;
 
-                  let cellStyle = {};
+                  const cellStyle: Record<string, any> = {};
                   if (cellObj?.isBold) cellStyle.fontWeight = 'bold';
                   if (cellObj?.isItalic) cellStyle.fontStyle = 'italic';
                   if (cellObj?.bgColor) cellStyle.backgroundColor = cellObj.bgColor;
@@ -10526,7 +10527,7 @@ export default function ToolbarManagerPlugin({ gaw }) {
   }, [ideActions]);
 
   const catalogueById = useMemo(() => {
-    const map = {};
+    const map: Record<string, any> = {};
     for (let i = 0; i < catalogue.length; i += 1) {
       map[catalogue[i].id] = catalogue[i];
     }
@@ -10538,7 +10539,7 @@ export default function ToolbarManagerPlugin({ gaw }) {
   }, [ideActions]);
 
   const colorPresetMap = useMemo(() => {
-    const map = {};
+    const map: Record<string, any> = {};
     for (let i = 0; i < colorPresets.length; i += 1) {
       map[colorPresets[i].id] = colorPresets[i];
     }

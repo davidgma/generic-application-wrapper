@@ -386,6 +386,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const shortcutActionHandlersRef = useRef<Partial<Record<ShortcutActionId, () => void>>>({});
   const savedCursorPosRef = useRef<Record<string, { lineNumber: number; column: number }>>({});
   const sqlCompletionProviderRef = useRef<any>(null);
+  const markerListenerRef = useRef<any>(null);
+  const updateMarkersRef = useRef<() => void>(() => {});
   const deletedQueriesUndoStackRef = useRef<
     Array<{
       id: string;
@@ -819,38 +821,77 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     error?: string;
   }>({ valid: true });
 
-  // Monaco diagnostic marker statistics (errors & warnings)
+  // Monaco diagnostic marker statistics (errors & warnings) for the active code tab
   const [markerStats, setMarkerStats] = useState({ errors: 0, warnings: 0 });
 
-  const updateMarkers = useCallback(() => {
-    if (!monacoRef.current || !editorRef.current) return;
-    const model = editorRef.current.getModel();
-    if (!model) {
-      setMarkerStats({ errors: 0, warnings: 0 });
-      return;
-    }
-    try {
-      const markers = monacoRef.current.editor.getModelMarkers({ resource: model.getUri() });
+  // Helper that computes error/warning totals from a Monaco IMarker[] array
+  const countMarkers = useCallback(
+    (markers: any[]) => {
+      const errorSeverity = monacoRef.current?.MarkerSeverity?.Error ?? 8;
+      const warningSeverity = monacoRef.current?.MarkerSeverity?.Warning ?? 4;
       let errors = 0;
       let warnings = 0;
-      markers.forEach((m: any) => {
-        const severity = m.severity;
-        if (severity === monacoRef.current.MarkerSeverity.Error || severity === 8) {
+
+      for (const m of markers || []) {
+        const severity = m?.severity;
+        if (severity === errorSeverity || severity === 8) {
           errors++;
-        } else if (severity === monacoRef.current.MarkerSeverity.Warning || severity === 4) {
+        } else if (severity === warningSeverity || severity === 4) {
           warnings++;
         }
-      });
+      }
 
+      // If Sucrase compilation failed on a plugin tab and Monaco didn't flag a syntax error, still count 1 error
       if (activeTab?.type === 'plugin' && !compileStatus.valid && compileStatus.error && errors === 0) {
         errors = 1;
       }
 
-      setMarkerStats({ errors, warnings });
-    } catch {
-      // ignore
+      setMarkerStats((prev) =>
+        prev.errors === errors && prev.warnings === warnings ? prev : { errors, warnings }
+      );
+    },
+    [compileStatus, activeTab?.type]
+  );
+
+  // Query Monaco for the active model's diagnostics using model.uri (property, not method)
+  const updateMarkers = useCallback(() => {
+    if (!activeTab || isViewToggled) {
+      setMarkerStats((prev) => (prev.errors === 0 && prev.warnings === 0 ? prev : { errors: 0, warnings: 0 }));
+      return;
     }
-  }, [compileStatus, activeTab?.type]);
+    if (!monacoRef.current || !editorRef.current) return;
+    const model = editorRef.current.getModel?.();
+    if (!model) {
+      setMarkerStats((prev) => (prev.errors === 0 && prev.warnings === 0 ? prev : { errors: 0, warnings: 0 }));
+      return;
+    }
+    try {
+      // Monaco ITextModel exposes `uri` as a property (not `getUri()`).
+      const resource = model.uri;
+      const markers = monacoRef.current.editor.getModelMarkers({ resource });
+      countMarkers(markers);
+    } catch {
+      // ignore transient model disposal races
+    }
+  }, [activeTab, isViewToggled, countMarkers]);
+
+  updateMarkersRef.current = updateMarkers;
+
+  // Dispose global Monaco listeners when GAWIDE unmounts so toggled/closed views never leak handlers
+  useEffect(() => {
+    return () => {
+      try {
+        markerListenerRef.current?.dispose?.();
+      } catch {
+        // ignore
+      }
+      try {
+        sqlCompletionProviderRef.current?.dispose?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
 
   // Preview panel toggle for plugins
   const [showLivePreview, setShowLivePreview] = useState<boolean>(false);
@@ -1674,13 +1715,17 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }
   }, [activeTab?.content, activeTab?.type, activeTab?.pluginId]);
 
-  // Update diagnostic marker counts (errors & warnings)
+  // Update diagnostic marker counts (errors & warnings) when switching tabs, editing, or toggling Code <-> Preview
   useEffect(() => {
+    if (!activeTab || isViewToggled) {
+      setMarkerStats({ errors: 0, warnings: 0 });
+      return;
+    }
     const timer = setTimeout(() => {
-      updateMarkers();
+      updateMarkersRef.current();
     }, 150);
     return () => clearTimeout(timer);
-  }, [activeTabId, activeTab?.content, compileStatus, updateMarkers]);
+  }, [activeTabId, activeTab?.content, isViewToggled, compileStatus, updateMarkers]);
 
   // Prettier Formatting Handler
   const handleFormatDocument = async () => {
@@ -1815,11 +1860,17 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       }, 30);
     }
 
-    // Track Diagnostic Markers (Errors & Warnings)
+    // Track Diagnostic Markers (Errors & Warnings) with clean disposal to prevent duplicate/stale listeners
     try {
-      monaco.editor.onDidChangeMarkers(() => {
-        updateMarkers();
+      if (markerListenerRef.current) {
+        markerListenerRef.current.dispose();
+        markerListenerRef.current = null;
+      }
+      markerListenerRef.current = monaco.editor.onDidChangeMarkers(() => {
+        updateMarkersRef.current();
       });
+      // Immediately sync any markers already cached on the mounted model
+      setTimeout(() => updateMarkersRef.current(), 50);
     } catch {
       // ignore
     }
@@ -1841,19 +1892,15 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       handleToggleCommentsRef.current?.();
     });
 
-    // 1. Add TypeScript definitions for GAW Plugin APIs, React, and Lucide React
-    monaco.languages.typescript.typescriptDefaults.addExtraLib(
-      GAW_TYPES_DECLARATION,
-      'file:///node_modules/@types/gaw/index.d.ts'
-    );
-    monaco.languages.typescript.typescriptDefaults.addExtraLib(
-      REACT_TYPES_DECLARATION,
-      'file:///node_modules/@types/react/index.d.ts'
-    );
-    monaco.languages.typescript.typescriptDefaults.addExtraLib(
-      LUCIDE_TYPES_DECLARATION,
-      'file:///node_modules/@types/lucide-react/index.d.ts'
-    );
+    // 1. Register TypeScript & JavaScript extra libs idempotently via setExtraLibs
+    // so toggling between Code View and Preview View never duplicates virtual .d.ts files.
+    const extraLibs = [
+      { content: GAW_TYPES_DECLARATION, filePath: 'file:///node_modules/@types/gaw/index.d.ts' },
+      { content: REACT_TYPES_DECLARATION, filePath: 'file:///node_modules/@types/react/index.d.ts' },
+      { content: LUCIDE_TYPES_DECLARATION, filePath: 'file:///node_modules/@types/lucide-react/index.d.ts' },
+    ];
+    monaco.languages.typescript.typescriptDefaults.setExtraLibs(extraLibs);
+    monaco.languages.typescript.javascriptDefaults.setExtraLibs(extraLibs);
     const compilerOptions = {
       target: monaco.languages.typescript.ScriptTarget.ESNext,
       allowNonTextExtensions: true,
@@ -5853,6 +5900,9 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     );
                   }}
                   onMount={handleEditorDidMount}
+                  onValidate={(markers) => {
+                    countMarkers(markers);
+                  }}
                   options={{
                     fontSize: editorFontSize,
                     minimap: { enabled: showMinimap },
@@ -6251,7 +6301,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.37 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.38 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)
