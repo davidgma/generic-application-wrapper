@@ -77,6 +77,7 @@ export type IDEActionId =
   | 'view.refresh'
   | 'view.shortcuts.system'
   | 'view.shortcuts.custom'
+  | 'view.toolbars'
   | 'view.commandPalette'
   | 'view.explorer'
   | 'view.search'
@@ -625,6 +626,15 @@ export const IDE_ACTIONS_CATALOGUE: IDEActionDefinition[] = [
     defaultColor: 'blue',
     shortcutActionId: 'view.shortcuts.custom',
     description: 'Customize or remap Gawkyy keyboard shortcuts.',
+  },
+  {
+    id: 'view.toolbars',
+    label: 'Toolbar Manager',
+    menuPath: 'View → Toolbars…',
+    category: 'View',
+    defaultIcon: 'Wrench',
+    defaultColor: 'blue',
+    description: 'Add, hide, reorder, and customize IDE toolbar rows, icons, and colours.',
   },
   {
     id: 'view.commandPalette',

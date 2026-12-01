@@ -224,13 +224,13 @@ export const IDEToolbar: React.FC<IDEToolbarProps> = ({
             ))}
           </div>
 
-          {/* Subtle quick link on the first row to open Preferences / Toolbar settings */}
+          {/* Subtle quick link on the first row to open the Toolbar Manager component */}
           {rowPosition === 0 && config.showGearButton !== false && onOpenToolbarSettings && (
             <button
               type="button"
               onClick={onOpenToolbarSettings}
-              title="Builder Preferences & Toolbar Settings"
-              aria-label="Builder Preferences & Toolbar Settings"
+              title="Customize Toolbars (Toolbar Manager)"
+              aria-label="Customize Toolbars (Toolbar Manager)"
               className={`p-1.5 rounded transition flex items-center justify-center flex-shrink-0 cursor-pointer ${
                 isDark
                   ? 'text-slate-400 hover:text-slate-100 hover:bg-[#3c3c3c]'

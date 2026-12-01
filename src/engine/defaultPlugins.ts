@@ -2870,7 +2870,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.35
+                      v1.36
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -7490,9 +7490,17 @@ export default function SettingsPlugin({ gaw }) {
 
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className={'text-xs flex-1 min-w-[220px] ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                  Customize IDE keyboard shortcuts and two-step chords in the Keyboard Shortcuts component. All custom overrides are automatically included in your Builder Preferences JSON backup.
+                  Customize IDE keyboard shortcuts, two-step chords, and multi-row toolbars (including Lucide icons and colours). All custom settings are automatically included in your Builder Preferences JSON backup.
                 </p>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => gaw.navigation?.openPlugin?.('plugin_toolbars')}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                  >
+                    <Wrench className="w-3.5 h-3.5" />
+                    <span>Manage Toolbars</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => openShortcutsTab('system')}
@@ -10445,6 +10453,1419 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
   );
 }
 `;
+
+export const DEFAULT_TOOLBARS_PLUGIN_CODE = `/**
+ * Official Documentation:
+ * - React Hooks (useState, useEffect, useMemo): https://react.dev/reference/react
+ * - Lucide React Icons: https://lucide.dev/guide/packages/lucide-react
+ * - Tailwind CSS Styling: https://tailwindcss.com/docs/styling-with-utility-classes
+ */
+import React, { useState, useEffect, useMemo } from 'react';
+import * as LucideIcons from 'lucide-react';
+
+// Curated gallery of widely used Lucide icons for quick browsing in the icon picker.
+// Users can also type any exact Lucide icon export name directly to use any icon in lucide-react.
+const CURATED_LUCIDE_ICONS = [
+  'Save', 'SaveAll', 'FilePenLine', 'FilePlus', 'FilePlus2', 'FileCode2', 'FileJson', 'FileText',
+  'FileSpreadsheet', 'FileSearch', 'Folder', 'FolderOpen', 'FolderTree', 'Archive', 'Trash2',
+  'Play', 'Square', 'RefreshCw', 'RotateCcw', 'CheckCircle2', 'Check', 'X', 'XCircle', 'Plus',
+  'PlusSquare', 'Minus', 'Eye', 'EyeOff', 'Columns2', 'PanelLeft', 'PanelTop', 'LayoutGrid',
+  'Layout', 'Layers', 'Map', 'Maximize2', 'Minimize2', 'Sun', 'Moon', 'SunMoon', 'Sparkles',
+  'Wand2', 'SlidersHorizontal', 'Settings', 'Settings2', 'Wrench', 'Hammer',
+  'Search', 'Replace', 'Command', 'Keyboard', 'Hash', 'Code2', 'Terminal', 'MessageSquareCode',
+  'Database', 'Table2', 'Cpu', 'HardDrive', 'HardDriveDownload', 'Cloud', 'Link2', 'Unlink2',
+  'ScrollText', 'Blocks', 'Puzzle', 'AppWindow', 'Undo2', 'Redo2', 'Scissors', 'Copy',
+  'ClipboardPaste', 'BoxSelect', 'Contrast', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'ArrowUpFromLine', 'ArrowDownFromLine', 'ChevronLeft', 'ChevronRight', 'ChevronUp',
+  'ChevronDown', 'Eraser', 'Bug', 'HelpCircle', 'Info', 'BookOpen', 'Bookmark', 'Star', 'Heart',
+  'Flag', 'Bell', 'Zap', 'Flame', 'Shield', 'Lock', 'Unlock', 'Key', 'Filter', 'Download',
+  'Upload', 'Share2', 'ExternalLink', 'Home', 'Compass', 'Globe', 'Clock', 'Calendar', 'Tag',
+  'List', 'Grid', 'AlignLeft', 'Bold', 'Italic', 'Type', 'Palette', 'Pipette', 'CircleDot',
+];
+
+const ACTION_CATEGORIES = ['All', 'File', 'Edit', 'Bridge', 'View', 'Go', 'Run', 'Tools', 'Help'];
+
+function isHexColor(val) {
+  return typeof val === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(val.trim());
+}
+
+function getLucideIconComponent(name, actionId, isDark) {
+  let target = name || 'CircleDot';
+  if (actionId === 'view.toggleTheme' && target === 'SunMoon') {
+    target = isDark ? 'Sun' : 'Moon';
+  }
+  const candidate = LucideIcons[target];
+  if (
+    typeof candidate === 'function' ||
+    (candidate && typeof candidate === 'object' && Boolean(candidate.$$typeof))
+  ) {
+    return candidate;
+  }
+  return LucideIcons.CircleDot;
+}
+
+function isValidLucideIconName(name) {
+  if (!name || typeof name !== 'string') return false;
+  const trimmed = name.trim();
+  if (!trimmed) return false;
+  if (trimmed === 'SunMoon') return true;
+  const candidate = LucideIcons[trimmed];
+  return (
+    typeof candidate === 'function' ||
+    (candidate && typeof candidate === 'object' && Boolean(candidate.$$typeof))
+  );
+}
+
+export default function ToolbarManagerPlugin({ gaw }) {
+  const isDark = gaw.theme === 'vs-dark';
+  const ideActions = gaw.ideActions;
+
+  // Load shared action catalogue and colour presets from the host IDE bridge
+  const catalogue = useMemo(() => {
+    return ideActions?.getCatalogue ? ideActions.getCatalogue() : [];
+  }, [ideActions]);
+
+  const catalogueById = useMemo(() => {
+    const map = {};
+    for (let i = 0; i < catalogue.length; i += 1) {
+      map[catalogue[i].id] = catalogue[i];
+    }
+    return map;
+  }, [catalogue]);
+
+  const colorPresets = useMemo(() => {
+    return ideActions?.getColorPresets ? ideActions.getColorPresets() : [];
+  }, [ideActions]);
+
+  const colorPresetMap = useMemo(() => {
+    const map = {};
+    for (let i = 0; i < colorPresets.length; i += 1) {
+      map[colorPresets[i].id] = colorPresets[i];
+    }
+    return map;
+  }, [colorPresets]);
+
+  // Active toolbar configuration state, kept in live sync with localStorage and the IDE toolbar strip
+  const [config, setConfig] = useState(() => {
+    if (ideActions?.getToolbarsConfig) {
+      return ideActions.getToolbarsConfig();
+    }
+    return { version: 1, showGearButton: true, toolbars: [] };
+  });
+
+  const [selectedToolbarId, setSelectedToolbarId] = useState(() => {
+    const initial = ideActions?.getToolbarsConfig ? ideActions.getToolbarsConfig() : null;
+    return initial && initial.toolbars && initial.toolbars.length > 0 ? initial.toolbars[0].id : null;
+  });
+
+  // UI state for item customization drawer and menu action picker
+  const [editingItemId, setEditingItemId] = useState(null);
+  const [iconSearch, setIconSearch] = useState('');
+  const [customIconInput, setCustomIconInput] = useState('');
+  const [showActionPicker, setShowActionPicker] = useState(false);
+  const [actionCategory, setActionCategory] = useState('All');
+  const [actionSearch, setActionSearch] = useState('');
+
+  // Keep synchronized if Builder Preferences are imported or reset externally
+  useEffect(() => {
+    const refreshFromHost = () => {
+      if (!ideActions?.getToolbarsConfig) return;
+      const latest = ideActions.getToolbarsConfig();
+      setConfig(latest);
+      setSelectedToolbarId((prev) => {
+        if (prev && latest.toolbars.some((t) => t.id === prev)) return prev;
+        return latest.toolbars.length > 0 ? latest.toolbars[0].id : null;
+      });
+    };
+    const unsubToolbars = gaw.eventBus?.on('ide_toolbars_changed', refreshFromHost);
+    const unsubPrefs = gaw.eventBus?.on('builder_prefs_changed', refreshFromHost);
+    return () => {
+      if (unsubToolbars) unsubToolbars();
+      if (unsubPrefs) unsubPrefs();
+    };
+  }, [gaw.eventBus, ideActions]);
+
+  // Persist every change immediately so the real IDE toolbar strip updates live
+  const commitConfig = (nextConfig) => {
+    if (ideActions?.saveToolbarsConfig) {
+      const saved = ideActions.saveToolbarsConfig(nextConfig);
+      setConfig(saved);
+    } else {
+      setConfig(nextConfig);
+    }
+  };
+
+  const selectedToolbar = useMemo(() => {
+    if (!config.toolbars || config.toolbars.length === 0) return null;
+    return config.toolbars.find((t) => t.id === selectedToolbarId) || config.toolbars[0];
+  }, [config.toolbars, selectedToolbarId]);
+
+  // Group visible toolbars by row for the live preview strip at the top
+  const previewRows = useMemo(() => {
+    const grouped = new Map();
+    const list = config.toolbars || [];
+    for (let i = 0; i < list.length; i += 1) {
+      const tb = list[i];
+      if (!tb.visible || !tb.items || tb.items.length === 0) continue;
+      const r = Number.isFinite(Number(tb.row)) ? Math.max(0, Math.floor(Number(tb.row))) : 0;
+      const bucket = grouped.get(r) || [];
+      bucket.push(tb);
+      grouped.set(r, bucket);
+    }
+    return Array.from(grouped.entries()).sort((a, b) => a[0] - b[0]);
+  }, [config.toolbars]);
+
+  const maxRowIndex = useMemo(() => {
+    let maxRow = 0;
+    const list = config.toolbars || [];
+    for (let i = 0; i < list.length; i += 1) {
+      if (typeof list[i].row === 'number' && list[i].row > maxRow) {
+        maxRow = list[i].row;
+      }
+    }
+    return maxRow;
+  }, [config.toolbars]);
+
+  // --- Toolbar-level mutations ---
+  const handleAddToolbar = () => {
+    const nextNum = (config.toolbars?.length || 0) + 1;
+    const newId = 'tb_custom_' + Date.now();
+    const newToolbar = {
+      id: newId,
+      name: 'Toolbar ' + nextNum,
+      visible: true,
+      row: 0,
+      items: [],
+    };
+    const nextConfig = {
+      ...config,
+      toolbars: [...(config.toolbars || []), newToolbar],
+    };
+    commitConfig(nextConfig);
+    setSelectedToolbarId(newId);
+    setEditingItemId(null);
+    setShowActionPicker(true);
+    gaw.toast?.success?.('Created "' + newToolbar.name + '". Choose actions below to populate it.');
+  };
+
+  const updateToolbar = (toolbarId, updater) => {
+    const nextToolbars = (config.toolbars || []).map((tb) =>
+      tb.id === toolbarId ? updater(tb) : tb
+    );
+    commitConfig({ ...config, toolbars: nextToolbars });
+  };
+
+  const handleToggleToolbarVisible = (toolbarId) => {
+    updateToolbar(toolbarId, (tb) => ({ ...tb, visible: !tb.visible }));
+  };
+
+  const handleMoveToolbar = (toolbarId, direction) => {
+    const list = [...(config.toolbars || [])];
+    const idx = list.findIndex((t) => t.id === toolbarId);
+    if (idx < 0) return;
+    const targetIdx = idx + direction;
+    if (targetIdx < 0 || targetIdx >= list.length) return;
+    const temp = list[idx];
+    list[idx] = list[targetIdx];
+    list[targetIdx] = temp;
+    commitConfig({ ...config, toolbars: list });
+  };
+
+  const handleDeleteToolbar = async (toolbar) => {
+    const ok = await gaw.dialog?.confirm?.(
+      'Delete toolbar "' + toolbar.name + '"? You can always recreate it or restore defaults later.'
+    );
+    if (!ok) return;
+    const remaining = (config.toolbars || []).filter((t) => t.id !== toolbar.id);
+    commitConfig({ ...config, toolbars: remaining });
+    if (selectedToolbarId === toolbar.id) {
+      setSelectedToolbarId(remaining.length > 0 ? remaining[0].id : null);
+      setEditingItemId(null);
+    }
+    gaw.toast?.info?.('Deleted toolbar "' + toolbar.name + '".');
+  };
+
+  const handleResetAllToolbars = async () => {
+    const ok = await gaw.dialog?.confirm?.(
+      'Reset all toolbars back to the factory default layout? Any custom toolbars, icons, and colours will be replaced.'
+    );
+    if (!ok) return;
+    if (ideActions?.resetToolbarsConfig) {
+      const restored = ideActions.resetToolbarsConfig();
+      setConfig(restored);
+      setSelectedToolbarId(restored.toolbars?.[0]?.id || null);
+      setEditingItemId(null);
+      gaw.toast?.success?.('Toolbars reset to factory defaults.');
+    }
+  };
+
+  const handleToggleGearButton = (checked) => {
+    commitConfig({ ...config, showGearButton: checked });
+  };
+
+  // --- Item-level mutations inside the selected toolbar ---
+  const handleAddActionItem = (actionDef) => {
+    if (!selectedToolbar) return;
+    const newItem = {
+      id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      type: 'action',
+      actionId: actionDef.id,
+    };
+    updateToolbar(selectedToolbar.id, (tb) => ({
+      ...tb,
+      items: [...tb.items, newItem],
+    }));
+    gaw.toast?.success?.('Added "' + actionDef.label + '" to ' + selectedToolbar.name + '.');
+  };
+
+  const handleAddSeparator = () => {
+    if (!selectedToolbar) return;
+    const newItem = {
+      id: 'sep_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      type: 'separator',
+    };
+    updateToolbar(selectedToolbar.id, (tb) => ({
+      ...tb,
+      items: [...tb.items, newItem],
+    }));
+  };
+
+  const handleMoveItem = (itemId, direction) => {
+    if (!selectedToolbar) return;
+    updateToolbar(selectedToolbar.id, (tb) => {
+      const items = [...tb.items];
+      const idx = items.findIndex((i) => i.id === itemId);
+      if (idx < 0) return tb;
+      const targetIdx = idx + direction;
+      if (targetIdx < 0 || targetIdx >= items.length) return tb;
+      const temp = items[idx];
+      items[idx] = items[targetIdx];
+      items[targetIdx] = temp;
+      return { ...tb, items };
+    });
+  };
+
+  const handleRemoveItem = (itemId) => {
+    if (!selectedToolbar) return;
+    updateToolbar(selectedToolbar.id, (tb) => ({
+      ...tb,
+      items: tb.items.filter((i) => i.id !== itemId),
+    }));
+    if (editingItemId === itemId) setEditingItemId(null);
+  };
+
+  const handleUpdateItem = (itemId, patch) => {
+    if (!selectedToolbar) return;
+    updateToolbar(selectedToolbar.id, (tb) => ({
+      ...tb,
+      items: tb.items.map((item) => {
+        if (item.id !== itemId) return item;
+        const next = { ...item, ...patch };
+        if (next.icon === '') delete next.icon;
+        if (next.color === '') delete next.color;
+        if (next.tooltip === '') delete next.tooltip;
+        return next;
+      }),
+    }));
+  };
+
+  // Filtered action catalogue for the Add Action browser
+  const filteredCatalogue = useMemo(() => {
+    const q = actionSearch.trim().toLowerCase();
+    return catalogue.filter((act) => {
+      if (actionCategory !== 'All' && act.category !== actionCategory) return false;
+      if (!q) return true;
+      return (
+        act.label.toLowerCase().includes(q) ||
+        act.menuPath.toLowerCase().includes(q) ||
+        act.description.toLowerCase().includes(q) ||
+        act.id.toLowerCase().includes(q)
+      );
+    });
+  }, [catalogue, actionCategory, actionSearch]);
+
+  // Set of action IDs already present in the selected toolbar (for helpful visual badges)
+  const presentActionIds = useMemo(() => {
+    const set = new Set();
+    if (selectedToolbar?.items) {
+      for (let i = 0; i < selectedToolbar.items.length; i += 1) {
+        const it = selectedToolbar.items[i];
+        if (it.type === 'action' && it.actionId) set.add(it.actionId);
+      }
+    }
+    return set;
+  }, [selectedToolbar]);
+
+  // Filtered Lucide icons for the inline icon picker
+  const filteredIcons = useMemo(() => {
+    const q = iconSearch.trim().toLowerCase();
+    if (!q) return CURATED_LUCIDE_ICONS;
+    const curatedMatches = CURATED_LUCIDE_ICONS.filter((name) => name.toLowerCase().includes(q));
+    if (curatedMatches.length >= 12) return curatedMatches;
+    // Also search all exported Lucide icon names when the user searches for something specific
+    const allKeys = Object.keys(LucideIcons).filter((key) => {
+      if (key === 'default' || key === 'createLucideIcon' || key === 'icons') return false;
+      if (key.endsWith('Icon')) return false;
+      if (!/^[A-Z]/.test(key)) return false;
+      return key.toLowerCase().includes(q);
+    });
+    const combined = Array.from(new Set([...curatedMatches, ...allKeys]));
+    return combined.slice(0, 72);
+  }, [iconSearch]);
+
+  const renderStyledIcon = (iconName, colorKey, actionId, sizeClass) => {
+    const IconComp = getLucideIconComponent(iconName, actionId, isDark);
+    const customHex = isHexColor(colorKey) ? colorKey : undefined;
+    const preset = colorPresetMap[colorKey] || colorPresetMap.default;
+    const presetClass = preset ? (isDark ? preset.darkClass : preset.lightClass) : '';
+    const shouldFillPlay = actionId === 'run.runQuery' && iconName === 'Play';
+
+    return (
+      <span
+        style={customHex ? { color: customHex } : undefined}
+        className={customHex ? '' : presetClass.split(' ')[0]}
+      >
+        <IconComp className={(sizeClass || 'w-4 h-4') + (shouldFillPlay ? ' fill-current' : '')} />
+      </span>
+    );
+  };
+
+  const WrenchIcon = LucideIcons.Wrench;
+  const PlusIcon = LucideIcons.Plus;
+  const EyeIcon = LucideIcons.Eye;
+  const EyeOffIcon = LucideIcons.EyeOff;
+  const TrashIcon = LucideIcons.Trash2;
+  const ArrowUpIcon = LucideIcons.ArrowUp;
+  const ArrowDownIcon = LucideIcons.ArrowDown;
+  const RotateCcwIcon = LucideIcons.RotateCcw;
+  const SearchIcon = LucideIcons.Search;
+  const PaletteIcon = LucideIcons.Palette;
+  const SettingsIcon = LucideIcons.SlidersHorizontal;
+  const CheckIcon = LucideIcons.Check;
+  const MinusIcon = LucideIcons.Minus;
+  const XIcon = LucideIcons.X;
+
+  if (!ideActions) {
+    return (
+      <div className={'p-8 text-sm select-text ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
+        Toolbar Manager requires the Gawkyy IDE Actions API. Open this component inside Gawkyy IDE.
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={
+        'min-h-full p-5 sm:p-6 select-text font-sans ' +
+        (isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900')
+      }
+    >
+      <div className="max-w-6xl mx-auto space-y-5">
+        {/* Header Bar */}
+        <div
+          className={
+            'p-5 rounded-2xl border shadow-lg flex flex-wrap items-center justify-between gap-4 ' +
+            (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+          }
+        >
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-blue-600/15 text-blue-500 border border-blue-500/30">
+              <WrenchIcon className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight">Toolbar Manager</h1>
+              <p className={'text-xs mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                Create, organize, show or hide IDE toolbars across multiple rows, and customize any Lucide icon or colour. Changes save live and export with Builder Preferences.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => gaw.navigation?.openPlugin?.('plugin_settings')}
+              className={
+                'px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ' +
+                (isDark
+                  ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200')
+              }
+            >
+              <SettingsIcon className="w-3.5 h-3.5 text-blue-500" />
+              <span>Export / Import JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleResetAllToolbars}
+              className={
+                'px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ' +
+                (isDark
+                  ? 'bg-slate-950 border-red-500/40 text-red-400 hover:bg-red-950/40'
+                  : 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100')
+              }
+            >
+              <RotateCcwIcon className="w-3.5 h-3.5" />
+              <span>Reset Defaults</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Live Multi-Row Toolbar Preview Strip */}
+        <div
+          className={
+            'p-4 rounded-2xl border shadow-sm space-y-3 ' +
+            (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+          }
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-blue-500">Live Toolbar Preview</span>
+              <span className={'text-[11px] font-mono ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                {previewRows.length} active {previewRows.length === 1 ? 'row' : 'rows'} ·{' '}
+                {(config.toolbars || []).filter((t) => t.visible).length} of {(config.toolbars || []).length} toolbars visible
+              </span>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.showGearButton !== false}
+                onChange={(e) => handleToggleGearButton(e.target.checked)}
+                className="rounded border-slate-500 text-blue-600 focus:ring-blue-500 cursor-pointer"
+              />
+              <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>
+                Show gear shortcut on toolbar strip
+              </span>
+            </label>
+          </div>
+
+          <div
+            className={
+              'rounded-xl border overflow-hidden ' +
+              (isDark ? 'bg-[#2a2a2c] border-slate-700' : 'bg-[#f8f9fa] border-slate-300')
+            }
+          >
+            {previewRows.length === 0 ? (
+              <div className={'px-4 py-3 text-xs ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                No visible toolbars have items yet. Enable a toolbar or add actions below to display the toolbar strip below the IDE menubar.
+              </div>
+            ) : (
+              previewRows.map(([rowIdx, rowToolbars], pos) => (
+                <div
+                  key={'preview-row-' + rowIdx}
+                  className={
+                    'flex items-center justify-between px-2.5 py-1.5 gap-2 overflow-x-auto ' +
+                    (pos > 0 ? (isDark ? 'border-t border-[#3a3a3f]' : 'border-t border-slate-300') : '')
+                  }
+                >
+                  <div className="flex items-center flex-wrap gap-y-1">
+                    <span
+                      className={
+                        'text-[10px] font-mono px-1.5 py-0.5 rounded mr-2 ' +
+                        (isDark ? 'bg-slate-800 text-slate-400' : 'bg-slate-200 text-slate-600')
+                      }
+                    >
+                      Row {rowIdx + 1}
+                    </span>
+                    {rowToolbars.map((tb, tbIdx) => (
+                      <React.Fragment key={'prev-tb-' + tb.id}>
+                        {tbIdx > 0 && (
+                          <div
+                            className={'w-px h-4 mx-2 ' + (isDark ? 'bg-[#4d4d52]' : 'bg-slate-300')}
+                          />
+                        )}
+                        <div
+                          onClick={() => setSelectedToolbarId(tb.id)}
+                          title={'Click to edit ' + tb.name}
+                          className={
+                            'flex items-center gap-0.5 px-1 py-0.5 rounded cursor-pointer transition ' +
+                            (selectedToolbar?.id === tb.id
+                              ? isDark
+                                ? 'ring-1 ring-blue-500/70 bg-blue-950/30'
+                                : 'ring-1 ring-blue-500/70 bg-blue-50'
+                              : '')
+                          }
+                        >
+                          {tb.items.map((item) => {
+                            if (item.type === 'separator') {
+                              return (
+                                <div
+                                  key={'prev-' + item.id}
+                                  className={'w-px h-3.5 mx-1 ' + (isDark ? 'bg-[#45454a]' : 'bg-slate-300')}
+                                />
+                              );
+                            }
+                            const def = catalogueById[item.actionId];
+                            if (!def) return null;
+                            const iconName = item.icon || def.defaultIcon;
+                            const colorKey = item.color || def.defaultColor || 'default';
+                            return (
+                              <span
+                                key={'prev-' + item.id}
+                                title={item.tooltip || def.label}
+                                className="p-1 rounded inline-flex items-center justify-center"
+                              >
+                                {renderStyledIcon(iconName, colorKey, def.id, 'w-3.5 h-3.5')}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                  {pos === 0 && config.showGearButton !== false && (
+                    <span className={isDark ? 'text-slate-400 pr-1' : 'text-slate-500 pr-1'}>
+                      <LucideIcons.Settings2 className="w-3.5 h-3.5" />
+                    </span>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Main Two-Column Editor */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left Column: Toolbars List */}
+          <div
+            className={
+              'lg:col-span-4 p-4 rounded-2xl border shadow-sm space-y-3 self-start ' +
+              (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+            }
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-700/20">
+              <h2 className="text-sm font-bold">Toolbars</h2>
+              <button
+                type="button"
+                onClick={handleAddToolbar}
+                className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1 transition cursor-pointer shadow-xs"
+              >
+                <PlusIcon className="w-3.5 h-3.5" />
+                <span>Add Toolbar</span>
+              </button>
+            </div>
+
+            {(config.toolbars || []).length === 0 ? (
+              <div className={'p-4 rounded-xl text-xs text-center ' + (isDark ? 'bg-slate-950 text-slate-400' : 'bg-slate-100 text-slate-600')}>
+                No toolbars configured. Click Add Toolbar above to create your first toolbar.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {(config.toolbars || []).map((tb, idx) => {
+                  const isSelected = selectedToolbar?.id === tb.id;
+                  return (
+                    <div
+                      key={tb.id}
+                      onClick={() => {
+                        setSelectedToolbarId(tb.id);
+                        setEditingItemId(null);
+                      }}
+                      className={
+                        'p-3 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 ' +
+                        (isSelected
+                          ? isDark
+                            ? 'bg-blue-950/35 border-blue-500/60'
+                            : 'bg-blue-50 border-blue-400'
+                          : isDark
+                          ? 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                          : 'bg-slate-50 border-slate-200 hover:border-slate-300')
+                      }
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleToolbarVisible(tb.id);
+                          }}
+                          title={tb.visible ? 'Hide toolbar' : 'Show toolbar'}
+                          className={
+                            'p-1.5 rounded-lg transition cursor-pointer flex-shrink-0 ' +
+                            (tb.visible
+                              ? 'bg-emerald-600/15 text-emerald-500 hover:bg-emerald-600/25'
+                              : isDark
+                              ? 'bg-slate-800 text-slate-500 hover:text-slate-300'
+                              : 'bg-slate-200 text-slate-500 hover:text-slate-700')
+                          }
+                        >
+                          {tb.visible ? (
+                            <EyeIcon className="w-3.5 h-3.5" />
+                          ) : (
+                            <EyeOffIcon className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <div className="min-w-0">
+                          <div className={'text-xs font-bold truncate ' + (!tb.visible ? 'opacity-60' : '')}>
+                            {tb.name}
+                          </div>
+                          <div className={'text-[11px] font-mono ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                            Row {(tb.row || 0) + 1} · {tb.items.length} {tb.items.length === 1 ? 'item' : 'items'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-0.5 flex-shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleMoveToolbar(tb.id, -1);
+                          }}
+                          title="Move toolbar earlier"
+                          className={
+                            'p-1 rounded transition ' +
+                            (idx === 0
+                              ? 'opacity-30 cursor-not-allowed'
+                              : isDark
+                              ? 'hover:bg-slate-800 text-slate-300 cursor-pointer'
+                              : 'hover:bg-slate-200 text-slate-700 cursor-pointer')
+                          }
+                        >
+                          <ArrowUpIcon className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === config.toolbars.length - 1}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleMoveToolbar(tb.id, 1);
+                          }}
+                          title="Move toolbar later"
+                          className={
+                            'p-1 rounded transition ' +
+                            (idx === config.toolbars.length - 1
+                              ? 'opacity-30 cursor-not-allowed'
+                              : isDark
+                              ? 'hover:bg-slate-800 text-slate-300 cursor-pointer'
+                              : 'hover:bg-slate-200 text-slate-700 cursor-pointer')
+                          }
+                        >
+                          <ArrowDownIcon className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteToolbar(tb);
+                          }}
+                          title="Delete toolbar"
+                          className={
+                            'p-1 rounded transition cursor-pointer ' +
+                            (isDark
+                              ? 'text-rose-400 hover:bg-rose-950/50'
+                              : 'text-red-600 hover:bg-red-100')
+                          }
+                        >
+                          <TrashIcon className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Selected Toolbar Details, Items, & Action Picker */}
+          <div className="lg:col-span-8 space-y-5">
+            {!selectedToolbar ? (
+              <div
+                className={
+                  'p-8 rounded-2xl border text-center text-xs ' +
+                  (isDark ? 'bg-slate-900 border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-600')
+                }
+              >
+                Select a toolbar on the left or click Add Toolbar to begin customizing your IDE toolbar strip.
+              </div>
+            ) : (
+              <>
+                {/* Toolbar Settings & Ordered Items Card */}
+                <div
+                  className={
+                    'p-5 rounded-2xl border shadow-sm space-y-4 ' +
+                    (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+                  }
+                >
+                  {/* Toolbar Properties Row */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pb-4 border-b border-slate-700/20">
+                    <div className="sm:col-span-6 space-y-1">
+                      <label className={'text-xs font-semibold block ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
+                        Toolbar Name
+                      </label>
+                      <input
+                        type="text"
+                        value={selectedToolbar.name}
+                        onChange={(e) =>
+                          updateToolbar(selectedToolbar.id, (tb) => ({
+                            ...tb,
+                            name: e.target.value,
+                          }))
+                        }
+                        className={
+                          'w-full px-3 py-1.5 rounded-xl border text-xs outline-none focus:ring-2 focus:ring-blue-500/40 ' +
+                          (isDark
+                            ? 'bg-slate-950 border-slate-700 text-white'
+                            : 'bg-slate-50 border-slate-300 text-slate-900')
+                        }
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3 space-y-1">
+                      <label className={'text-xs font-semibold block ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
+                        Assigned Row
+                      </label>
+                      <select
+                        value={selectedToolbar.row || 0}
+                        onChange={(e) =>
+                          updateToolbar(selectedToolbar.id, (tb) => ({
+                            ...tb,
+                            row: Math.max(0, parseInt(e.target.value, 10) || 0),
+                          }))
+                        }
+                        className={
+                          'w-full px-3 py-1.5 rounded-xl border text-xs outline-none cursor-pointer focus:ring-2 focus:ring-blue-500/40 ' +
+                          (isDark
+                            ? 'bg-slate-950 border-slate-700 text-white'
+                            : 'bg-slate-50 border-slate-300 text-slate-900')
+                        }
+                      >
+                        {Array.from({ length: Math.max(4, maxRowIndex + 2) }, (_, idx) => (
+                          <option key={'row-opt-' + idx} value={idx}>
+                            Row {idx + 1}{idx === maxRowIndex + 1 ? ' (New row)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-3 space-y-1">
+                      <label className={'text-xs font-semibold block ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
+                        Visibility
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleToolbarVisible(selectedToolbar.id)}
+                        className={
+                          'w-full px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ' +
+                          (selectedToolbar.visible
+                            ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-600 text-white'
+                            : isDark
+                            ? 'bg-slate-950 border-slate-700 text-slate-400 hover:text-slate-200'
+                            : 'bg-slate-100 border-slate-300 text-slate-600 hover:text-slate-900')
+                        }
+                      >
+                        {selectedToolbar.visible ? (
+                          <>
+                            <EyeIcon className="w-3.5 h-3.5" />
+                            <span>Shown</span>
+                          </>
+                        ) : (
+                          <>
+                            <EyeOffIcon className="w-3.5 h-3.5" />
+                            <span>Hidden</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Items Header & Quick Add Controls */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-bold">
+                        Toolbar Items ({selectedToolbar.items.length})
+                      </h3>
+                      <p className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                        Reorder icons, insert separators, or click Customize on any item to pick a Lucide icon and colour.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowActionPicker((prev) => !prev)}
+                        className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                      >
+                        <PlusIcon className="w-3.5 h-3.5" />
+                        <span>{showActionPicker ? 'Hide Action Catalogue' : 'Add Menu Action'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAddSeparator}
+                        className={
+                          'px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ' +
+                          (isDark
+                            ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+                            : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200')
+                        }
+                      >
+                        <MinusIcon className="w-3.5 h-3.5 rotate-90" />
+                        <span>Add Separator</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Ordered Toolbar Items List */}
+                  {selectedToolbar.items.length === 0 ? (
+                    <div
+                      className={
+                        'p-6 rounded-xl border border-dashed text-center text-xs ' +
+                        (isDark ? 'border-slate-700 text-slate-400' : 'border-slate-300 text-slate-500')
+                      }
+                    >
+                      This toolbar has no items yet. Click Add Menu Action above to pick commands from the main menu catalogue.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {selectedToolbar.items.map((item, idx) => {
+                        if (item.type === 'separator') {
+                          return (
+                            <div
+                              key={item.id}
+                              className={
+                                'px-3 py-2 rounded-xl border flex items-center justify-between gap-2 ' +
+                                (isDark
+                                  ? 'bg-slate-950/40 border-slate-800 text-slate-400'
+                                  : 'bg-slate-50 border-slate-200 text-slate-600')
+                              }
+                            >
+                              <div className="flex items-center gap-2.5 text-xs">
+                                <span
+                                  className={
+                                    'w-7 h-7 rounded-lg flex items-center justify-center border ' +
+                                    (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+                                  }
+                                >
+                                  <span className={'w-px h-4 ' + (isDark ? 'bg-slate-500' : 'bg-slate-400')} />
+                                </span>
+                                <span className="font-medium">Vertical Separator</span>
+                              </div>
+
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveItem(item.id, -1)}
+                                  title="Move up"
+                                  className={
+                                    'p-1.5 rounded-lg transition ' +
+                                    (idx === 0
+                                      ? 'opacity-30 cursor-not-allowed'
+                                      : isDark
+                                      ? 'hover:bg-slate-800 text-slate-300 cursor-pointer'
+                                      : 'hover:bg-slate-200 text-slate-700 cursor-pointer')
+                                  }
+                                >
+                                  <ArrowUpIcon className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === selectedToolbar.items.length - 1}
+                                  onClick={() => handleMoveItem(item.id, 1)}
+                                  title="Move down"
+                                  className={
+                                    'p-1.5 rounded-lg transition ' +
+                                    (idx === selectedToolbar.items.length - 1
+                                      ? 'opacity-30 cursor-not-allowed'
+                                      : isDark
+                                      ? 'hover:bg-slate-800 text-slate-300 cursor-pointer'
+                                      : 'hover:bg-slate-200 text-slate-700 cursor-pointer')
+                                  }
+                                >
+                                  <ArrowDownIcon className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveItem(item.id)}
+                                  title="Remove separator"
+                                  className={
+                                    'p-1.5 rounded-lg transition cursor-pointer ' +
+                                    (isDark
+                                      ? 'text-rose-400 hover:bg-rose-950/50'
+                                      : 'text-red-600 hover:bg-red-100')
+                                  }
+                                >
+                                  <TrashIcon className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        const def = catalogueById[item.actionId];
+                        if (!def) return null;
+                        const activeIconName = item.icon || def.defaultIcon;
+                        const activeColorKey = item.color || def.defaultColor || 'default';
+                        const isEditing = editingItemId === item.id;
+                        const currentHexForPicker = isHexColor(activeColorKey)
+                          ? activeColorKey
+                          : colorPresetMap[activeColorKey]?.swatchHex || '#3b82f6';
+
+                        return (
+                          <div
+                            key={item.id}
+                            className={
+                              'rounded-xl border transition ' +
+                              (isEditing
+                                ? isDark
+                                  ? 'bg-slate-950/90 border-blue-500/60'
+                                  : 'bg-blue-50/40 border-blue-400'
+                                : isDark
+                                ? 'bg-slate-950/50 border-slate-800'
+                                : 'bg-slate-50 border-slate-200')
+                            }
+                          >
+                            <div className="px-3 py-2 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div
+                                  className={
+                                    'w-8 h-8 rounded-lg flex items-center justify-center border flex-shrink-0 ' +
+                                    (isDark ? 'bg-[#2a2a2c] border-slate-700' : 'bg-white border-slate-300')
+                                  }
+                                >
+                                  {renderStyledIcon(activeIconName, activeColorKey, def.id, 'w-4 h-4')}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold truncate">
+                                    {item.tooltip || def.label}
+                                  </div>
+                                  <div
+                                    className={
+                                      'text-[11px] truncate ' +
+                                      (isDark ? 'text-slate-400' : 'text-slate-500')
+                                    }
+                                  >
+                                    {def.menuPath} · Icon: <span className="font-mono">{activeIconName}</span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1 flex-shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isEditing) {
+                                      setEditingItemId(null);
+                                    } else {
+                                      setEditingItemId(item.id);
+                                      setIconSearch('');
+                                      setCustomIconInput(item.icon || '');
+                                    }
+                                  }}
+                                  className={
+                                    'px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ' +
+                                    (isEditing
+                                      ? 'bg-blue-600 text-white'
+                                      : isDark
+                                      ? 'bg-slate-800 hover:bg-slate-700 text-sky-300'
+                                      : 'bg-blue-100 hover:bg-blue-200 text-blue-700')
+                                  }
+                                >
+                                  <PaletteIcon className="w-3 h-3" />
+                                  <span>{isEditing ? 'Done' : 'Customize'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveItem(item.id, -1)}
+                                  title="Move up"
+                                  className={
+                                    'p-1.5 rounded-lg transition ' +
+                                    (idx === 0
+                                      ? 'opacity-30 cursor-not-allowed'
+                                      : isDark
+                                      ? 'hover:bg-slate-800 text-slate-300 cursor-pointer'
+                                      : 'hover:bg-slate-200 text-slate-700 cursor-pointer')
+                                  }
+                                >
+                                  <ArrowUpIcon className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === selectedToolbar.items.length - 1}
+                                  onClick={() => handleMoveItem(item.id, 1)}
+                                  title="Move down"
+                                  className={
+                                    'p-1.5 rounded-lg transition ' +
+                                    (idx === selectedToolbar.items.length - 1
+                                      ? 'opacity-30 cursor-not-allowed'
+                                      : isDark
+                                      ? 'hover:bg-slate-800 text-slate-300 cursor-pointer'
+                                      : 'hover:bg-slate-200 text-slate-700 cursor-pointer')
+                                  }
+                                >
+                                  <ArrowDownIcon className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveItem(item.id)}
+                                  title="Remove item"
+                                  className={
+                                    'p-1.5 rounded-lg transition cursor-pointer ' +
+                                    (isDark
+                                      ? 'text-rose-400 hover:bg-rose-950/50'
+                                      : 'text-red-600 hover:bg-red-100')
+                                  }
+                                >
+                                  <TrashIcon className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Inline Icon, Colour & Tooltip Customization Panel */}
+                            {isEditing && (
+                              <div
+                                className={
+                                  'px-3.5 pb-3.5 pt-3 border-t space-y-4 ' +
+                                  (isDark ? 'border-slate-800' : 'border-slate-200')
+                                }
+                              >
+                                {/* Colour Swatches + Custom Hex Picker */}
+                                <div className="space-y-2">
+                                  <div className="flex items-center justify-between">
+                                    <label className="text-xs font-semibold">Icon Colour</label>
+                                    {item.color && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleUpdateItem(item.id, { color: '' })}
+                                        className="text-[11px] text-blue-500 hover:underline cursor-pointer"
+                                      >
+                                        Reset to Default ({def.defaultColor})
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {colorPresets.map((preset) => {
+                                      const isPicked = activeColorKey === preset.id;
+                                      return (
+                                        <button
+                                          key={preset.id}
+                                          type="button"
+                                          onClick={() => handleUpdateItem(item.id, { color: preset.id })}
+                                          className={
+                                            'px-2.5 py-1 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition cursor-pointer ' +
+                                            (isPicked
+                                              ? 'border-blue-500 bg-blue-600/15 text-blue-400 font-semibold'
+                                              : isDark
+                                              ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                                              : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400')
+                                          }
+                                        >
+                                          <span
+                                            className="w-3 h-3 rounded-full border border-black/20 flex-shrink-0"
+                                            style={{ backgroundColor: preset.swatchHex }}
+                                          />
+                                          <span>{preset.label}</span>
+                                        </button>
+                                      );
+                                    })}
+
+                                    {/* Custom Hex Colour Picker */}
+                                    <label
+                                      className={
+                                        'px-2.5 py-1 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ' +
+                                        (isHexColor(activeColorKey)
+                                          ? 'border-blue-500 bg-blue-600/15 text-blue-400 font-semibold'
+                                          : isDark
+                                          ? 'border-slate-700 bg-slate-900 text-slate-300'
+                                          : 'border-slate-300 bg-white text-slate-700')
+                                      }
+                                    >
+                                      <input
+                                        type="color"
+                                        value={currentHexForPicker}
+                                        onChange={(e) =>
+                                          handleUpdateItem(item.id, { color: e.target.value })
+                                        }
+                                        className="w-4 h-4 rounded border-0 bg-transparent cursor-pointer p-0"
+                                      />
+                                      <span className="font-mono">
+                                        {isHexColor(activeColorKey) ? activeColorKey : 'Custom hex'}
+                                      </span>
+                                    </label>
+                                  </div>
+                                </div>
+
+                                {/* Searchable Lucide Icon Picker */}
+                                <div className="space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <label className="text-xs font-semibold">
+                                      Lucide Icon <span className="font-mono font-normal opacity-75">({activeIconName})</span>
+                                    </label>
+                                    {item.icon && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          handleUpdateItem(item.id, { icon: '' });
+                                          setCustomIconInput('');
+                                        }}
+                                        className="text-[11px] text-blue-500 hover:underline cursor-pointer"
+                                      >
+                                        Reset to Default ({def.defaultIcon})
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <div className="relative">
+                                      <SearchIcon className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                                      <input
+                                        type="text"
+                                        value={iconSearch}
+                                        onChange={(e) => setIconSearch(e.target.value)}
+                                        placeholder="Search any Lucide icon (e.g. rocket, database)..."
+                                        className={
+                                          'w-full pl-8 pr-3 py-1.5 rounded-lg border text-xs outline-none focus:ring-2 focus:ring-blue-500/40 ' +
+                                          (isDark
+                                            ? 'bg-slate-900 border-slate-700 text-white'
+                                            : 'bg-white border-slate-300 text-slate-900')
+                                        }
+                                      />
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        type="text"
+                                        value={customIconInput}
+                                        onChange={(e) => setCustomIconInput(e.target.value)}
+                                        placeholder="Or type exact Lucide name (e.g. Rocket)"
+                                        className={
+                                          'flex-1 px-2.5 py-1.5 rounded-lg border text-xs font-mono outline-none focus:ring-2 focus:ring-blue-500/40 ' +
+                                          (isDark
+                                            ? 'bg-slate-900 border-slate-700 text-white'
+                                            : 'bg-white border-slate-300 text-slate-900')
+                                        }
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const trimmed = customIconInput.trim();
+                                          if (!trimmed) {
+                                            handleUpdateItem(item.id, { icon: '' });
+                                            return;
+                                          }
+                                          if (!isValidLucideIconName(trimmed)) {
+                                            gaw.toast?.warning?.(
+                                              'Icon "' + trimmed + '" was not found in lucide-react (icon names are PascalCase, e.g. Rocket).'
+                                            );
+                                            return;
+                                          }
+                                          handleUpdateItem(item.id, { icon: trimmed });
+                                        }}
+                                        className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
+                                      >
+                                        Apply
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <div
+                                    className={
+                                      'grid grid-cols-8 sm:grid-cols-12 gap-1 max-h-40 overflow-y-auto p-2 rounded-xl border ' +
+                                      (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+                                    }
+                                  >
+                                    {filteredIcons.map((iconName) => {
+                                      const isPicked = activeIconName === iconName;
+                                      return (
+                                        <button
+                                          key={iconName}
+                                          type="button"
+                                          title={iconName}
+                                          onClick={() => {
+                                            handleUpdateItem(item.id, { icon: iconName });
+                                            setCustomIconInput(iconName);
+                                          }}
+                                          className={
+                                            'p-2 rounded-lg flex items-center justify-center transition cursor-pointer ' +
+                                            (isPicked
+                                              ? 'bg-blue-600 text-white shadow-xs'
+                                              : isDark
+                                              ? 'hover:bg-slate-800 text-slate-300'
+                                              : 'hover:bg-slate-100 text-slate-700')
+                                          }
+                                        >
+                                          {isPicked ? (
+                                            (() => {
+                                              const C = getLucideIconComponent(iconName, def.id, isDark);
+                                              return <C className="w-4 h-4" />;
+                                            })()
+                                          ) : (
+                                            renderStyledIcon(iconName, activeColorKey, def.id, 'w-4 h-4')
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                {/* Optional Custom Tooltip Override */}
+                                <div className="space-y-1">
+                                  <label className="text-xs font-semibold block">
+                                    Custom Tooltip Label (Optional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={item.tooltip || ''}
+                                    onChange={(e) =>
+                                      handleUpdateItem(item.id, { tooltip: e.target.value })
+                                    }
+                                    placeholder={'Default: ' + def.label}
+                                    className={
+                                      'w-full px-3 py-1.5 rounded-lg border text-xs outline-none focus:ring-2 focus:ring-blue-500/40 ' +
+                                      (isDark
+                                        ? 'bg-slate-900 border-slate-700 text-white'
+                                        : 'bg-white border-slate-300 text-slate-900')
+                                    }
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Searchable Main Menu Action Catalogue Picker */}
+                {showActionPicker && (
+                  <div
+                    className={
+                      'p-5 rounded-2xl border shadow-sm space-y-3 ' +
+                      (isDark ? 'bg-slate-900 border-blue-500/40' : 'bg-white border-blue-300')
+                    }
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-blue-500">
+                          Add Main Menu Action to {selectedToolbar.name}
+                        </h3>
+                        <p className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                          Every command in the Gawkyy IDE main menu is available here ({catalogue.length} total actions).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowActionPicker(false)}
+                        className={
+                          'p-1.5 rounded-lg transition cursor-pointer ' +
+                          (isDark ? 'hover:bg-slate-800 text-slate-400' : 'hover:bg-slate-100 text-slate-600')
+                        }
+                        title="Close action catalogue"
+                      >
+                        <XIcon className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Search & Category Filter */}
+                    <div className="space-y-2.5">
+                      <div className="relative">
+                        <SearchIcon className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="text"
+                          value={actionSearch}
+                          onChange={(e) => setActionSearch(e.target.value)}
+                          placeholder="Search menu commands (e.g. save, run, preview, format, shortcuts)..."
+                          className={
+                            'w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none focus:ring-2 focus:ring-blue-500/40 ' +
+                            (isDark
+                              ? 'bg-slate-950 border-slate-700 text-white'
+                              : 'bg-slate-50 border-slate-300 text-slate-900')
+                          }
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {ACTION_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setActionCategory(cat)}
+                            className={
+                              'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ' +
+                              (actionCategory === cat
+                                ? 'bg-blue-600 text-white'
+                                : isDark
+                                ? 'bg-slate-950 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200')
+                            }
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Catalogue Results */}
+                    <div className="max-h-80 overflow-y-auto space-y-1.5 pr-1">
+                      {filteredCatalogue.length === 0 ? (
+                        <div className={'p-4 text-center text-xs ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                          No menu actions match your search.
+                        </div>
+                      ) : (
+                        filteredCatalogue.map((act) => {
+                          const alreadyAdded = presentActionIds.has(act.id);
+                          return (
+                            <div
+                              key={act.id}
+                              className={
+                                'px-3 py-2 rounded-xl border flex items-center justify-between gap-3 ' +
+                                (isDark
+                                  ? 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                                  : 'bg-slate-50 border-slate-200 hover:border-slate-300')
+                              }
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div
+                                  className={
+                                    'w-7 h-7 rounded-lg flex items-center justify-center border flex-shrink-0 ' +
+                                    (isDark ? 'bg-[#2a2a2c] border-slate-700' : 'bg-white border-slate-300')
+                                  }
+                                >
+                                  {renderStyledIcon(act.defaultIcon, act.defaultColor, act.id, 'w-3.5 h-3.5')}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-semibold truncate">{act.label}</span>
+                                    {alreadyAdded && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600/15 text-emerald-500 border border-emerald-500/30 font-medium flex items-center gap-0.5 flex-shrink-0">
+                                        <CheckIcon className="w-2.5 h-2.5" />
+                                        <span>In toolbar</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className={'text-[11px] truncate ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                                    {act.menuPath} — {act.description}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleAddActionItem(act)}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer flex-shrink-0"
+                              >
+                                <PlusIcon className="w-3 h-3" />
+                                <span>Add</span>
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+`;
+
 
 
 

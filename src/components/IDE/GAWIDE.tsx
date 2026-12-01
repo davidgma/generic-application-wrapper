@@ -3165,6 +3165,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         action: () => handleOpenShortcutsComponent('custom'),
       },
       {
+        id: 'cmd_toolbars_manager',
+        title: 'View: Toolbars… (Toolbar Manager)',
+        shortcut: '',
+        action: () => openAndTogglePlugin('plugin_toolbars', 'Toolbar Manager'),
+      },
+      {
         id: 'cmd_about',
         title: 'Help: About Gawkyy IDE',
         shortcut: '',
@@ -3498,6 +3504,9 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     },
     'view.shortcuts.system': { run: () => handleOpenShortcutsComponent('system') },
     'view.shortcuts.custom': { run: () => handleOpenShortcutsComponent('custom') },
+    'view.toolbars': {
+      run: () => openAndTogglePlugin('plugin_toolbars', 'Toolbar Manager'),
+    },
     'view.commandPalette': { run: () => setShowCommandPalette(true) },
     'view.explorer': {
       run: () => {
@@ -3910,6 +3919,11 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             action: () => actionRuntimeMap['view.shortcuts.custom'].run(),
           },
         ],
+      },
+      {
+        label: 'Toolbars…',
+        mnemonic: 'T',
+        action: () => actionRuntimeMap['view.toolbars'].run(),
         divider: true,
       },
       {
@@ -4381,7 +4395,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         isDark={isDark}
         runtimeMap={actionRuntimeMap}
         getShortcutLabel={getToolbarShortcutLabel}
-        onOpenToolbarSettings={() => actionRuntimeMap['edit.preferences'].run()}
+        onOpenToolbarSettings={() => actionRuntimeMap['view.toolbars'].run()}
       />
 
       {/* 2. HORIZONTAL BODY (Activity Bar + Primary Side Bar + Monaco Canvas) */}
@@ -6237,7 +6251,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.35 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.36 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)

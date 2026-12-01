@@ -1818,8 +1818,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.35'),
-        serializeJson: () => serializeBuilderPreferencesJson('1.35'),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.36'),
+        serializeJson: () => serializeBuilderPreferencesJson('1.36'),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -1863,7 +1863,7 @@ export default function App() {
           eventBusApi.emit('builder_prefs_changed', reset);
           return reset;
         },
-        downloadJson: (filename) => downloadBuilderPreferencesJson(filename, '1.35'),
+        downloadJson: (filename) => downloadBuilderPreferencesJson(filename, '1.36'),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
