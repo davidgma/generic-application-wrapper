@@ -25,6 +25,12 @@ import type {
   ShortcutActionId,
   CustomShortcutOverrides,
 } from '../components/IDE/ideShortcuts';
+import type {
+  BuilderPrefSectionKey,
+  BuilderPreferencesFile,
+  BuilderPreferencesParseResult,
+  BuilderPreferencesSections,
+} from '../utils/builderPreferences';
 
 export const SYSTEM_PLUGIN_IDS = new Set<string>([
   'plugin_clockie_h2',
@@ -110,7 +116,7 @@ export interface GAWNavigationApi {
   openIDE: (tab?: { type: 'plugin' | 'table' | 'query' | 'report' | 'sql'; id?: string; name?: string }) => void;
   openAI?: () => void;
   openSettings?: () => void;
-  toggleTheme?: () => void;
+  toggleTheme?: (forcedTheme?: 'vs-dark' | 'vs-light') => void;
   // Supports switching between IDE mode and App mode ('dev' kept as alias for 'ide')
   setMode?: (mode: 'ide' | 'app' | 'dev') => void;
 }
@@ -339,6 +345,32 @@ export interface GAWShortcutsApi {
   setRecording: (isRecording: boolean) => void;
 }
 
+export interface GAWPreferencesApi {
+  getSnapshot: () => BuilderPreferencesFile;
+  serializeJson: () => string;
+  parseJson: (rawText: string) => BuilderPreferencesParseResult;
+  applySnapshot: (
+    data: BuilderPreferencesFile,
+    selectedSections: BuilderPrefSectionKey[]
+  ) => Partial<BuilderPreferencesSections>;
+  resetToDefaults: (
+    selectedSections?: BuilderPrefSectionKey[]
+  ) => Partial<BuilderPreferencesSections>;
+  downloadJson: (filename?: string) => string;
+  getAppLayoutDimensions: () => {
+    topHeight: number;
+    bottomHeight: number;
+    leftWidth: number;
+    rightWidth: number;
+  };
+  setAppLayoutDimensions: (dims: {
+    topHeight: number;
+    bottomHeight: number;
+    leftWidth: number;
+    rightWidth: number;
+  }) => void;
+}
+
 export interface GAWContext {
   db: GAWDatabaseApi;
   toast: GAWToastApi;
@@ -357,6 +389,7 @@ export interface GAWContext {
   plugins: GAWPluginsApi;
   workspace: GAWWorkspaceApi;
   shortcuts?: GAWShortcutsApi;
+  preferences?: GAWPreferencesApi;
 }
 
 export type GAWPluginComponent = React.ComponentType<{ gaw: GAWContext }>;

@@ -6285,21 +6285,75 @@ export default function FooterStatusPlugin({ gaw }) {
 
 export const DEFAULT_SETTINGS_PLUGIN_CODE = `/**
  * Official Documentation:
- * - React Hooks (useState, useEffect): https://react.dev/reference/react
+ * - React Hooks (useState, useEffect, useRef): https://react.dev/reference/react
  * - Monaco Editor Options: https://microsoft.github.io/monaco-editor/docs.html#interfaces/editor.IStandaloneEditorConstructionOptions.html
+ * - File API & Blob (MDN): https://developer.mozilla.org/en-US/docs/Web/API/File
  * - Lucide Icons: https://lucide.dev/guide/packages/lucide-react
  */
-import React, { useState, useEffect } from 'react';
-import { Settings, AppWindow, Check, Moon, Sun, Database, PanelLeft, Bug, Code2, Keyboard, Sliders } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Settings,
+  AppWindow,
+  Check,
+  Moon,
+  Sun,
+  Database,
+  PanelLeft,
+  Bug,
+  Code2,
+  Keyboard,
+  Sliders,
+  Download,
+  Upload,
+  RotateCcw,
+  Wrench,
+  AlertCircle,
+  Cloud,
+  Layout,
+  X,
+} from 'lucide-react';
+
+const SECTION_LABELS = {
+  appearance: 'Appearance & Theme',
+  editor: 'Monaco Editor',
+  layout: 'IDE Layout',
+  shortcuts: 'Keyboard Shortcuts',
+  diagnostics: 'Startup Diagnostics',
+  toolbars: 'Custom Toolbars',
+};
 
 export default function SettingsPlugin({ gaw }) {
+  // Default to Builder Preferences when working in IDE Mode, or App Preferences in App Mode
+  const [activeTab, setActiveTab] = useState(() => {
+    const pending = gaw?.preferencesPendingTab;
+    if (pending === 'app' || pending === 'builder') return pending;
+    return gaw?.mode === 'app' ? 'app' : 'builder';
+  });
+
+  // --- App Preferences State (persisted in SQLite t_gaw_settings, specific to the current app) ---
   const [appName, setAppName] = useState('');
   const [appDescription, setAppDescription] = useState('');
   const [initialPlugin, setInitialPlugin] = useState('main');
-  const [savedSuccess, setSavedSuccess] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(() => (gaw.workspace?.isSidebarOpen ? gaw.workspace.isSidebarOpen() : true));
+  const [savedAppSuccess, setSavedAppSuccess] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    gaw.workspace?.isSidebarOpen ? gaw.workspace.isSidebarOpen() : false
+  );
+  const [appLayoutDims, setAppLayoutDims] = useState(() => {
+    if (gaw.preferences?.getAppLayoutDimensions) {
+      return gaw.preferences.getAppLayoutDimensions();
+    }
+    return { topHeight: 96, bottomHeight: 28, leftWidth: 280, rightWidth: 300 };
+  });
 
-  // Monaco IDE Editor Preferences stored in browser localStorage and synced live with GAWIDE
+  // --- Builder Preferences State (persisted in browser localStorage across all apps) ---
+  const [currentTheme, setCurrentTheme] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const stored = localStorage.getItem('gaw_theme');
+      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+    }
+    return gaw.theme || 'vs-dark';
+  });
+
   const [editorFontSize, setEditorFontSize] = useState(() => {
     if (typeof window !== 'undefined') {
       const parsed = Number(localStorage.getItem('gaw_editor_font_size'));
@@ -6330,6 +6384,14 @@ export default function SettingsPlugin({ gaw }) {
     return false;
   });
 
+  const [ideSidebarWidth, setIdeSidebarWidth] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const parsed = Number(localStorage.getItem('gaw_ide_sidebar_width'));
+      if (Number.isFinite(parsed) && parsed >= 180 && parsed <= 650) return Math.round(parsed);
+    }
+    return 260;
+  });
+
   const [isDebugEnabled, setIsDebugEnabled] = useState(() => {
     if (typeof window !== 'undefined') {
       const val = localStorage.getItem('gaw_debugging_enabled');
@@ -6339,26 +6401,45 @@ export default function SettingsPlugin({ gaw }) {
     return true;
   });
 
-  const handleToggleDebugging = (enabled) => {
-    setIsDebugEnabled(enabled);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('gaw_debugging_enabled', String(enabled));
-      if (window.__GAW_SET_DEBUGGING_ENABLED__) {
-        window.__GAW_SET_DEBUGGING_ENABLED__(enabled);
-      }
-    }
-    gaw.toast?.info?.(enabled ? 'Startup performance debugging enabled.' : 'Startup debugging disabled.');
-  };
-
-  const [currentTheme, setCurrentTheme] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
-    }
-    return gaw.theme || 'vs-dark';
+  const [customShortcutCount, setCustomShortcutCount] = useState(() => {
+    const overrides = gaw.shortcuts?.getCustomOverrides?.() || {};
+    return Object.keys(overrides).length;
   });
 
+  // --- Builder Preferences JSON Import Preview State ---
+  const fileInputRef = useRef(null);
+  const [importError, setImportError] = useState(null);
+  const [pendingImport, setPendingImport] = useState(null);
+  const [selectedImportSections, setSelectedImportSections] = useState({});
+
+  const refreshBuilderPrefsFromStorage = () => {
+    if (typeof window === 'undefined') return;
+    const storedTheme = localStorage.getItem('gaw_theme');
+    if (storedTheme === 'vs-light' || storedTheme === 'vs-dark') setCurrentTheme(storedTheme);
+
+    const fSize = Number(localStorage.getItem('gaw_editor_font_size'));
+    setEditorFontSize([12, 13, 14, 16].includes(fSize) ? fSize : 13);
+
+    const tSize = Number(localStorage.getItem('gaw_editor_tab_size'));
+    setEditorTabSize(tSize === 4 ? 4 : 2);
+
+    setFormatOnSave(localStorage.getItem('gaw_format_on_save') !== 'false');
+    setShowMinimap(localStorage.getItem('gaw_editor_minimap') === 'true');
+
+    const sWidth = Number(localStorage.getItem('gaw_ide_sidebar_width'));
+    setIdeSidebarWidth(Number.isFinite(sWidth) && sWidth >= 180 && sWidth <= 650 ? Math.round(sWidth) : 260);
+
+    const dbg = localStorage.getItem('gaw_debugging_enabled');
+    setIsDebugEnabled(dbg === null ? true : dbg === 'true');
+
+    const overrides = gaw.shortcuts?.getCustomOverrides?.() || {};
+    setCustomShortcutCount(Object.keys(overrides).length);
+  };
+
   useEffect(() => {
+    const unsubTab = gaw.eventBus?.on('preferences_select_tab', (tabName) => {
+      if (tabName === 'app' || tabName === 'builder') setActiveTab(tabName);
+    });
     const unsubTheme = gaw.eventBus?.on('theme_changed', (th) => {
       if (th === 'vs-light' || th === 'vs-dark') setCurrentTheme(th);
     });
@@ -6369,23 +6450,49 @@ export default function SettingsPlugin({ gaw }) {
       if (typeof prefs.formatOnSave === 'boolean') setFormatOnSave(prefs.formatOnSave);
       if (typeof prefs.showMinimap === 'boolean') setShowMinimap(prefs.showMinimap);
     });
+    const unsubLayout = gaw.eventBus?.on('ide_layout_prefs_changed', (layout) => {
+      if (layout && typeof layout.ideSidebarWidth === 'number') {
+        setIdeSidebarWidth(Math.round(layout.ideSidebarWidth));
+      }
+    });
+    const unsubShortcuts = gaw.eventBus?.on('ide_shortcuts_changed', (next) => {
+      const obj = next && typeof next === 'object' ? next : gaw.shortcuts?.getCustomOverrides?.() || {};
+      setCustomShortcutCount(Object.keys(obj).length);
+    });
+    const unsubBuilder = gaw.eventBus?.on('builder_prefs_changed', () => {
+      refreshBuilderPrefsFromStorage();
+    });
+    const unsubAppLayout = gaw.eventBus?.on('app_layout_dims_changed', (dims) => {
+      if (dims && typeof dims === 'object') setAppLayoutDims(dims);
+    });
+
     return () => {
+      if (unsubTab) unsubTab();
       if (unsubTheme) unsubTheme();
       if (unsubPrefs) unsubPrefs();
+      if (unsubLayout) unsubLayout();
+      if (unsubShortcuts) unsubShortcuts();
+      if (unsubBuilder) unsubBuilder();
+      if (unsubAppLayout) unsubAppLayout();
     };
-  }, [gaw.eventBus]);
+  }, [gaw.eventBus, gaw.shortcuts]);
 
   const isDark = currentTheme === 'vs-dark';
 
-  const loadSettings = () => {
+  const loadAppSettings = () => {
     try {
       const res = gaw.db?.queryObjects('SELECT key, value FROM t_gaw_settings;');
       if (Array.isArray(res)) {
         const map = {};
-        res.forEach(row => { map[row.key] = row.value; });
+        res.forEach((row) => {
+          map[row.key] = row.value;
+        });
         setAppName(map['app_name'] || 'New App');
         setAppDescription(map['app_description'] || map['app_descripton'] || '');
         setInitialPlugin(map['initial_plugin'] || 'main');
+      }
+      if (gaw.preferences?.getAppLayoutDimensions) {
+        setAppLayoutDims(gaw.preferences.getAppLayoutDimensions());
       }
     } catch (e) {
       console.error('Failed to load settings in plugin:', e);
@@ -6393,11 +6500,14 @@ export default function SettingsPlugin({ gaw }) {
   };
 
   useEffect(() => {
-    loadSettings();
-    const unsub = gaw.eventBus?.on('db_changed', loadSettings);
-    return () => { if (unsub) unsub(); };
+    loadAppSettings();
+    const unsub = gaw.eventBus?.on('db_changed', loadAppSettings);
+    return () => {
+      if (unsub) unsub();
+    };
   }, []);
 
+  // --- App Preferences Handlers ---
   const handleSaveAppSettings = (e) => {
     if (e) e.preventDefault();
     try {
@@ -6411,30 +6521,50 @@ export default function SettingsPlugin({ gaw }) {
       gaw.db.run("INSERT OR REPLACE INTO t_gaw_settings (key, value, updated_at) VALUES ('app_descripton', ?, ?);", [descVal, now]);
       gaw.db.run("INSERT OR REPLACE INTO t_gaw_settings (key, value, updated_at) VALUES ('initial_plugin', ?, ?);", [initVal, now]);
 
-      setSavedSuccess(true);
-      gaw.toast?.success('Updated application settings in SQLite.');
+      setSavedAppSuccess(true);
+      gaw.toast?.success('Updated app preferences in SQLite.');
       gaw.eventBus?.emit('db_changed');
-      setTimeout(() => setSavedSuccess(false), 2500);
+      setTimeout(() => setSavedAppSuccess(false), 2500);
     } catch (err) {
-      gaw.toast?.error('Failed to save settings: ' + err.message);
+      gaw.toast?.error('Failed to save app preferences: ' + err.message);
     }
   };
 
+  const handleSaveAppLayoutDims = () => {
+    const clean = {
+      topHeight: Math.max(40, Math.min(400, Number(appLayoutDims.topHeight) || 96)),
+      bottomHeight: Math.max(20, Math.min(300, Number(appLayoutDims.bottomHeight) || 28)),
+      leftWidth: Math.max(160, Math.min(600, Number(appLayoutDims.leftWidth) || 280)),
+      rightWidth: Math.max(160, Math.min(600, Number(appLayoutDims.rightWidth) || 300)),
+    };
+    setAppLayoutDims(clean);
+    gaw.preferences?.setAppLayoutDimensions?.(clean);
+    gaw.toast?.success('Updated App Mode layout dimensions.');
+  };
+
+  const handleResetAppLayoutDims = () => {
+    const defaults = { topHeight: 96, bottomHeight: 28, leftWidth: 280, rightWidth: 300 };
+    setAppLayoutDims(defaults);
+    gaw.preferences?.setAppLayoutDimensions?.(defaults);
+    gaw.toast?.info('Restored default App Mode layout dimensions.');
+  };
+
+  // --- Builder Preferences Handlers ---
   const handleThemeChange = (newTheme) => {
     try {
       setCurrentTheme(newTheme);
       localStorage.setItem('gaw_theme', newTheme);
       if (gaw.navigation?.toggleTheme) {
         gaw.navigation.toggleTheme(newTheme);
+      } else {
+        gaw.eventBus?.emit('theme_changed', newTheme);
       }
-      gaw.eventBus?.emit('theme_changed', newTheme);
       gaw.toast?.info('Theme switched to ' + (newTheme === 'vs-dark' ? 'Dark Mode' : 'Light Mode'));
     } catch (err) {
       gaw.toast?.error('Failed to change theme: ' + err.message);
     }
   };
 
-  // Persist Monaco editor preferences and broadcast live updates to GAWIDE
   const updateEditorPref = (patch) => {
     const nextFontSize = patch.fontSize !== undefined ? patch.fontSize : editorFontSize;
     const nextTabSize = patch.tabSize !== undefined ? patch.tabSize : editorTabSize;
@@ -6461,6 +6591,26 @@ export default function SettingsPlugin({ gaw }) {
     });
   };
 
+  const handleIdeSidebarWidthChange = (nextVal) => {
+    const clamped = Math.max(180, Math.min(650, Math.round(Number(nextVal) || 260)));
+    setIdeSidebarWidth(clamped);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('gaw_ide_sidebar_width', String(clamped));
+    }
+    gaw.eventBus?.emit('ide_layout_prefs_changed', { ideSidebarWidth: clamped });
+  };
+
+  const handleToggleDebugging = (enabled) => {
+    setIsDebugEnabled(enabled);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('gaw_debugging_enabled', String(enabled));
+      if (window.__GAW_SET_DEBUGGING_ENABLED__) {
+        window.__GAW_SET_DEBUGGING_ENABLED__(enabled);
+      }
+    }
+    gaw.toast?.info?.(enabled ? 'Startup performance debugging enabled.' : 'Startup debugging disabled.');
+  };
+
   const openShortcutsTab = (tabName) => {
     gaw.shortcutsPendingTab = tabName;
     gaw.eventBus?.emit('shortcuts_select_tab', tabName);
@@ -6469,27 +6619,115 @@ export default function SettingsPlugin({ gaw }) {
     }
   };
 
+  // --- Export / Import / Reset Builder Preferences (.json) ---
+  const handleExportBuilderPrefs = () => {
+    if (!gaw.preferences?.downloadJson) {
+      gaw.toast?.error('Preferences export API is unavailable.');
+      return;
+    }
+    const fileName = gaw.preferences.downloadJson();
+    gaw.toast?.success('Exported Builder Preferences to ' + fileName);
+  };
+
+  const handleTriggerImportFile = () => {
+    setImportError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleImportFileSelected = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportError(null);
+    setPendingImport(null);
+
+    try {
+      const text = await file.text();
+      const parsed = gaw.preferences?.parseJson?.(text);
+      if (!parsed || !parsed.ok) {
+        setImportError(parsed?.error || 'Unable to read preferences file.');
+        return;
+      }
+      const initialSelection = {};
+      parsed.availableSections.forEach((sec) => {
+        initialSelection[sec] = true;
+      });
+      setSelectedImportSections(initialSelection);
+      setPendingImport({
+        fileName: file.name,
+        result: parsed,
+      });
+    } catch (err) {
+      setImportError('Failed to read file: ' + (err?.message || String(err)));
+    }
+  };
+
+  const handleApplySelectedImport = () => {
+    if (!pendingImport || !gaw.preferences?.applySnapshot) return;
+    const chosen = pendingImport.result.availableSections.filter((sec) => Boolean(selectedImportSections[sec]));
+    if (chosen.length === 0) {
+      gaw.toast?.warning('Select at least one section to import.');
+      return;
+    }
+    gaw.preferences.applySnapshot(pendingImport.result.data, chosen);
+    refreshBuilderPrefsFromStorage();
+    setPendingImport(null);
+    setImportError(null);
+    gaw.toast?.success(
+      'Imported ' + chosen.length + ' builder preference ' + (chosen.length === 1 ? 'section.' : 'sections.')
+    );
+  };
+
+  const handleResetBuilderPrefs = async () => {
+    const confirmed = await gaw.dialog.confirm(
+      'Reset all personal Gawkyy Builder Preferences (theme, editor settings, sidebar width, custom shortcuts, and diagnostics) to factory defaults? Your SQLite app preferences will not be affected.'
+    );
+    if (!confirmed) return;
+    gaw.preferences?.resetToDefaults?.();
+    refreshBuilderPrefsFromStorage();
+    setPendingImport(null);
+    setImportError(null);
+    gaw.toast?.info('Builder Preferences restored to defaults.');
+  };
+
+  const selectedImportCount = pendingImport
+    ? pendingImport.result.availableSections.filter((sec) => Boolean(selectedImportSections[sec])).length
+    : 0;
+
   return (
-    <div className={'w-full h-full p-4 md:p-8 overflow-y-auto select-text font-sans text-xs ' + (
-      isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
-    )}>
-      <div className="max-w-3xl mx-auto space-y-6">
+    <div
+      className={
+        'w-full h-full p-4 md:p-8 overflow-y-auto select-text font-sans text-xs ' +
+        (isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900')
+      }
+    >
+      <div className="max-w-3xl mx-auto space-y-6 pb-16">
         {/* Header Banner */}
-        <div className={'p-6 rounded-2xl border shadow-xl flex items-center justify-between gap-4 ' + (
-          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-        )}>
+        <div
+          className={
+            'p-5 rounded-2xl border shadow-xl flex flex-wrap items-center justify-between gap-4 ' +
+            (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+          }
+        >
           <div className="flex items-center gap-3">
-            <div className={'w-12 h-12 rounded-xl border flex items-center justify-center ' + (
-              isDark ? 'bg-blue-950/80 border-blue-700/50 text-blue-400' : 'bg-blue-50 border-blue-200 text-blue-600'
-            )}>
+            <div
+              className={
+                'w-12 h-12 rounded-xl border flex items-center justify-center ' +
+                (isDark
+                  ? 'bg-blue-950/80 border-blue-700/50 text-blue-400'
+                  : 'bg-blue-50 border-blue-200 text-blue-600')
+              }
+            >
               <Settings className="w-6 h-6" />
             </div>
             <div>
               <h1 className={'text-lg font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>
-                Application & System Settings
+                Preferences
               </h1>
-              <p className={'text-xs mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                Manage SQLite application parameters (t_gaw_settings), Monaco IDE editor preferences, and visual appearance settings.
+              <p className={'text-xs mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                App Preferences belong to the current SQLite app; Builder Preferences are your personal Gawkyy IDE settings across all apps.
               </p>
             </div>
           </div>
@@ -6498,378 +6736,845 @@ export default function SettingsPlugin({ gaw }) {
           </span>
         </div>
 
-        {/* Section 1: Application Settings (t_gaw_settings) */}
-        <div className={'p-6 rounded-2xl border shadow-xl space-y-5 ' + (
-          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-        )}>
-          <div className="flex items-center justify-between border-b pb-3 border-slate-800/40">
-            <div className="flex items-center gap-2">
-              <AppWindow className="w-4 h-4 text-emerald-500" />
-              <h2 className="text-sm font-bold text-emerald-500 tracking-wide">
-                Application Settings (<code className="font-mono text-xs">t_gaw_settings</code>)
-              </h2>
-            </div>
-            <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
-              <Database className="w-3 h-3 text-emerald-400" /> SQLite Database
+        {/* Two-Tab Switcher: App Preferences vs Builder Preferences */}
+        <div
+          className={
+            'grid grid-cols-2 gap-2 p-1.5 rounded-2xl border ' +
+            (isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-200/70 border-slate-300')
+          }
+        >
+          <button
+            type="button"
+            onClick={() => setActiveTab('app')}
+            className={
+              'flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold transition cursor-pointer ' +
+              (activeTab === 'app'
+                ? 'bg-emerald-600 text-white shadow-md'
+                : isDark
+                ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                : 'text-slate-700 hover:bg-white/80 hover:text-slate-950')
+            }
+          >
+            <AppWindow className="w-4 h-4" />
+            <span>App Preferences</span>
+            <span
+              className={
+                'text-[10px] font-mono px-1.5 py-0.5 rounded ' +
+                (activeTab === 'app'
+                  ? 'bg-emerald-800/60 text-emerald-100'
+                  : isDark
+                  ? 'bg-slate-800 text-slate-400'
+                  : 'bg-slate-300/80 text-slate-600')
+              }
+            >
+              SQLite DB
             </span>
-          </div>
+          </button>
 
-          <form onSubmit={handleSaveAppSettings} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold mb-1">
-                App Name (<code className="font-mono text-[11px] text-emerald-400">app_name</code>)
-              </label>
-              <input
-                type="text"
-                value={appName}
-                onChange={(e) => setAppName(e.target.value)}
-                placeholder="New App"
-                className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
-                  isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                )}
-              />
+          <button
+            type="button"
+            onClick={() => setActiveTab('builder')}
+            className={
+              'flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold transition cursor-pointer ' +
+              (activeTab === 'builder'
+                ? 'bg-blue-600 text-white shadow-md'
+                : isDark
+                ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                : 'text-slate-700 hover:bg-white/80 hover:text-slate-950')
+            }
+          >
+            <Wrench className="w-4 h-4" />
+            <span>Builder Preferences</span>
+            <span
+              className={
+                'text-[10px] font-mono px-1.5 py-0.5 rounded ' +
+                (activeTab === 'builder'
+                  ? 'bg-blue-800/60 text-blue-100'
+                  : isDark
+                  ? 'bg-slate-800 text-slate-400'
+                  : 'bg-slate-300/80 text-slate-600')
+              }
+            >
+              Personal / JSON
+            </span>
+          </button>
+        </div>
+
+        {/* ================================================================ */}
+        {/* TAB 1: APP PREFERENCES (Stored in SQLite t_gaw_settings)         */}
+        {/* ================================================================ */}
+        {activeTab === 'app' && (
+          <div className="space-y-6">
+            <div
+              className={
+                'p-4 rounded-xl border flex items-start gap-3 ' +
+                (isDark
+                  ? 'bg-emerald-950/25 border-emerald-800/40 text-emerald-200'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-900')
+              }
+            >
+              <Database className="w-4 h-4 text-emerald-500 flex-shrink-0 mt-0.5" />
+              <div className="text-[11px] leading-relaxed">
+                <strong>Saved per application:</strong> These values are stored inside your active SQLite database (<code className="font-mono">t_gaw_settings</code>). Changing them affects the app you are building and travels with the database file.
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold mb-1">
-                App Description (<code className="font-mono text-[11px] text-emerald-400">app_description</code>)
-              </label>
-              <textarea
-                value={appDescription}
-                onChange={(e) => setAppDescription(e.target.value)}
-                placeholder="Custom Application Description"
-                rows={2}
-                className={'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-blue-500 transition ' + (
-                  isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                )}
-              />
+            {/* App Identity & Startup Card */}
+            <div
+              className={
+                'p-6 rounded-2xl border shadow-xl space-y-5 ' +
+                (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+              }
+            >
+              <div className="flex items-center justify-between border-b pb-3 border-slate-800/30">
+                <div className="flex items-center gap-2">
+                  <AppWindow className="w-4 h-4 text-emerald-500" />
+                  <h2 className="text-sm font-bold text-emerald-500 tracking-wide">
+                    Application Identity & Startup
+                  </h2>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400">table: t_gaw_settings</span>
+              </div>
+
+              <form onSubmit={handleSaveAppSettings} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    App Name (<code className="font-mono text-[11px] text-emerald-400">app_name</code>)
+                  </label>
+                  <input
+                    type="text"
+                    value={appName}
+                    onChange={(e) => setAppName(e.target.value)}
+                    placeholder="New App"
+                    className={
+                      'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-emerald-500 transition ' +
+                      (isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900')
+                    }
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    App Description (<code className="font-mono text-[11px] text-emerald-400">app_description</code>)
+                  </label>
+                  <textarea
+                    value={appDescription}
+                    onChange={(e) => setAppDescription(e.target.value)}
+                    placeholder="Custom Application Description"
+                    rows={2}
+                    className={
+                      'w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-emerald-500 transition ' +
+                      (isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900')
+                    }
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    Initial Plugin (<code className="font-mono text-[11px] text-emerald-400">initial_plugin</code>)
+                  </label>
+                  <input
+                    type="text"
+                    value={initialPlugin}
+                    onChange={(e) => setInitialPlugin(e.target.value)}
+                    placeholder="main"
+                    className={
+                      'w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-emerald-500 transition ' +
+                      (isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900')
+                    }
+                  />
+                  <p className={'text-[10px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                    Target component ID or name launched on startup in App Mode (default: main).
+                  </p>
+                </div>
+
+                <div className="pt-2 flex items-center gap-3">
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition shadow-md flex items-center gap-2 active:scale-95 cursor-pointer"
+                  >
+                    {savedAppSuccess ? <Check className="w-4 h-4" /> : null}
+                    <span>{savedAppSuccess ? 'Saved to SQLite!' : 'Save App Preferences'}</span>
+                  </button>
+                </div>
+              </form>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold mb-1">
-                Initial Plugin (<code className="font-mono text-[11px] text-emerald-400">initial_plugin</code>)
-              </label>
-              <input
-                type="text"
-                value={initialPlugin}
-                onChange={(e) => setInitialPlugin(e.target.value)}
-                placeholder="main"
-                className={'w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-blue-500 transition ' + (
-                  isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                )}
-              />
-              <p className={'text-[10px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                Target plugin ID or name launched on startup in App Mode (default: main).
+            {/* App Mode 5-Region Layout & Side Pane Card */}
+            <div
+              className={
+                'p-6 rounded-2xl border shadow-xl space-y-4 ' +
+                (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+              }
+            >
+              <div className="flex items-center justify-between border-b pb-3 border-slate-800/30">
+                <div className="flex items-center gap-2">
+                  <Layout className="w-4 h-4 text-emerald-500" />
+                  <h2 className="text-sm font-bold text-emerald-500 tracking-wide">
+                    App Mode Layout & Navigation Pane
+                  </h2>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400">5-region app shell</span>
+              </div>
+
+              <p className={isDark ? 'text-slate-400' : 'text-slate-600'}>
+                Configure the region dimensions (in pixels) used by your application in App Mode. When a database file is open, these dimensions are persisted in <code className="font-mono">t_gaw_settings</code>.
               </p>
-            </div>
 
-            <div className="pt-2 flex items-center gap-3">
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition shadow-md flex items-center gap-2 active:scale-95 cursor-pointer"
-              >
-                {savedSuccess ? <Check className="w-4 h-4" /> : null}
-                <span>{savedSuccess ? 'Saved to SQLite!' : 'Save Application Settings'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-
-        {/* Section 2: IDE Editor Preferences (Monaco) */}
-        <div className={'p-6 rounded-2xl border shadow-xl space-y-4 ' + (
-          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-        )}>
-          <div className="flex items-center justify-between border-b pb-3 border-slate-800/40">
-            <div className="flex items-center gap-2">
-              <Code2 className="w-4 h-4 text-blue-400" />
-              <h2 className="text-sm font-bold text-blue-400 tracking-wide">
-                IDE Editor Preferences (Monaco)
-              </h2>
-            </div>
-            <span className="text-[10px] font-mono text-slate-400">Browser Local Storage</span>
-          </div>
-
-          <p className={isDark ? 'text-slate-400' : 'text-slate-600'}>
-            Configure typography, indentation, code formatting, and minimap preferences for Monaco code tabs in IDE Mode. Changes apply immediately.
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-            <div className={'p-3.5 rounded-xl border flex items-center justify-between gap-3 ' + (
-              isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
-            )}>
-              <div>
-                <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
-                  Editor Font Size
-                </div>
-                <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                  Code font size in pixels
-                </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  { key: 'topHeight', label: 'Top Bar (px)', min: 40, max: 400 },
+                  { key: 'bottomHeight', label: 'Footer Bar (px)', min: 20, max: 300 },
+                  { key: 'leftWidth', label: 'Left Pane (px)', min: 160, max: 600 },
+                  { key: 'rightWidth', label: 'Right Pane (px)', min: 160, max: 600 },
+                ].map((field) => (
+                  <div
+                    key={field.key}
+                    className={
+                      'p-3 rounded-xl border ' +
+                      (isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200')
+                    }
+                  >
+                    <label className={'block text-[10px] font-semibold mb-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                      {field.label}
+                    </label>
+                    <input
+                      type="number"
+                      min={field.min}
+                      max={field.max}
+                      value={appLayoutDims[field.key]}
+                      onChange={(e) =>
+                        setAppLayoutDims((prev) => ({
+                          ...prev,
+                          [field.key]: Number(e.target.value),
+                        }))
+                      }
+                      className={
+                        'w-full px-2 py-1 rounded-lg border font-mono text-xs focus:outline-none focus:border-emerald-500 ' +
+                        (isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900')
+                      }
+                    />
+                  </div>
+                ))}
               </div>
-              <select
-                value={editorFontSize}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  updateEditorPref({ fontSize: next });
-                  gaw.toast?.info?.('Editor font size set to ' + next + 'px.');
-                }}
-                className={'rounded-lg px-2.5 py-1.5 text-xs font-mono border focus:outline-none focus:border-blue-500 cursor-pointer ' + (
-                  isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
-                )}
-              >
-                <option value={12}>12 px</option>
-                <option value={13}>13 px</option>
-                <option value={14}>14 px</option>
-                <option value={16}>16 px</option>
-              </select>
-            </div>
 
-            <div className={'p-3.5 rounded-xl border flex items-center justify-between gap-3 ' + (
-              isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
-            )}>
-              <div>
-                <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
-                  Tab Size (Indentation)
-                </div>
-                <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                  Spaces per indent level
-                </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleSaveAppLayoutDims}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition shadow cursor-pointer"
+                >
+                  Apply Layout Dimensions
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetAppLayoutDims}
+                  className={
+                    'px-3.5 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ' +
+                    (isDark
+                      ? 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
+                      : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200')
+                  }
+                >
+                  Reset Layout Defaults
+                </button>
               </div>
-              <select
-                value={editorTabSize}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  updateEditorPref({ tabSize: next });
-                  gaw.toast?.info?.('Editor tab size set to ' + next + ' spaces.');
-                }}
-                className={'rounded-lg px-2.5 py-1.5 text-xs font-mono border focus:outline-none focus:border-blue-500 cursor-pointer ' + (
-                  isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
-                )}
-              >
-                <option value={2}>2 spaces</option>
-                <option value={4}>4 spaces</option>
-              </select>
-            </div>
 
-            <label className={'p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ' + (
-              isDark ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700' : 'bg-slate-50 border-slate-200 hover:border-slate-300'
-            )}>
-              <div>
-                <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
-                  Format on Save (Prettier)
+              <div className={'pt-4 border-t flex flex-wrap items-center justify-between gap-3 ' + (isDark ? 'border-slate-800' : 'border-slate-200')}>
+                <div className="flex items-center gap-2">
+                  <PanelLeft className="w-4 h-4 text-emerald-500" />
+                  <span className={'text-xs font-semibold ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
+                    App Mode Left Navigation Pane:
+                  </span>
+                  <span
+                    className={
+                      'px-2 py-0.5 rounded text-[11px] font-mono font-bold ' +
+                      (sidebarOpen
+                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        : isDark
+                        ? 'bg-slate-800 text-slate-400 border border-slate-700'
+                        : 'bg-slate-200 text-slate-600 border border-slate-300')
+                    }
+                  >
+                    {sidebarOpen ? 'Visible' : 'Collapsed'}
+                  </span>
                 </div>
-                <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                  Automatically format when saving tabs
-                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (gaw.workspace?.toggleSidebar) {
+                      gaw.workspace.toggleSidebar();
+                      setSidebarOpen(!sidebarOpen);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition shadow flex items-center gap-1.5 cursor-pointer"
+                >
+                  <PanelLeft className="w-3.5 h-3.5" />
+                  <span>{sidebarOpen ? 'Collapse App Pane' : 'Expand App Pane'}</span>
+                </button>
               </div>
-              <input
-                type="checkbox"
-                checked={formatOnSave}
-                onChange={(e) => updateEditorPref({ formatOnSave: e.target.checked })}
-                className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
-              />
-            </label>
-
-            <label className={'p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ' + (
-              isDark ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700' : 'bg-slate-50 border-slate-200 hover:border-slate-300'
-            )}>
-              <div>
-                <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
-                  Editor Minimap
-                </div>
-                <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                  Show code overview bar in Monaco
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={showMinimap}
-                onChange={(e) => updateEditorPref({ showMinimap: e.target.checked })}
-                className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
-              />
-            </label>
-          </div>
-
-          <div className={'pt-3 border-t flex flex-wrap items-center justify-between gap-2 ' + (
-            isDark ? 'border-slate-800' : 'border-slate-200'
-          )}>
-            <span className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-              Keyboard bindings are managed in the dedicated Keyboard Shortcuts component.
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => openShortcutsTab('system')}
-                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-[11px] flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <Keyboard className="w-3.5 h-3.5" />
-                <span>System shortcuts</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => openShortcutsTab('custom')}
-                className={'px-3 py-1.5 rounded-lg border font-semibold text-[11px] flex items-center gap-1.5 transition cursor-pointer ' + (
-                  isDark
-                    ? 'bg-slate-950 border-blue-500/40 text-blue-300 hover:bg-blue-950/40'
-                    : 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100'
-                )}
-              >
-                <Sliders className="w-3.5 h-3.5" />
-                <span>Custom shortcuts</span>
-              </button>
             </div>
           </div>
-        </div>
+        )}
 
-        {/* Section 3: Visual Appearance Theme */}
-        <div className={'p-6 rounded-2xl border shadow-xl space-y-4 ' + (
-          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-        )}>
-          <div className="flex items-center justify-between border-b pb-3 border-slate-800/40">
-            <h2 className="text-sm font-bold text-blue-400 tracking-wide">
-              Visual Appearance (Browser Local Storage)
-            </h2>
-            <span className="text-[10px] font-mono text-slate-400">key: gaw_theme</span>
-          </div>
+        {/* ================================================================ */}
+        {/* TAB 2: BUILDER PREFERENCES (Personal, localStorage + JSON I/O)   */}
+        {/* ================================================================ */}
+        {activeTab === 'builder' && (
+          <div className="space-y-6">
+            {/* Hidden file input for JSON import */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportFileSelected}
+              className="hidden"
+            />
 
-          <p className={isDark ? 'text-slate-400' : 'text-slate-500'}>
-            Select your preferred color theme for the Monaco code editor, navigation panels, and application controls.
-          </p>
-
-          <div className="grid grid-cols-2 gap-4 pt-1">
-            <button
-              type="button"
-              onClick={() => handleThemeChange('vs-dark')}
-              className={'p-4 rounded-xl border font-semibold text-xs transition flex flex-col items-center gap-2 cursor-pointer ' + (
-                currentTheme === 'vs-dark'
-                  ? 'bg-blue-600 border-blue-500 text-white shadow-lg ring-2 ring-blue-400/50'
-                  : isDark
-                  ? 'bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800'
-                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
-              )}
+            {/* Backup & Portability Card (Export / Import JSON + Reset) */}
+            <div
+              className={
+                'p-6 rounded-2xl border shadow-xl space-y-4 ' +
+                (isDark ? 'bg-slate-900 border-blue-800/50' : 'bg-white border-blue-200')
+              }
             >
-              <Moon className="w-5 h-5 text-sky-300" />
-              <span>Dark Mode (vs-dark)</span>
-            </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 border-slate-800/30">
+                <div className="flex items-center gap-2">
+                  <Download className="w-4 h-4 text-blue-500" />
+                  <h2 className="text-sm font-bold text-blue-500 tracking-wide">
+                    Backup, Export & Import Builder Preferences
+                  </h2>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400">format: .json (schema v1)</span>
+              </div>
 
-            <button
-              type="button"
-              onClick={() => handleThemeChange('vs-light')}
-              className={'p-4 rounded-xl border font-semibold text-xs transition flex flex-col items-center gap-2 cursor-pointer ' + (
-                currentTheme === 'vs-light'
-                  ? 'bg-blue-600 border-blue-500 text-white shadow-lg ring-2 ring-blue-400/50'
-                  : isDark
-                  ? 'bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800'
-                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
-              )}
-            >
-              <Sun className="w-5 h-5 text-sky-400" />
-              <span>Light Mode (vs-light)</span>
-            </button>
-          </div>
-        </div>
+              <p className={isDark ? 'text-slate-300' : 'text-slate-600'}>
+                Your personal Gawkyy IDE settings (theme, Monaco editor options, sidebar width, custom keyboard shortcuts, custom toolbars, and diagnostics) are saved in this browser and persist across all apps you build. Export a <code className="font-mono">.json</code> copy to back them up or restore them on another machine.
+              </p>
 
-        {/* Section 4: Workspace Side Navigation Pane */}
-        <div className={'p-6 rounded-2xl border shadow-xl space-y-4 ' + (
-          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-        )}>
-          <div className="flex items-center justify-between border-b pb-3 border-slate-800/40">
-            <div className="flex items-center gap-2">
-              <PanelLeft className="w-4 h-4 text-sky-400" />
-              <h2 className="text-sm font-bold text-sky-400 tracking-wide">
-                Workspace Side Navigation Pane
-              </h2>
-            </div>
-            <span className="text-[10px] font-mono text-slate-400">
-              IDE Side Bar: Ctrl+B
-            </span>
-          </div>
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={handleExportBuilderPrefs}
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow transition active:scale-95 flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export Preferences (.json)</span>
+                </button>
 
-          <p className={isDark ? 'text-slate-400' : 'text-slate-500'}>
-            Control visibility of the left workspace navigation pane for components, database tables, and system views.
-          </p>
+                <button
+                  type="button"
+                  onClick={handleTriggerImportFile}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow transition active:scale-95 flex items-center gap-2 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Import Preferences (.json)</span>
+                </button>
 
-          <div className="flex items-center justify-between pt-1">
-            <div className="flex items-center gap-2">
-              <span className={'text-xs font-semibold ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
-                Side Navigation Pane:
-              </span>
-              <span className={'px-2 py-0.5 rounded text-xs font-mono font-bold ' + (
-                sidebarOpen
-                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                  : 'bg-slate-800 text-slate-400 border border-slate-700'
-              )}>
-                {sidebarOpen ? 'Visible (Expanded)' : 'Hidden (Collapsed)'}
-              </span>
-            </div>
+                <button
+                  type="button"
+                  onClick={handleResetBuilderPrefs}
+                  className={
+                    'px-3.5 py-2 rounded-xl border font-semibold text-xs transition flex items-center gap-1.5 cursor-pointer ml-auto ' +
+                    (isDark
+                      ? 'bg-red-950/30 border-red-800/50 text-red-300 hover:bg-red-900/50'
+                      : 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100')
+                  }
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset to Defaults</span>
+                </button>
+              </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (gaw.workspace?.toggleSidebar) {
-                  gaw.workspace.toggleSidebar();
-                  setSidebarOpen(!sidebarOpen);
+              {/* Cloud drive roadmap note */}
+              <div
+                className={
+                  'p-3 rounded-xl border flex items-center gap-2 text-[11px] ' +
+                  (isDark
+                    ? 'bg-slate-950/70 border-slate-800 text-slate-400'
+                    : 'bg-slate-50 border-slate-200 text-slate-600')
                 }
-              }}
-              className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs transition shadow-md flex items-center gap-2 cursor-pointer active:scale-95"
-            >
-              <PanelLeft className="w-4 h-4" />
-              <span>{sidebarOpen ? 'Collapse Side Pane' : 'Expand Side Pane'}</span>
-            </button>
-          </div>
+              >
+                <Cloud className="w-3.5 h-3.5 text-sky-500 flex-shrink-0" />
+                <span>
+                  Machine-specific session lists (such as Recent Files) are excluded from export. Clockie H2 cloud-drive save/load will plug into this exact JSON format in a future update.
+                </span>
+              </div>
 
-          <div className={'p-3 rounded-xl border text-[11px] leading-relaxed ' + (
-            isDark ? 'bg-sky-950/30 border-sky-800/40 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-900'
-          )}>
-            <strong>Shortcut Note:</strong> Press <kbd className="px-1.5 py-0.5 rounded bg-sky-900/60 text-white font-mono text-[10px]">Ctrl+Shift+F</kbd> anywhere to switch between IDE Mode and App Mode. Inside IDE Mode, press <kbd className="px-1.5 py-0.5 rounded bg-sky-900/60 text-white font-mono text-[10px]">Ctrl+B</kbd> to toggle the IDE Primary Side Bar.
-          </div>
-        </div>
-
-        {/* Section 5: Application Startup Debugging & Diagnostics */}
-        <div className={'p-6 rounded-2xl border shadow-xl space-y-4 ' + (
-          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-        )}>
-          <div className="flex items-center justify-between border-b pb-3 border-slate-800/40">
-            <div className="flex items-center gap-2">
-              <Bug className="w-4 h-4 text-emerald-400" />
-              <h2 className="text-sm font-bold text-emerald-400">
-                Application Startup Debugging & Diagnostics
-              </h2>
-            </div>
-            <span className="text-[10px] font-mono text-slate-400">key: gaw_debugging_enabled</span>
-          </div>
-
-          <p className={isDark ? 'text-slate-400' : 'text-slate-500'}>
-            Measure and log the exact execution duration of each startup milestone (SQLite WebAssembly load, schema creation, plugin compilation) to the nearest tenth of a second (0.1s).
-          </p>
-
-          <div className="flex items-center justify-between pt-1">
-            <div className="flex items-center gap-2">
-              <span className={'text-xs font-semibold ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
-                Startup Diagnostics Logging:
-              </span>
-              <span className={'px-2 py-0.5 rounded text-xs font-mono font-bold ' + (
-                isDebugEnabled
-                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                  : 'bg-slate-800 text-slate-400 border border-slate-700'
-              )}>
-                {isDebugEnabled ? 'Enabled (Active)' : 'Disabled'}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => handleToggleDebugging(!isDebugEnabled)}
-              className={'px-4 py-2 rounded-xl text-xs font-semibold transition shadow-md flex items-center gap-2 cursor-pointer active:scale-95 ' + (
-                isDebugEnabled
-                  ? 'bg-red-600 hover:bg-red-500 text-white'
-                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+              {/* Import validation error */}
+              {importError && (
+                <div
+                  className={
+                    'p-3.5 rounded-xl border flex items-start gap-2.5 text-xs ' +
+                    (isDark
+                      ? 'bg-red-950/40 border-red-700/60 text-red-200'
+                      : 'bg-red-50 border-red-300 text-red-800')
+                  }
+                >
+                  <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
+                  <div className="flex-1">{importError}</div>
+                  <button
+                    type="button"
+                    onClick={() => setImportError(null)}
+                    className="p-0.5 rounded hover:bg-red-500/20 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               )}
+
+              {/* Selective Import Preview Panel */}
+              {pendingImport && (
+                <div
+                  className={
+                    'p-4 rounded-xl border space-y-3 ' +
+                    (isDark
+                      ? 'bg-slate-950 border-emerald-700/50'
+                      : 'bg-emerald-50/60 border-emerald-300')
+                  }
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className={'font-bold text-xs ' + (isDark ? 'text-emerald-300' : 'text-emerald-800')}>
+                        Ready to import: {pendingImport.fileName}
+                      </div>
+                      <div className={'text-[10px] font-mono mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                        Schema v{pendingImport.result.data.schemaVersion}
+                        {pendingImport.result.data.appVersion
+                          ? ' • Gawkyy v' + pendingImport.result.data.appVersion
+                          : ''}
+                        {pendingImport.result.data.exportedAt
+                          ? ' • Exported ' + new Date(pendingImport.result.data.exportedAt).toLocaleString()
+                          : ''}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const all = {};
+                          pendingImport.result.availableSections.forEach((s) => {
+                            all[s] = true;
+                          });
+                          setSelectedImportSections(all);
+                        }}
+                        className="text-blue-500 hover:underline font-semibold cursor-pointer"
+                      >
+                        Select all
+                      </button>
+                      <span className="text-slate-500">•</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedImportSections({})}
+                        className="text-slate-400 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {pendingImport.result.availableSections.map((sec) => (
+                      <label
+                        key={sec}
+                        className={
+                          'flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition ' +
+                          (isDark
+                            ? 'bg-slate-900 border-slate-800 hover:border-slate-700'
+                            : 'bg-white border-slate-200 hover:border-slate-300')
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedImportSections[sec])}
+                          onChange={(e) =>
+                            setSelectedImportSections((prev) => ({
+                              ...prev,
+                              [sec]: e.target.checked,
+                            }))
+                          }
+                          className="mt-0.5 w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                          <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-100' : 'text-slate-900')}>
+                            {SECTION_LABELS[sec] || sec}
+                          </div>
+                          <div className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                            {pendingImport.result.sectionSummaries[sec] || 'Included in file'}
+                          </div>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setPendingImport(null)}
+                      className={
+                        'px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ' +
+                        (isDark
+                          ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100')
+                      }
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedImportCount === 0}
+                      onClick={handleApplySelectedImport}
+                      className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold text-xs shadow transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Apply Selected ({selectedImportCount})</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Visual Appearance Theme */}
+            <div
+              className={
+                'p-6 rounded-2xl border shadow-xl space-y-4 ' +
+                (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+              }
             >
-              <Bug className="w-4 h-4" />
-              <span>{isDebugEnabled ? 'Disable Startup Debugging' : 'Enable Startup Debugging'}</span>
-            </button>
+              <div className="flex items-center justify-between border-b pb-3 border-slate-800/30">
+                <h2 className="text-sm font-bold text-blue-500 tracking-wide">
+                  Visual Appearance (Theme)
+                </h2>
+                <span className="text-[10px] font-mono text-slate-400">key: gaw_theme</span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleThemeChange('vs-dark')}
+                  className={
+                    'p-4 rounded-xl border font-semibold text-xs transition flex flex-col items-center gap-2 cursor-pointer ' +
+                    (currentTheme === 'vs-dark'
+                      ? 'bg-blue-600 border-blue-500 text-white shadow-lg ring-2 ring-blue-400/50'
+                      : isDark
+                      ? 'bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800'
+                      : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200')
+                  }
+                >
+                  <Moon className="w-5 h-5 text-sky-300" />
+                  <span>Dark Mode (vs-dark)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleThemeChange('vs-light')}
+                  className={
+                    'p-4 rounded-xl border font-semibold text-xs transition flex flex-col items-center gap-2 cursor-pointer ' +
+                    (currentTheme === 'vs-light'
+                      ? 'bg-blue-600 border-blue-500 text-white shadow-lg ring-2 ring-blue-400/50'
+                      : isDark
+                      ? 'bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800'
+                      : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200')
+                  }
+                >
+                  <Sun className="w-5 h-5 text-sky-400" />
+                  <span>Light Mode (vs-light)</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Monaco IDE Editor Preferences */}
+            <div
+              className={
+                'p-6 rounded-2xl border shadow-xl space-y-4 ' +
+                (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+              }
+            >
+              <div className="flex items-center justify-between border-b pb-3 border-slate-800/30">
+                <div className="flex items-center gap-2">
+                  <Code2 className="w-4 h-4 text-blue-500" />
+                  <h2 className="text-sm font-bold text-blue-500 tracking-wide">
+                    Monaco IDE Editor Preferences
+                  </h2>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400">Applies immediately</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                <div
+                  className={
+                    'p-3.5 rounded-xl border flex items-center justify-between gap-3 ' +
+                    (isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200')
+                  }
+                >
+                  <div>
+                    <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
+                      Editor Font Size
+                    </div>
+                    <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                      Code font size in pixels
+                    </div>
+                  </div>
+                  <select
+                    value={editorFontSize}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      updateEditorPref({ fontSize: next });
+                      gaw.toast?.info?.('Editor font size set to ' + next + 'px.');
+                    }}
+                    className={
+                      'rounded-lg px-2.5 py-1.5 text-xs font-mono border focus:outline-none focus:border-blue-500 cursor-pointer ' +
+                      (isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900')
+                    }
+                  >
+                    <option value={12}>12 px</option>
+                    <option value={13}>13 px</option>
+                    <option value={14}>14 px</option>
+                    <option value={16}>16 px</option>
+                  </select>
+                </div>
+
+                <div
+                  className={
+                    'p-3.5 rounded-xl border flex items-center justify-between gap-3 ' +
+                    (isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200')
+                  }
+                >
+                  <div>
+                    <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
+                      Tab Size (Indentation)
+                    </div>
+                    <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                      Spaces per indent level
+                    </div>
+                  </div>
+                  <select
+                    value={editorTabSize}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      updateEditorPref({ tabSize: next });
+                      gaw.toast?.info?.('Editor tab size set to ' + next + ' spaces.');
+                    }}
+                    className={
+                      'rounded-lg px-2.5 py-1.5 text-xs font-mono border focus:outline-none focus:border-blue-500 cursor-pointer ' +
+                      (isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900')
+                    }
+                  >
+                    <option value={2}>2 spaces</option>
+                    <option value={4}>4 spaces</option>
+                  </select>
+                </div>
+
+                <label
+                  className={
+                    'p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ' +
+                    (isDark
+                      ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                      : 'bg-slate-50 border-slate-200 hover:border-slate-300')
+                  }
+                >
+                  <div>
+                    <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
+                      Format on Save (Prettier)
+                    </div>
+                    <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                      Automatically format when saving tabs
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={formatOnSave}
+                    onChange={(e) => updateEditorPref({ formatOnSave: e.target.checked })}
+                    className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+                  />
+                </label>
+
+                <label
+                  className={
+                    'p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ' +
+                    (isDark
+                      ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                      : 'bg-slate-50 border-slate-200 hover:border-slate-300')
+                  }
+                >
+                  <div>
+                    <div className={'font-semibold text-xs ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
+                      Editor Minimap
+                    </div>
+                    <div className={'text-[10px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                      Show code overview bar in Monaco (Alt+V M)
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={showMinimap}
+                    onChange={(e) => updateEditorPref({ showMinimap: e.target.checked })}
+                    className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* IDE Layout & Sidebar */}
+            <div
+              className={
+                'p-6 rounded-2xl border shadow-xl space-y-4 ' +
+                (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+              }
+            >
+              <div className="flex items-center justify-between border-b pb-3 border-slate-800/30">
+                <div className="flex items-center gap-2">
+                  <PanelLeft className="w-4 h-4 text-sky-500" />
+                  <h2 className="text-sm font-bold text-sky-500 tracking-wide">
+                    IDE Layout & Explorer Side Bar
+                  </h2>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400">IDE Side Bar: Ctrl+B</span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex-1 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={'font-semibold ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
+                      IDE Side Bar Width
+                    </span>
+                    <span className="font-mono font-bold text-sky-500">{ideSidebarWidth} px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={180}
+                    max={650}
+                    step={10}
+                    value={ideSidebarWidth}
+                    onChange={(e) => handleIdeSidebarWidthChange(e.target.value)}
+                    className="w-full accent-blue-600 cursor-pointer"
+                  />
+                  <div className={'flex justify-between text-[10px] font-mono ' + (isDark ? 'text-slate-500' : 'text-slate-400')}>
+                    <span>180 px</span>
+                    <span>Default: 260 px</span>
+                    <span>650 px</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => gaw.eventBus?.emit('ide_toggle_sidebar')}
+                  className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs transition shadow flex items-center gap-1.5 cursor-pointer self-start sm:self-center"
+                >
+                  <PanelLeft className="w-3.5 h-3.5" />
+                  <span>Toggle IDE Side Bar</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Keyboard Shortcuts & Toolbars Links */}
+            <div
+              className={
+                'p-6 rounded-2xl border shadow-xl space-y-4 ' +
+                (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+              }
+            >
+              <div className="flex items-center justify-between border-b pb-3 border-slate-800/30">
+                <div className="flex items-center gap-2">
+                  <Keyboard className="w-4 h-4 text-blue-500" />
+                  <h2 className="text-sm font-bold text-blue-500 tracking-wide">
+                    Keyboard Shortcuts & Custom Toolbars
+                  </h2>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {customShortcutCount} custom {customShortcutCount === 1 ? 'shortcut' : 'shortcuts'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className={'text-xs flex-1 min-w-[220px] ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                  Customize IDE keyboard shortcuts and two-step chords in the Keyboard Shortcuts component. All custom overrides are automatically included in your Builder Preferences JSON backup.
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openShortcutsTab('system')}
+                    className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-[11px] flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Keyboard className="w-3.5 h-3.5" />
+                    <span>System shortcuts</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openShortcutsTab('custom')}
+                    className={
+                      'px-3 py-1.5 rounded-lg border font-semibold text-[11px] flex items-center gap-1.5 transition cursor-pointer ' +
+                      (isDark
+                        ? 'bg-slate-950 border-blue-500/40 text-blue-300 hover:bg-blue-950/40'
+                        : 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100')
+                    }
+                  >
+                    <Sliders className="w-3.5 h-3.5" />
+                    <span>Custom shortcuts</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Startup Performance Debugging */}
+            <div
+              className={
+                'p-6 rounded-2xl border shadow-xl space-y-4 ' +
+                (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')
+              }
+            >
+              <div className="flex items-center justify-between border-b pb-3 border-slate-800/30">
+                <div className="flex items-center gap-2">
+                  <Bug className="w-4 h-4 text-emerald-500" />
+                  <h2 className="text-sm font-bold text-emerald-500">
+                    Startup Performance Debugging
+                  </h2>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400">key: gaw_debugging_enabled</span>
+              </div>
+
+              <p className={isDark ? 'text-slate-400' : 'text-slate-600'}>
+                Measure and log the execution duration of each startup milestone (SQLite WebAssembly load, schema creation, plugin compilation).
+              </p>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex items-center gap-2">
+                  <span className={'text-xs font-semibold ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
+                    Startup Diagnostics Logging:
+                  </span>
+                  <span
+                    className={
+                      'px-2 py-0.5 rounded text-xs font-mono font-bold ' +
+                      (isDebugEnabled
+                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        : isDark
+                        ? 'bg-slate-800 text-slate-400 border border-slate-700'
+                        : 'bg-slate-200 text-slate-600 border border-slate-300')
+                    }
+                  >
+                    {isDebugEnabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleToggleDebugging(!isDebugEnabled)}
+                  className={
+                    'px-4 py-2 rounded-xl text-xs font-semibold transition shadow-md flex items-center gap-2 cursor-pointer active:scale-95 ' +
+                    (isDebugEnabled
+                      ? 'bg-red-600 hover:bg-red-500 text-white'
+                      : 'bg-emerald-600 hover:bg-emerald-500 text-white')
+                  }
+                >
+                  <Bug className="w-4 h-4" />
+                  <span>{isDebugEnabled ? 'Disable Startup Debugging' : 'Enable Startup Debugging'}</span>
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

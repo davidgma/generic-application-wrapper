@@ -414,17 +414,25 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const [isFormatting, setIsFormatting] = useState(false);
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
 
-  // Sync Monaco editor preferences live when updated inside Application & System Settings
+  // Sync Monaco editor & IDE layout preferences live when updated inside Preferences
   useEffect(() => {
-    const unsub = gawContext?.eventBus?.on('ide_editor_prefs_changed', (prefs: any) => {
+    const unsubEditor = gawContext?.eventBus?.on('ide_editor_prefs_changed', (prefs: any) => {
       if (!prefs || typeof prefs !== 'object') return;
       if (typeof prefs.fontSize === 'number') setEditorFontSize(prefs.fontSize);
       if (typeof prefs.tabSize === 'number') setEditorTabSize(prefs.tabSize);
       if (typeof prefs.formatOnSave === 'boolean') setFormatOnSave(prefs.formatOnSave);
       if (typeof prefs.showMinimap === 'boolean') setShowMinimap(prefs.showMinimap);
     });
+    const unsubLayout = gawContext?.eventBus?.on('ide_layout_prefs_changed', (layout: any) => {
+      if (!layout || typeof layout !== 'object') return;
+      if (typeof layout.ideSidebarWidth === 'number') {
+        const clamped = Math.max(180, Math.min(650, Math.round(layout.ideSidebarWidth)));
+        setSidebarWidth(clamped);
+      }
+    });
     return () => {
-      unsub?.();
+      unsubEditor?.();
+      unsubLayout?.();
     };
   }, [gawContext?.eventBus]);
 
@@ -513,6 +521,9 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     const handleMouseUp = () => {
       setIsResizingSidebar(false);
       safeStorage.setItem('gaw_ide_sidebar_width', sidebarWidthRef.current.toString());
+      gawContext?.eventBus?.emit?.('ide_layout_prefs_changed', {
+        ideSidebarWidth: sidebarWidthRef.current,
+      });
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
     };
@@ -6031,7 +6042,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.33 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.34 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)

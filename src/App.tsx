@@ -16,6 +16,14 @@ import { ConflictDetails, StorageMetadata } from './types/storage';
 import { RecentFilesManager } from './engine/recentFiles';
 import { safeStorage } from './utils/storage';
 import { logDebugStage, APP_START_TIME } from './utils/debugLogger';
+import {
+  applyBuilderPreferencesToStorage,
+  downloadBuilderPreferencesJson,
+  getBuilderPreferencesSnapshot,
+  parseBuilderPreferencesJson,
+  resetBuilderPreferencesInStorage,
+  serializeBuilderPreferencesJson,
+} from './utils/builderPreferences';
 
 import { QueryGrid } from './components/QueryGrid';
 import { MultiQueryResultsView } from './components/MultiQueryResultsView';
@@ -346,12 +354,20 @@ export default function App() {
     [storageEngine]
   );
 
-  const handleToggleTheme = useCallback(() => {
-    const next = theme === 'vs-dark' ? 'vs-light' : 'vs-dark';
-    setTheme(next);
-    safeStorage.setItem('gaw_theme', next);
-    eventBusApi.emit('theme_changed', next);
-  }, [theme, eventBusApi]);
+  const handleToggleTheme = useCallback(
+    (forcedTheme?: 'vs-dark' | 'vs-light' | unknown) => {
+      const next: 'vs-dark' | 'vs-light' =
+        forcedTheme === 'vs-dark' || forcedTheme === 'vs-light'
+          ? forcedTheme
+          : theme === 'vs-dark'
+          ? 'vs-light'
+          : 'vs-dark';
+      setTheme(next);
+      safeStorage.setItem('gaw_theme', next);
+      eventBusApi.emit('theme_changed', next);
+    },
+    [theme, eventBusApi]
+  );
 
   // Initialize SQLite Engine & Record Startup Milestones
   useEffect(() => {
@@ -1792,6 +1808,64 @@ export default function App() {
           eventBusApi.emit('ide_shortcut_recording', isRecording);
         },
       },
+      preferences: {
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.34'),
+        serializeJson: () => serializeBuilderPreferencesJson('1.34'),
+        parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
+        applySnapshot: (data, selectedSections) => {
+          const applied = applyBuilderPreferencesToStorage(data, selectedSections);
+          if (applied.appearance?.theme) {
+            setTheme(applied.appearance.theme);
+            eventBusApi.emit('theme_changed', applied.appearance.theme);
+          }
+          if (applied.editor) {
+            eventBusApi.emit('ide_editor_prefs_changed', applied.editor);
+          }
+          if (applied.layout) {
+            eventBusApi.emit('ide_layout_prefs_changed', applied.layout);
+          }
+          if (applied.shortcuts) {
+            eventBusApi.emit('ide_shortcuts_changed', applied.shortcuts);
+          }
+          if (applied.toolbars !== undefined) {
+            eventBusApi.emit('ide_toolbars_changed', applied.toolbars);
+          }
+          eventBusApi.emit('builder_prefs_changed', applied);
+          return applied;
+        },
+        resetToDefaults: (selectedSections) => {
+          const reset = resetBuilderPreferencesInStorage(selectedSections);
+          if (reset.appearance?.theme) {
+            setTheme(reset.appearance.theme);
+            eventBusApi.emit('theme_changed', reset.appearance.theme);
+          }
+          if (reset.editor) {
+            eventBusApi.emit('ide_editor_prefs_changed', reset.editor);
+          }
+          if (reset.layout) {
+            eventBusApi.emit('ide_layout_prefs_changed', reset.layout);
+          }
+          if (reset.shortcuts) {
+            eventBusApi.emit('ide_shortcuts_changed', reset.shortcuts);
+          }
+          if (reset.toolbars !== undefined) {
+            eventBusApi.emit('ide_toolbars_changed', reset.toolbars);
+          }
+          eventBusApi.emit('builder_prefs_changed', reset);
+          return reset;
+        },
+        downloadJson: (filename) => downloadBuilderPreferencesJson(filename, '1.34'),
+        getAppLayoutDimensions: () => ({
+          topHeight,
+          bottomHeight,
+          leftWidth,
+          rightWidth,
+        }),
+        setAppLayoutDimensions: (dims) => {
+          handleLayoutDimensionsChange(dims);
+          eventBusApi.emit('app_layout_dims_changed', dims);
+        },
+      },
     };
   }, [
     plugins,
@@ -1800,6 +1874,10 @@ export default function App() {
     mode,
     appSettings,
     sidebarOpen,
+    topHeight,
+    bottomHeight,
+    leftWidth,
+    rightWidth,
     toastApi,
     dialogApi,
     eventBusApi,
@@ -1810,6 +1888,7 @@ export default function App() {
     handleOpenSpreadsheet,
     handleToggleMode,
     handleToggleTheme,
+    handleLayoutDimensionsChange,
     refreshDatabaseState,
     syncLayoutWithDatabase,
   ]);
