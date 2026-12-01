@@ -39,6 +39,15 @@ import {
   saveCustomShortcuts,
   splitBindingSteps,
 } from './components/IDE/ideShortcuts';
+import {
+  IDE_ACTIONS_BY_ID,
+  IDE_ACTIONS_CATALOGUE,
+  TOOLBAR_COLOR_PRESETS,
+  cloneDefaultToolbarsConfig,
+  loadToolbarsConfig,
+  resetToolbarsConfig,
+  saveToolbarsConfig,
+} from './components/IDE/ideActions';
 import { PluginHost } from './components/PluginHost';
 import { ConflictDialog } from './components/ConflictDialog';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -1809,8 +1818,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.34'),
-        serializeJson: () => serializeBuilderPreferencesJson('1.34'),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.35'),
+        serializeJson: () => serializeBuilderPreferencesJson('1.35'),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -1854,7 +1863,7 @@ export default function App() {
           eventBusApi.emit('builder_prefs_changed', reset);
           return reset;
         },
-        downloadJson: (filename) => downloadBuilderPreferencesJson(filename, '1.34'),
+        downloadJson: (filename) => downloadBuilderPreferencesJson(filename, '1.35'),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -1865,6 +1874,27 @@ export default function App() {
           handleLayoutDimensionsChange(dims);
           eventBusApi.emit('app_layout_dims_changed', dims);
         },
+      },
+      ideActions: {
+        getCatalogue: () => IDE_ACTIONS_CATALOGUE,
+        getToolbarsConfig: () => loadToolbarsConfig(),
+        saveToolbarsConfig: (nextConfig) => {
+          const saved = saveToolbarsConfig(nextConfig);
+          eventBusApi.emit('ide_toolbars_changed', saved);
+          return saved;
+        },
+        resetToolbarsConfig: () => {
+          const restored = resetToolbarsConfig();
+          eventBusApi.emit('ide_toolbars_changed', restored);
+          return restored;
+        },
+        getDefaultToolbarsConfig: () => cloneDefaultToolbarsConfig(),
+        executeAction: (actionId) => {
+          if (!IDE_ACTIONS_BY_ID[actionId]) return false;
+          eventBusApi.emit('ide_execute_action', actionId);
+          return true;
+        },
+        getColorPresets: () => TOOLBAR_COLOR_PRESETS,
       },
     };
   }, [

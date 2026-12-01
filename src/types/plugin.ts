@@ -30,7 +30,13 @@ import type {
   BuilderPreferencesFile,
   BuilderPreferencesParseResult,
   BuilderPreferencesSections,
+  BuilderToolbarsPrefs,
 } from '../utils/builderPreferences';
+import type {
+  IDEActionDefinition,
+  IDEActionId,
+  ToolbarColorPreset,
+} from '../components/IDE/ideActions';
 
 export const SYSTEM_PLUGIN_IDS = new Set<string>([
   'plugin_clockie_h2',
@@ -371,6 +377,23 @@ export interface GAWPreferencesApi {
   }) => void;
 }
 
+export interface GAWIDEActionsApi {
+  /** Returns the complete shared catalogue of IDE main menu commands. */
+  getCatalogue: () => IDEActionDefinition[];
+  /** Loads the active multi-row toolbar layout configuration. */
+  getToolbarsConfig: () => BuilderToolbarsPrefs;
+  /** Saves and broadcasts an updated toolbar configuration immediately. */
+  saveToolbarsConfig: (config: BuilderToolbarsPrefs) => BuilderToolbarsPrefs;
+  /** Restores the factory default toolbar layout and broadcasts the update. */
+  resetToolbarsConfig: () => BuilderToolbarsPrefs;
+  /** Returns a fresh copy of the factory default toolbar configuration. */
+  getDefaultToolbarsConfig: () => BuilderToolbarsPrefs;
+  /** Invokes any catalogued IDE action by ID inside the active IDE workspace. */
+  executeAction: (actionId: IDEActionId) => boolean;
+  /** Returns curated toolbar icon colour presets (blue, green, red, neutral). */
+  getColorPresets: () => ToolbarColorPreset[];
+}
+
 export interface GAWContext {
   db: GAWDatabaseApi;
   toast: GAWToastApi;
@@ -390,6 +413,7 @@ export interface GAWContext {
   workspace: GAWWorkspaceApi;
   shortcuts?: GAWShortcutsApi;
   preferences?: GAWPreferencesApi;
+  ideActions?: GAWIDEActionsApi;
 }
 
 export type GAWPluginComponent = React.ComponentType<{ gaw: GAWContext }>;

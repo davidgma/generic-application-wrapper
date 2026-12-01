@@ -156,7 +156,7 @@ const clampSidebarWidth = (val: unknown): number => {
  * App-specific values (like app_name, app_description, initial_plugin) are intentionally
  * excluded because those live inside each app's SQLite database (t_gaw_settings).
  */
-export function getBuilderPreferencesSnapshot(appVersion = '1.34'): BuilderPreferencesFile {
+export function getBuilderPreferencesSnapshot(appVersion = '1.35'): BuilderPreferencesFile {
   const rawTheme = safeStorage.getItem('gaw_theme');
   const theme: 'vs-dark' | 'vs-light' = rawTheme === 'vs-light' ? 'vs-light' : 'vs-dark';
 
@@ -208,7 +208,7 @@ export function getBuilderPreferencesSnapshot(appVersion = '1.34'): BuilderPrefe
 /**
  * Serializes current Builder Preferences into a readable, indented JSON string.
  */
-export function serializeBuilderPreferencesJson(appVersion = '1.34'): string {
+export function serializeBuilderPreferencesJson(appVersion = '1.35'): string {
   return JSON.stringify(getBuilderPreferencesSnapshot(appVersion), null, 2);
 }
 
@@ -483,7 +483,7 @@ export function resetBuilderPreferencesInStorage(
 /**
  * Triggers a browser download of the current Builder Preferences as a formatted .json file.
  */
-export function downloadBuilderPreferencesJson(filename?: string, appVersion = '1.34'): string {
+export function downloadBuilderPreferencesJson(filename?: string, appVersion = '1.35'): string {
   const today = new Date().toISOString().slice(0, 10);
   const resolvedName = filename?.trim() || `gawkyy-builder-preferences-${today}.json`;
   const jsonText = serializeBuilderPreferencesJson(appVersion);

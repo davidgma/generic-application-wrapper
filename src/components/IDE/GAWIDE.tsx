@@ -85,6 +85,15 @@ import {
   keyboardEventToStepString,
   loadCustomShortcuts,
 } from './ideShortcuts';
+import {
+  IDEActionDefinition,
+  IDEActionId,
+  IDEActionRuntimeMap,
+  loadToolbarsConfig,
+  sanitizeToolbarsConfig,
+} from './ideActions';
+import { IDEToolbar } from './IDEToolbar';
+import type { BuilderToolbarsPrefs } from '../../utils/builderPreferences';
 import { BridgeInteractionsModal } from './BridgeInteractionsModal';
 
 export interface TabItem {
@@ -411,10 +420,14 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const [showMinimap, setShowMinimap] = useState(() => {
     return safeStorage.getItem('gaw_editor_minimap') === 'true';
   });
+  const [toolbarsConfig, setToolbarsConfig] = useState<BuilderToolbarsPrefs>(() =>
+    loadToolbarsConfig()
+  );
+  const actionRuntimeMapRef = useRef<IDEActionRuntimeMap>({});
   const [isFormatting, setIsFormatting] = useState(false);
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
 
-  // Sync Monaco editor & IDE layout preferences live when updated inside Preferences
+  // Sync Monaco editor, IDE layout, toolbar layout, and external action calls live via eventBus
   useEffect(() => {
     const unsubEditor = gawContext?.eventBus?.on('ide_editor_prefs_changed', (prefs: any) => {
       if (!prefs || typeof prefs !== 'object') return;
@@ -430,9 +443,31 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         setSidebarWidth(clamped);
       }
     });
+    const unsubToolbars = gawContext?.eventBus?.on('ide_toolbars_changed', (nextToolbars: any) => {
+      if (nextToolbars && typeof nextToolbars === 'object' && Array.isArray(nextToolbars.toolbars)) {
+        setToolbarsConfig(sanitizeToolbarsConfig(nextToolbars));
+      } else {
+        setToolbarsConfig(loadToolbarsConfig());
+      }
+    });
+    const unsubBuilderPrefs = gawContext?.eventBus?.on('builder_prefs_changed', () => {
+      setToolbarsConfig(loadToolbarsConfig());
+    });
+    const unsubExecuteAction = gawContext?.eventBus?.on(
+      'ide_execute_action',
+      (actionId: IDEActionId) => {
+        const runtime = actionRuntimeMapRef.current[actionId];
+        if (runtime && !runtime.disabled) {
+          runtime.run();
+        }
+      }
+    );
     return () => {
       unsubEditor?.();
       unsubLayout?.();
+      unsubToolbars?.();
+      unsubBuilderPrefs?.();
+      unsubExecuteAction?.();
     };
   }, [gawContext?.eventBus]);
 
@@ -2294,10 +2329,15 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }
   }, [engine, openOrActivateItem, gawContext]);
 
-  // Delete active item (query, table, plugin, report) without modal warnings for queries
+  // Delete active item (query, table, plugin, report), protecting core system tables and components
   const handleDeleteActiveItem = useCallback(() => {
     const currentTab = tabs.find((t) => t.id === activeTabId) || activeTab;
     if (!currentTab) return;
+
+    if (currentTab.type === 'types' || currentTab.type === 'json') {
+      gawContext?.toast?.warning?.('Built-in workspace reference files cannot be deleted.');
+      return;
+    }
 
     const cleanTitle = (currentTab.type === 'table' ? (currentTab.tableName || currentTab.title) : currentTab.title).replace(/\.sql$/i, '');
 
@@ -2324,6 +2364,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       }
     } else if (currentTab.type === 'table') {
       const tableName = currentTab.tableName || cleanTitle;
+      if (tableName.toLowerCase().startsWith('t_gaw_')) {
+        gawContext?.toast?.warning?.(`System table "${tableName}" is protected and cannot be deleted.`);
+        return;
+      }
       const dropScript = engine.getTableDropScript(tableName);
 
       if (editorRef.current) {
@@ -2343,6 +2387,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       );
       return;
     } else if (currentTab.type === 'plugin' && currentTab.pluginId) {
+      if (isSystemPlugin({ id: currentTab.pluginId })) {
+        gawContext?.toast?.warning?.(`System component "${cleanTitle}" is protected and cannot be deleted.`);
+        return;
+      }
       if (onDeleteObject) {
         onDeleteObject('plugin', currentTab.pluginId, cleanTitle);
       } else {
@@ -3239,7 +3287,355 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   // Active query result to render
   const currentResult = queryResults[activeResultIndex] || queryResults[0];
 
-  // Standardized Gawkyy IDE menubar definitions aligned with Clockie H2 and Monaco IDE
+  // Determines whether the currently active tab can be deleted (protects system plugins, system tables, and virtual files)
+  const canDeleteActiveTab = useMemo(() => {
+    if (!activeTab) return false;
+    if (activeTab.type === 'types' || activeTab.type === 'json') return false;
+    if (activeTab.type === 'plugin' && activeTab.pluginId && isSystemPlugin({ id: activeTab.pluginId })) {
+      return false;
+    }
+    if (activeTab.type === 'table') {
+      const tableName = (activeTab.tableName || activeTab.title || '').replace(/\.sql$/i, '');
+      if (tableName.toLowerCase().startsWith('t_gaw_')) return false;
+    }
+    return true;
+  }, [activeTab]);
+
+  // Resolves the live shortcut string displayed in toolbar tooltips for any catalogued IDE action
+  const getToolbarShortcutLabel = useCallback(
+    (action: IDEActionDefinition): string => {
+      if (action.shortcutActionId) {
+        return getMenuShortcut(action.shortcutActionId);
+      }
+      return action.staticShortcut || '';
+    },
+    [getMenuShortcut]
+  );
+
+  // Unified live action map shared by the main menubar, configurable multi-row toolbars, and gaw.ideActions.executeAction
+  const actionRuntimeMap: Record<
+    IDEActionId,
+    { run: () => void; disabled?: boolean; active?: boolean; tooltipOverride?: string }
+  > = {
+    // --- File ---
+    'file.new.component': { run: () => handleOpenNewComponent() },
+    'file.new.query': { run: () => handleAddNewQuery() },
+    'file.new.table': { run: () => handleAddNewTable() },
+    'file.new.view': { run: () => handleAddNewView() },
+    'file.new.report': { run: () => handleAddNewReport() },
+    'file.newTab': { run: () => addSqlTab() },
+    'file.closeTab': {
+      disabled: !activeTabId,
+      run: () => {
+        if (activeTabId) closeTab(activeTabId);
+      },
+    },
+    'file.closeAllTabs': {
+      disabled: tabs.length === 0,
+      run: () => closeAllTabs(),
+    },
+    'file.undoCloseTab': {
+      disabled: closedTabsCount === 0,
+      run: () => handleUndoCloseTab(),
+    },
+    'file.open': {
+      run: () => openAndTogglePlugin('plugin_file_manager', 'File & Workspace Manager'),
+    },
+    'file.openDrive.pcloud': { run: () => handleOpenDrive('pcloud') },
+    'file.openDrive.gdrive': { run: () => handleOpenDrive('gdrive') },
+    'file.openDrive.dropbox': { run: () => handleOpenDrive('dropbox') },
+    'file.openDrive.local': { run: () => handleOpenDrive('local') },
+    'file.save': {
+      disabled: !activeTab,
+      run: () => handleSaveActiveTabRef.current?.(),
+    },
+    'file.saveAs': {
+      disabled: !activeTab,
+      run: () => handleOpenSaveAsRef.current?.(),
+    },
+    'file.saveAll': {
+      run: () => {
+        saveDirtyTabsRef.current?.();
+      },
+    },
+    'file.deleteActive': {
+      disabled: !canDeleteActiveTab,
+      tooltipOverride:
+        activeTab?.type === 'table'
+          ? 'Delete Active Table (Load DROP Script)'
+          : 'Delete Active Item',
+      run: () => handleDeleteActiveItemRef.current?.(),
+    },
+    'file.switchToAppMode': {
+      run: () => handleSwitchToAppMode(),
+    },
+
+    // --- Edit ---
+    'edit.undo': { run: () => handleUndo() },
+    'edit.redo': {
+      run: () => {
+        editorRef.current?.trigger('menu', 'redo', null);
+        editorRef.current?.focus();
+      },
+    },
+    'edit.cut': {
+      run: () => {
+        editorRef.current?.focus();
+        document.execCommand('cut');
+      },
+    },
+    'edit.copy': {
+      run: () => {
+        editorRef.current?.focus();
+        document.execCommand('copy');
+      },
+    },
+    'edit.paste': {
+      run: () => {
+        navigator.clipboard?.readText?.().then((text) => {
+          if (text && editorRef.current) {
+            editorRef.current.trigger('menu', 'type', { text });
+            editorRef.current.focus();
+          }
+        });
+      },
+    },
+    'edit.select.all': {
+      disabled: !isEditingCode,
+      run: () => {
+        if (editorRef.current) {
+          const model = editorRef.current.getModel();
+          if (model) {
+            editorRef.current.setSelection(model.getFullModelRange());
+            editorRef.current.focus();
+          }
+        }
+      },
+    },
+    'edit.select.invert': {
+      disabled: !isEditingCode,
+      run: () => handleInvertSelection(),
+    },
+    'edit.select.expand': {
+      disabled: !isEditingCode,
+      run: () => {
+        editorRef.current?.focus();
+        editorRef.current?.getAction('editor.action.smartSelect.expand')?.run();
+      },
+    },
+    'edit.select.shrink': {
+      disabled: !isEditingCode,
+      run: () => {
+        editorRef.current?.focus();
+        editorRef.current?.getAction('editor.action.smartSelect.shrink')?.run();
+      },
+    },
+    'edit.find': {
+      disabled: !isEditingCode,
+      run: () => {
+        editorRef.current?.getAction('actions.find')?.run();
+        editorRef.current?.focus();
+      },
+    },
+    'edit.replace': {
+      disabled: !isEditingCode,
+      run: () => {
+        editorRef.current?.getAction('editor.action.startFindReplaceAction')?.run();
+        editorRef.current?.focus();
+      },
+    },
+    'edit.toggleComment': {
+      disabled: !isEditingCode,
+      run: () => {
+        editorRef.current?.focus();
+        handleToggleCommentsRef.current?.();
+      },
+    },
+    'edit.formatDocument': {
+      disabled: isFormatting || !isEditingCode,
+      run: () => handleFormatDocument(),
+    },
+    'edit.preferences': {
+      run: () => openAndTogglePlugin('plugin_settings', 'Settings & Workspace Preferences'),
+    },
+
+    // --- Bridge ---
+    'bridge.interactionsLog': { run: () => setShowBridgeLogModal(true) },
+    'bridge.openDrives': {
+      run: () => openAndTogglePlugin('plugin_clockie_h2', 'Clockie H2 Drives'),
+    },
+    'bridge.reconnect': {
+      run: () => {
+        h2BridgeEngine
+          .reconnect()
+          .then((ok) => {
+            if (ok) {
+              gawContext?.toast?.success?.('Connected to Clockie H2 Bridge v1.6.');
+            } else {
+              gawContext?.toast?.warning?.(
+                h2BridgeEngine.getState().error || 'Clockie H2 extension did not respond.'
+              );
+            }
+          })
+          .catch((err: any) => {
+            gawContext?.toast?.error?.(`Bridge reconnect failed: ${err?.message || String(err)}`);
+          });
+      },
+    },
+    'bridge.disconnect': {
+      run: () => {
+        h2BridgeEngine.disconnect().then(() => {
+          gawContext?.toast?.info?.('Disconnected from Clockie H2 Bridge.');
+        });
+      },
+    },
+
+    // --- View ---
+    'view.refresh': {
+      run: () => {
+        void handleRefreshView();
+      },
+    },
+    'view.shortcuts.system': { run: () => handleOpenShortcutsComponent('system') },
+    'view.shortcuts.custom': { run: () => handleOpenShortcutsComponent('custom') },
+    'view.commandPalette': { run: () => setShowCommandPalette(true) },
+    'view.explorer': {
+      run: () => {
+        setActiveActivity('explorer');
+        setIsPrimarySidebarOpen(true);
+      },
+    },
+    'view.search': {
+      run: () => {
+        setActiveActivity('search');
+        setIsPrimarySidebarOpen(true);
+      },
+    },
+    'view.extensions': {
+      run: () => {
+        setActiveActivity('extensions');
+        setIsPrimarySidebarOpen(true);
+      },
+    },
+    'view.toggleSidebar': {
+      active: isPrimarySidebarOpen,
+      run: () => setIsPrimarySidebarOpen((p) => !p),
+    },
+    'view.toggleLivePreview': {
+      active: showLivePreview,
+      run: () => setShowLivePreview((p) => !p),
+    },
+    'view.toggleView': {
+      disabled: !activeTab,
+      active: isViewToggled,
+      run: () => handleToggleViewInIDE(),
+    },
+    'view.toggleMinimap': {
+      active: showMinimap,
+      run: () => handleToggleMinimap(),
+    },
+    'view.toggleTheme': {
+      disabled: !onToggleTheme,
+      tooltipOverride: isDark ? 'Switch to Light Theme' : 'Switch to Dark Theme',
+      run: () => onToggleTheme?.(),
+    },
+
+    // --- Go ---
+    'go.goToLine': {
+      disabled: !isEditingCode,
+      run: () => handleGoToLine(),
+    },
+    'go.nextTab': {
+      disabled: tabs.length < 2,
+      run: () => handleNextTab(),
+    },
+    'go.prevTab': {
+      disabled: tabs.length < 2,
+      run: () => handlePrevTab(),
+    },
+    'go.moveLineUp': {
+      disabled: !isEditingCode,
+      run: () => handleMoveLineUp(),
+    },
+    'go.moveLineDown': {
+      disabled: !isEditingCode,
+      run: () => handleMoveLineDown(),
+    },
+    'go.copyLineUp': {
+      disabled: !isEditingCode,
+      run: () => {
+        editorRef.current?.focus();
+        editorRef.current?.getAction('editor.action.copyLinesUpAction')?.run();
+      },
+    },
+    'go.copyLineDown': {
+      disabled: !isEditingCode,
+      run: () => {
+        editorRef.current?.focus();
+        editorRef.current?.getAction('editor.action.copyLinesDownAction')?.run();
+      },
+    },
+
+    // --- Run ---
+    'run.runQuery': {
+      disabled: !activeTab,
+      run: () => runCurrentQuery(),
+    },
+    'run.validateTsx': {
+      disabled: activeTab?.type !== 'plugin',
+      run: () => {
+        if (activeTab?.type === 'plugin') {
+          const res = PluginEngine.compile(activeTab.content, activeTab.pluginId || 'test');
+          setCompileStatus({ valid: res.success, error: res.error });
+          if (res.success) {
+            gawContext?.toast?.success?.('TSX Syntax Valid: No compilation errors found.');
+          } else {
+            gawContext?.toast?.error?.('TSX Syntax Error: ' + (res.error || 'Unknown error'));
+          }
+        }
+      },
+    },
+    'run.clearResults': {
+      run: () => setQueryResults([]),
+    },
+
+    // --- Tools ---
+    'tools.aiSpecGenerator': {
+      run: () =>
+        openAndTogglePlugin(
+          'plugin_ai_spec_generator',
+          'AI Specification & Component Generator'
+        ),
+    },
+    'tools.databaseManagement': {
+      run: () => openAndTogglePlugin('plugin_database_management', 'Database Management'),
+    },
+    'tools.componentsManager': {
+      run: () => openAndTogglePlugin('plugin_manager', 'Components Manager'),
+    },
+    'tools.spreadsheetStudio': {
+      run: () => openAndTogglePlugin('plugin_spreadsheet_studio', 'Spreadsheet Studio'),
+    },
+    'tools.localStorage': {
+      run: () => openAndTogglePlugin('plugin_local_storage', 'Local Storage & Persistence'),
+    },
+    'tools.debugging': {
+      run: () => openAndTogglePlugin('plugin_debugging', 'Debugging & Diagnostics'),
+    },
+
+    // --- Help ---
+    'help.guide': {
+      run: () => openAndTogglePlugin('plugin_help', 'Help & System Guide'),
+    },
+    'help.about': {
+      run: () => setShowAboutModal(true),
+    },
+  };
+
+  // Keep latest runtime map accessible to eventBus action invocations
+  actionRuntimeMapRef.current = actionRuntimeMap;
+
+  // Standardized Gawkyy IDE menubar definitions backed by the shared action runtime map
   const menuDefinitions: Record<MenuKey, MenuItemDef[]> = {
     File: [
       {
@@ -3250,31 +3646,31 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             label: 'Component',
             mnemonic: 'C',
             shortcut: getMenuShortcut('file.new.component'),
-            action: () => handleOpenNewComponent(),
+            action: () => actionRuntimeMap['file.new.component'].run(),
           },
           {
             label: 'Query',
             mnemonic: 'Q',
             shortcut: getMenuShortcut('file.new.query'),
-            action: () => handleAddNewQuery(),
+            action: () => actionRuntimeMap['file.new.query'].run(),
           },
           {
             label: 'Table',
             mnemonic: 'T',
             shortcut: getMenuShortcut('file.new.table'),
-            action: () => handleAddNewTable(),
+            action: () => actionRuntimeMap['file.new.table'].run(),
           },
           {
             label: 'View',
             mnemonic: 'V',
             shortcut: getMenuShortcut('file.new.view'),
-            action: () => handleAddNewView(),
+            action: () => actionRuntimeMap['file.new.view'].run(),
           },
           {
             label: 'Report',
             mnemonic: 'R',
             shortcut: getMenuShortcut('file.new.report'),
-            action: () => handleAddNewReport(),
+            action: () => actionRuntimeMap['file.new.report'].run(),
           },
         ],
         divider: true,
@@ -3282,34 +3678,32 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       {
         label: 'New tab',
         shortcut: getMenuShortcut('file.newTab'),
-        action: () => addSqlTab(),
+        action: () => actionRuntimeMap['file.newTab'].run(),
       },
       {
         label: 'Close tab',
         shortcut: getMenuShortcut('file.closeTab'),
-        disabled: !activeTabId,
-        action: () => {
-          if (activeTabId) closeTab(activeTabId);
-        },
+        disabled: actionRuntimeMap['file.closeTab'].disabled,
+        action: () => actionRuntimeMap['file.closeTab'].run(),
       },
       {
         label: 'Close all tabs',
         shortcut: getMenuShortcut('file.closeAllTabs'),
-        disabled: tabs.length === 0,
-        action: () => closeAllTabs(),
+        disabled: actionRuntimeMap['file.closeAllTabs'].disabled,
+        action: () => actionRuntimeMap['file.closeAllTabs'].run(),
       },
       {
         label: 'Undo close tab',
         shortcut: getMenuShortcut('file.undoCloseTab'),
-        disabled: closedTabsCount === 0,
-        action: () => handleUndoCloseTab(),
+        disabled: actionRuntimeMap['file.undoCloseTab'].disabled,
+        action: () => actionRuntimeMap['file.undoCloseTab'].run(),
         divider: true,
       },
       {
         label: 'Open',
         mnemonic: 'O',
         shortcut: getMenuShortcut('file.open'),
-        action: () => openAndTogglePlugin('plugin_file_manager', 'File & Workspace Manager'),
+        action: () => actionRuntimeMap['file.open'].run(),
       },
       {
         label: 'Open Drive',
@@ -3319,25 +3713,25 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             label: 'pCloud',
             mnemonic: 'P',
             shortcut: getMenuShortcut('file.openDrive.pcloud'),
-            action: () => handleOpenDrive('pcloud'),
+            action: () => actionRuntimeMap['file.openDrive.pcloud'].run(),
           },
           {
             label: 'Google Drive',
             mnemonic: 'G',
             shortcut: getMenuShortcut('file.openDrive.gdrive'),
-            action: () => handleOpenDrive('gdrive'),
+            action: () => actionRuntimeMap['file.openDrive.gdrive'].run(),
           },
           {
             label: 'Dropbox',
             mnemonic: 'D',
             shortcut: getMenuShortcut('file.openDrive.dropbox'),
-            action: () => handleOpenDrive('dropbox'),
+            action: () => actionRuntimeMap['file.openDrive.dropbox'].run(),
           },
           {
             label: 'Local',
             mnemonic: 'L',
             shortcut: getMenuShortcut('file.openDrive.local'),
-            action: () => handleOpenDrive('local'),
+            action: () => actionRuntimeMap['file.openDrive.local'].run(),
           },
         ],
         divider: true,
@@ -3346,72 +3740,59 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         label: 'Save',
         mnemonic: 'S',
         shortcut: getMenuShortcut('file.save'),
-        disabled: !activeTab,
-        action: () => handleSaveActiveTabRef.current?.(),
+        disabled: actionRuntimeMap['file.save'].disabled,
+        action: () => actionRuntimeMap['file.save'].run(),
       },
       {
         label: 'Save As…',
         shortcut: getMenuShortcut('file.saveAs'),
-        disabled: !activeTab,
-        action: () => handleOpenSaveAsRef.current?.(),
+        disabled: actionRuntimeMap['file.saveAs'].disabled,
+        action: () => actionRuntimeMap['file.saveAs'].run(),
       },
       {
         label: 'Save All',
         mnemonic: 'A',
         shortcut: getMenuShortcut('file.saveAll'),
-        action: () => {
-          saveDirtyTabsRef.current?.();
-        },
+        action: () => actionRuntimeMap['file.saveAll'].run(),
+      },
+      {
+        label: 'Delete Active Item',
+        disabled: actionRuntimeMap['file.deleteActive'].disabled,
+        action: () => actionRuntimeMap['file.deleteActive'].run(),
         divider: true,
       },
       {
         label: 'Switch to App Mode',
         shortcut: getMenuShortcut('ide.toggleMode'),
-        action: () => handleSwitchToAppMode(),
+        action: () => actionRuntimeMap['file.switchToAppMode'].run(),
       },
     ],
     Edit: [
       {
         label: 'Undo',
         shortcut: getMenuShortcut('edit.undo'),
-        action: () => handleUndo(),
+        action: () => actionRuntimeMap['edit.undo'].run(),
       },
       {
         label: 'Redo',
         shortcut: getMenuShortcut('edit.redo'),
-        action: () => {
-          editorRef.current?.trigger('menu', 'redo', null);
-          editorRef.current?.focus();
-        },
+        action: () => actionRuntimeMap['edit.redo'].run(),
         divider: true,
       },
       {
         label: 'Cut',
         shortcut: getMenuShortcut('edit.cut'),
-        action: () => {
-          editorRef.current?.focus();
-          document.execCommand('cut');
-        },
+        action: () => actionRuntimeMap['edit.cut'].run(),
       },
       {
         label: 'Copy',
         shortcut: getMenuShortcut('edit.copy'),
-        action: () => {
-          editorRef.current?.focus();
-          document.execCommand('copy');
-        },
+        action: () => actionRuntimeMap['edit.copy'].run(),
       },
       {
         label: 'Paste',
         shortcut: getMenuShortcut('edit.paste'),
-        action: () => {
-          navigator.clipboard?.readText?.().then((text) => {
-            if (text && editorRef.current) {
-              editorRef.current.trigger('menu', 'type', { text });
-              editorRef.current.focus();
-            }
-          });
-        },
+        action: () => actionRuntimeMap['edit.paste'].run(),
         divider: true,
       },
       {
@@ -3422,43 +3803,29 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             label: 'Select All',
             mnemonic: 'A',
             shortcut: getMenuShortcut('edit.selectAll'),
-            disabled: !isEditingCode,
-            action: () => {
-              if (editorRef.current) {
-                const model = editorRef.current.getModel();
-                if (model) {
-                  editorRef.current.setSelection(model.getFullModelRange());
-                  editorRef.current.focus();
-                }
-              }
-            },
+            disabled: actionRuntimeMap['edit.select.all'].disabled,
+            action: () => actionRuntimeMap['edit.select.all'].run(),
           },
           {
             label: 'Invert Selection',
             mnemonic: 'I',
             shortcut: getMenuShortcut('edit.invertSelection'),
-            disabled: !isEditingCode,
-            action: () => handleInvertSelection(),
+            disabled: actionRuntimeMap['edit.select.invert'].disabled,
+            action: () => actionRuntimeMap['edit.select.invert'].run(),
           },
           {
             label: 'Expand Selection',
             mnemonic: 'E',
             shortcut: 'Shift+Alt+Right',
-            disabled: !isEditingCode,
-            action: () => {
-              editorRef.current?.focus();
-              editorRef.current?.getAction('editor.action.smartSelect.expand')?.run();
-            },
+            disabled: actionRuntimeMap['edit.select.expand'].disabled,
+            action: () => actionRuntimeMap['edit.select.expand'].run(),
           },
           {
             label: 'Shrink Selection',
             mnemonic: 'S',
             shortcut: 'Shift+Alt+Left',
-            disabled: !isEditingCode,
-            action: () => {
-              editorRef.current?.focus();
-              editorRef.current?.getAction('editor.action.smartSelect.shrink')?.run();
-            },
+            disabled: actionRuntimeMap['edit.select.shrink'].disabled,
+            action: () => actionRuntimeMap['edit.select.shrink'].run(),
           },
         ],
         divider: true,
@@ -3466,40 +3833,34 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       {
         label: 'Find in File',
         shortcut: 'Ctrl+F',
-        action: () => {
-          editorRef.current?.getAction('actions.find')?.run();
-          editorRef.current?.focus();
-        },
+        disabled: actionRuntimeMap['edit.find'].disabled,
+        action: () => actionRuntimeMap['edit.find'].run(),
       },
       {
         label: 'Replace in File',
         shortcut: 'Ctrl+H',
-        action: () => {
-          editorRef.current?.getAction('editor.action.startFindReplaceAction')?.run();
-          editorRef.current?.focus();
-        },
+        disabled: actionRuntimeMap['edit.replace'].disabled,
+        action: () => actionRuntimeMap['edit.replace'].run(),
         divider: true,
       },
       {
         label: 'Toggle Line Comment',
         shortcut: getMenuShortcut('ide.toggleComment'),
-        disabled: !isEditingCode,
-        action: () => {
-          editorRef.current?.focus();
-          handleToggleCommentsRef.current?.();
-        },
+        disabled: actionRuntimeMap['edit.toggleComment'].disabled,
+        action: () => actionRuntimeMap['edit.toggleComment'].run(),
       },
       {
         label: 'Format Document (Prettier)',
         shortcut: getMenuShortcut('ide.formatDocument'),
-        action: () => handleFormatDocument(),
+        disabled: actionRuntimeMap['edit.formatDocument'].disabled,
+        action: () => actionRuntimeMap['edit.formatDocument'].run(),
         divider: true,
       },
       {
         label: 'Preferences',
         mnemonic: 'P',
         shortcut: getMenuShortcut('edit.preferences'),
-        action: () => openAndTogglePlugin('plugin_settings', 'Settings & Workspace Preferences'),
+        action: () => actionRuntimeMap['edit.preferences'].run(),
       },
     ],
     Bridge: [
@@ -3507,42 +3868,23 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         label: 'Show Interactions Log',
         mnemonic: 'I',
         shortcut: getMenuShortcut('bridge.interactionsLog'),
-        action: () => setShowBridgeLogModal(true),
+        action: () => actionRuntimeMap['bridge.interactionsLog'].run(),
         divider: true,
       },
       {
         label: 'Open Clockie H2 Drives',
         mnemonic: 'O',
-        action: () => openAndTogglePlugin('plugin_clockie_h2', 'Clockie H2 Drives'),
+        action: () => actionRuntimeMap['bridge.openDrives'].run(),
       },
       {
         label: 'Reconnect Bridge',
         mnemonic: 'R',
-        action: () => {
-          h2BridgeEngine
-            .reconnect()
-            .then((ok) => {
-              if (ok) {
-                gawContext?.toast?.success?.('Connected to Clockie H2 Bridge v1.6.');
-              } else {
-                gawContext?.toast?.warning?.(
-                  h2BridgeEngine.getState().error || 'Clockie H2 extension did not respond.'
-                );
-              }
-            })
-            .catch((err: any) => {
-              gawContext?.toast?.error?.(`Bridge reconnect failed: ${err?.message || String(err)}`);
-            });
-        },
+        action: () => actionRuntimeMap['bridge.reconnect'].run(),
       },
       {
         label: 'Disconnect Bridge',
         mnemonic: 'D',
-        action: () => {
-          h2BridgeEngine.disconnect().then(() => {
-            gawContext?.toast?.info?.('Disconnected from Clockie H2 Bridge.');
-          });
-        },
+        action: () => actionRuntimeMap['bridge.disconnect'].run(),
       },
     ],
     View: [
@@ -3550,9 +3892,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         label: 'Refresh',
         mnemonic: 'R',
         shortcut: getMenuShortcut('view.refresh'),
-        action: () => {
-          void handleRefreshView();
-        },
+        action: () => actionRuntimeMap['view.refresh'].run(),
       },
       {
         label: 'Shortcuts',
@@ -3561,13 +3901,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             label: 'System shortcuts',
             mnemonic: 'S',
             shortcut: getMenuShortcut('view.shortcuts.system'),
-            action: () => handleOpenShortcutsComponent('system'),
+            action: () => actionRuntimeMap['view.shortcuts.system'].run(),
           },
           {
             label: 'Custom shortcuts',
             mnemonic: 'C',
             shortcut: getMenuShortcut('view.shortcuts.custom'),
-            action: () => handleOpenShortcutsComponent('custom'),
+            action: () => actionRuntimeMap['view.shortcuts.custom'].run(),
           },
         ],
         divider: true,
@@ -3575,58 +3915,51 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       {
         label: 'Command Palette...',
         shortcut: getMenuShortcut('ide.commandPalette'),
-        action: () => setShowCommandPalette(true),
+        action: () => actionRuntimeMap['view.commandPalette'].run(),
         divider: true,
       },
       {
         label: 'Explorer',
         mnemonic: 'E',
-        action: () => {
-          setActiveActivity('explorer');
-          setIsPrimarySidebarOpen(true);
-        },
+        action: () => actionRuntimeMap['view.explorer'].run(),
       },
       {
         label: 'Search in Files',
-        action: () => {
-          setActiveActivity('search');
-          setIsPrimarySidebarOpen(true);
-        },
+        action: () => actionRuntimeMap['view.search'].run(),
       },
       {
         label: 'Extensions / Components',
-        action: () => {
-          setActiveActivity('extensions');
-          setIsPrimarySidebarOpen(true);
-        },
+        action: () => actionRuntimeMap['view.extensions'].run(),
         divider: true,
       },
       {
         label: 'Toggle Primary Side Bar',
         shortcut: getMenuShortcut('ide.toggleSidebar'),
-        action: () => setIsPrimarySidebarOpen((p) => !p),
+        action: () => actionRuntimeMap['view.toggleSidebar'].run(),
       },
       {
         label: 'Toggle Live TSX Preview',
         mnemonic: 'P',
         shortcut: getMenuShortcut('view.toggleLivePreview'),
-        action: () => setShowLivePreview((p) => !p),
+        action: () => actionRuntimeMap['view.toggleLivePreview'].run(),
       },
       {
         label: 'Toggle View (Code <-> Preview/Data/Report)',
         shortcut: getMenuShortcut('ide.toggleView'),
-        action: () => handleToggleViewInIDE(),
+        disabled: actionRuntimeMap['view.toggleView'].disabled,
+        action: () => actionRuntimeMap['view.toggleView'].run(),
       },
       {
         label: 'Toggle Minimap',
         mnemonic: 'M',
         shortcut: getMenuShortcut('view.toggleMinimap'),
-        action: () => handleToggleMinimap(),
+        action: () => actionRuntimeMap['view.toggleMinimap'].run(),
         divider: true,
       },
       {
         label: `Color Theme: ${isDark ? 'Switch to Light' : 'Switch to Dark'}`,
-        action: () => onToggleTheme?.(),
+        disabled: actionRuntimeMap['view.toggleTheme'].disabled,
+        action: () => actionRuntimeMap['view.toggleTheme'].run(),
       },
     ],
     Go: [
@@ -3634,57 +3967,51 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         label: 'Go to Line / Column...',
         mnemonic: 'G',
         shortcut: 'Ctrl+G',
-        disabled: !isEditingCode,
-        action: () => handleGoToLine(),
+        disabled: actionRuntimeMap['go.goToLine'].disabled,
+        action: () => actionRuntimeMap['go.goToLine'].run(),
         divider: true,
       },
       {
         label: 'Next Tab',
         mnemonic: 'N',
         shortcut: getMenuShortcut('go.nextTab'),
-        disabled: tabs.length < 2,
-        action: () => handleNextTab(),
+        disabled: actionRuntimeMap['go.nextTab'].disabled,
+        action: () => actionRuntimeMap['go.nextTab'].run(),
       },
       {
         label: 'Previous Tab',
         mnemonic: 'P',
         shortcut: getMenuShortcut('go.prevTab'),
-        disabled: tabs.length < 2,
-        action: () => handlePrevTab(),
+        disabled: actionRuntimeMap['go.prevTab'].disabled,
+        action: () => actionRuntimeMap['go.prevTab'].run(),
         divider: true,
       },
       {
         label: 'Move Line Up',
         mnemonic: 'U',
         shortcut: getMenuShortcut('go.moveLineUp'),
-        disabled: !isEditingCode,
-        action: () => handleMoveLineUp(),
+        disabled: actionRuntimeMap['go.moveLineUp'].disabled,
+        action: () => actionRuntimeMap['go.moveLineUp'].run(),
       },
       {
         label: 'Move Line Down',
         mnemonic: 'D',
         shortcut: getMenuShortcut('go.moveLineDown'),
-        disabled: !isEditingCode,
-        action: () => handleMoveLineDown(),
+        disabled: actionRuntimeMap['go.moveLineDown'].disabled,
+        action: () => actionRuntimeMap['go.moveLineDown'].run(),
         divider: true,
       },
       {
         label: 'Copy Line Up',
         shortcut: 'Shift+Alt+Up',
-        disabled: !isEditingCode,
-        action: () => {
-          editorRef.current?.focus();
-          editorRef.current?.getAction('editor.action.copyLinesUpAction')?.run();
-        },
+        disabled: actionRuntimeMap['go.copyLineUp'].disabled,
+        action: () => actionRuntimeMap['go.copyLineUp'].run(),
       },
       {
         label: 'Copy Line Down',
         shortcut: 'Shift+Alt+Down',
-        disabled: !isEditingCode,
-        action: () => {
-          editorRef.current?.focus();
-          editorRef.current?.getAction('editor.action.copyLinesDownAction')?.run();
-        },
+        disabled: actionRuntimeMap['go.copyLineDown'].disabled,
+        action: () => actionRuntimeMap['go.copyLineDown'].run(),
       },
     ],
     Run: [
@@ -3692,79 +4019,67 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         label: 'Run Current Query / Document',
         mnemonic: 'R',
         shortcut: getMenuShortcut('ide.runQuery'),
-        action: () => runCurrentQuery(),
+        disabled: actionRuntimeMap['run.runQuery'].disabled,
+        action: () => actionRuntimeMap['run.runQuery'].run(),
       },
       {
         label: 'Validate TSX Component Syntax',
         mnemonic: 'V',
-        action: () => {
-          if (activeTab?.type === 'plugin') {
-            const res = PluginEngine.compile(activeTab.content, activeTab.pluginId || 'test');
-            setCompileStatus({ valid: res.success, error: res.error });
-            if (res.success) {
-              gawContext?.toast?.success?.('TSX Syntax Valid: No compilation errors found.');
-            } else {
-              gawContext?.toast?.error?.('TSX Syntax Error: ' + (res.error || 'Unknown error'));
-            }
-          }
-        },
+        disabled: actionRuntimeMap['run.validateTsx'].disabled,
+        action: () => actionRuntimeMap['run.validateTsx'].run(),
         divider: true,
       },
       {
         label: 'Clear Results',
         mnemonic: 'C',
-        action: () => setQueryResults([]),
+        action: () => actionRuntimeMap['run.clearResults'].run(),
       },
     ],
     Tools: [
       {
         label: 'AI Specification Generator...',
         mnemonic: 'A',
-        action: () =>
-          openAndTogglePlugin(
-            'plugin_ai_spec_generator',
-            'AI Specification & Component Generator'
-          ),
+        action: () => actionRuntimeMap['tools.aiSpecGenerator'].run(),
         divider: true,
       },
       {
         label: 'Database Management',
         mnemonic: 'D',
-        action: () => openAndTogglePlugin('plugin_database_management', 'Database Management'),
+        action: () => actionRuntimeMap['tools.databaseManagement'].run(),
       },
       {
         label: 'Components Manager',
         mnemonic: 'C',
-        action: () => openAndTogglePlugin('plugin_manager', 'Components Manager'),
+        action: () => actionRuntimeMap['tools.componentsManager'].run(),
       },
       {
         label: 'Spreadsheet Studio',
         mnemonic: 'S',
-        action: () => openAndTogglePlugin('plugin_spreadsheet_studio', 'Spreadsheet Studio'),
+        action: () => actionRuntimeMap['tools.spreadsheetStudio'].run(),
       },
       {
         label: 'Local Storage & Persistence',
         mnemonic: 'L',
-        action: () => openAndTogglePlugin('plugin_local_storage', 'Local Storage & Persistence'),
+        action: () => actionRuntimeMap['tools.localStorage'].run(),
       },
       {
         label: 'Startup Debugging & Benchmarks',
         mnemonic: 'B',
-        action: () => openAndTogglePlugin('plugin_debugging', 'Debugging & Diagnostics'),
+        action: () => actionRuntimeMap['tools.debugging'].run(),
       },
     ],
     Help: [
       {
         label: 'Help & System Guide',
         mnemonic: 'H',
-        action: () => openAndTogglePlugin('plugin_help', 'Help & System Guide'),
+        action: () => actionRuntimeMap['help.guide'].run(),
         divider: true,
       },
       {
         label: 'About',
         mnemonic: 'A',
         shortcut: getMenuShortcut('help.about'),
-        action: () => setShowAboutModal(true),
+        action: () => actionRuntimeMap['help.about'].run(),
       },
     ],
   };
@@ -4013,7 +4328,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             </kbd>
           </div>
 
-          {/* Right Layout Controls */}
+          {/* Right Mode Switcher (Quick action icons now live on the configurable toolbar below) */}
           <div className="flex items-center gap-1.5">
             {onToggleMode && (
               <div
@@ -4057,63 +4372,17 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                 </button>
               </div>
             )}
-
-            <button
-              type="button"
-              onClick={() =>
-                openAndTogglePlugin(
-                  'plugin_ai_spec_generator',
-                  'AI Specification & Component Generator'
-                )
-              }
-              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition cursor-pointer ${
-                isDark
-                  ? 'hover:bg-[#3c3c3c] text-sky-300'
-                  : 'hover:bg-slate-200 text-blue-700'
-              }`}
-              title="Open AI Specification & Component Prompt Exporter"
-            >
-              <Sparkles className="w-3 h-3 text-sky-400" />
-              <span>AI Spec</span>
-            </button>
-
-            {onToggleTheme && (
-              <button
-                onClick={onToggleTheme}
-                className={`p-1.5 rounded transition cursor-pointer ${
-                  isDark ? 'text-sky-300 hover:bg-[#3c3c3c]' : 'text-slate-700 hover:bg-slate-200'
-                }`}
-                title={isDark ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
-              >
-                {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              </button>
-            )}
-
-            <button
-              onClick={handleFormatDocument}
-              disabled={isFormatting}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] transition cursor-pointer ${
-                isDark
-                  ? 'hover:bg-[#3c3c3c] text-sky-300'
-                  : 'hover:bg-slate-200 text-blue-700'
-              }`}
-              title="Format Document with Prettier (Shift+Alt+F)"
-            >
-              <Sparkles className="w-3 h-3 text-sky-400" />
-              <span>Prettier</span>
-            </button>
-
-            <button
-              onClick={() => setIsPrimarySidebarOpen(!isPrimarySidebarOpen)}
-              className={`p-1.5 rounded transition cursor-pointer ${
-                isDark ? 'hover:bg-[#3c3c3c] text-slate-300' : 'hover:bg-slate-200 text-slate-700'
-              }`}
-              title="Toggle Primary Side Bar (Ctrl+B)"
-            >
-              <Files className="w-3.5 h-3.5" />
-            </button>
           </div>
         </div>
+
+      {/* 1b. CONFIGURABLE MULTI-ROW IDE TOOLBAR STRIP */}
+      <IDEToolbar
+        config={toolbarsConfig}
+        isDark={isDark}
+        runtimeMap={actionRuntimeMap}
+        getShortcutLabel={getToolbarShortcutLabel}
+        onOpenToolbarSettings={() => actionRuntimeMap['edit.preferences'].run()}
+      />
 
       {/* 2. HORIZONTAL BODY (Activity Bar + Primary Side Bar + Monaco Canvas) */}
       <div className="flex-1 flex overflow-hidden min-h-0">
@@ -5217,80 +5486,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
               isDark ? 'bg-[#252526] border-[#1e1e1e]' : 'bg-[#f3f3f3] border-[#e5e5e5]'
             }`}
           >
-              {/* Quick Action Toolbar to the left of the first tab: Save, Run, Delete */}
-              <div className={`flex items-center gap-0.5 px-2 py-1 flex-shrink-0 border-r ${
-                isDark ? 'border-[#333333]' : 'border-[#d0d0d0]'
-              }`}>
-                <button
-                  type="button"
-                  onClick={() => handleSaveActiveTabRef.current?.()}
-                  title="Save (Ctrl+S)"
-                  className={`p-1.5 rounded transition flex items-center justify-center ${
-                    isDark
-                      ? 'hover:bg-slate-700 text-slate-300 hover:text-white'
-                      : 'hover:bg-slate-200 text-slate-700 hover:text-black'
-                  }`}
-                >
-                  <Save className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleOpenSaveAsRef.current?.()}
-                  title="Save As... (Ctrl+Shift+S)"
-                  className={`p-1.5 rounded transition flex items-center justify-center ${
-                    isDark
-                      ? 'hover:bg-slate-700 text-slate-300 hover:text-white'
-                      : 'hover:bg-slate-200 text-slate-700 hover:text-black'
-                  }`}
-                >
-                  <SaveAsIcon className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleToggleViewInIDERef.current?.();
-                  }}
-                  title={
-                    (() => {
-                      const tableName = (activeTab?.tableName || activeTab?.title || '').replace(/\.sql$/i, '');
-                      const schemaObj = engine.getSchema().find((t) => t.name.toLowerCase() === tableName.toLowerCase());
-                      if (schemaObj?.type === 'view') return 'Run view (Ctrl+Shift+K)';
-                      if (activeTab?.type === 'table') return 'Run table (Ctrl+Shift+K)';
-                      return 'Run query (Ctrl+Shift+K)';
-                    })()
-                  }
-                  className="p-1.5 rounded transition flex items-center justify-center text-emerald-500 hover:text-emerald-400 hover:bg-emerald-950/40 cursor-pointer"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteActiveItemRef.current?.()}
-                  title={
-                    activeTab?.type === 'table'
-                      ? 'Delete table (Loads drop template in editor)'
-                      : 'Delete query or object'
-                  }
-                  className="p-1.5 rounded transition flex items-center justify-center text-rose-400 hover:text-rose-300 hover:bg-rose-950/40"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleToggleViewInIDERef.current?.()}
-                  title="Toggle View (ctrl+shift+K)"
-                  className={`p-1.5 rounded transition flex items-center justify-center ${
-                    isViewToggled
-                      ? 'bg-blue-600 text-white hover:bg-blue-500 shadow-xs'
-                      : isDark
-                      ? 'text-blue-400 hover:text-blue-300 hover:bg-blue-950/40'
-                      : 'text-blue-600 hover:text-blue-700 hover:bg-blue-50'
-                  }`}
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
               {tabs.map((tab) => {
                 const isActive = tab.id === activeTabId;
                 const displayTitle = (tab.type === 'table' || tab.type === 'query' || tab.type === 'sql')
@@ -6042,7 +6237,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.34 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.35 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)
