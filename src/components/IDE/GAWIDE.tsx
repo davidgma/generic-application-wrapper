@@ -4649,7 +4649,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         {expandedFolders.plugins ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                        <Folder className="w-3.5 h-3.5 text-blue-500" />
+                        <Folder className="w-3.5 h-3.5" />
                         <span>components ({allPlugins.length})</span>
                       </div>
                       <div className="flex items-center gap-1">
@@ -4826,7 +4826,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         {expandedFolders.tables ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                        <Folder className="w-3.5 h-3.5 text-amber-500" />
+                        <Folder className="w-3.5 h-3.5" />
                         <span>tables ({allTables.length})</span>
                       </div>
                       <button
@@ -5116,7 +5116,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         {expandedFolders.views ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                        <Folder className="w-3.5 h-3.5 text-emerald-500" />
+                        <Folder className="w-3.5 h-3.5" />
                         <span>views ({allViews.length})</span>
                       </div>
                       <button
@@ -5388,7 +5388,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         {expandedFolders.queries ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                        <Folder className="w-3.5 h-3.5 text-cyan-500" />
+                        <Folder className="w-3.5 h-3.5" />
                         <span>queries ({allQueries.length})</span>
                       </div>
                       <button
@@ -5447,12 +5447,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     <div
                       onClick={() => toggleFolder('reports')}
                       className={`flex items-center justify-between px-2 py-1 font-bold cursor-pointer rounded transition group ${
-                        isDark ? 'text-emerald-300 hover:text-white hover:bg-[#2a2d2e]' : 'text-emerald-600 font-extrabold hover:text-emerald-800 hover:bg-emerald-50'
+                        isDark ? 'text-slate-300 hover:text-white hover:bg-[#2a2d2e]' : 'text-slate-950 font-extrabold hover:text-black hover:bg-slate-100'
                       }`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         {expandedFolders.reports ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                        <Folder className={`w-3.5 h-3.5 ${isDark ? 'text-emerald-400' : 'text-emerald-500'}`} />
+                        <Folder className="w-3.5 h-3.5" />
                         <span>reports ({allReports.length})</span>
                       </div>
                       <div className="flex items-center gap-1">
@@ -5463,7 +5463,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                             handleAddNewReport();
                           }}
                           className={`p-0.5 rounded transition cursor-pointer ${
-                            isDark ? 'hover:bg-slate-700 text-emerald-400 hover:text-white' : 'hover:bg-emerald-100 text-emerald-600 hover:text-black'
+                            isDark ? 'hover:bg-slate-700 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-600 hover:text-black'
                           }`}
                           title="New Report (.json) (Alt+N R)"
                         >
@@ -6526,7 +6526,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.42 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.43 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)
