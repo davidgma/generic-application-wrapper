@@ -1139,8 +1139,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       type: 'plugin' | 'table' | 'query' | 'report' | 'types' | 'json',
       id?: string,
       name?: string,
-      baseDarkColor = 'text-sky-300',
-      baseLightColor = 'text-sky-600'
+      baseDarkColor = 'text-[#569cd6]',
+      baseLightColor = 'text-[#0000ff]'
     ) => {
       const active = isItemActive(type, id, name);
       if (active) {
@@ -4671,22 +4671,22 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
                     {expandedFolders.plugins && (
                       <div className="pl-4 space-y-1.5 mt-0.5">
-                        {/* Subfolder: System Components */}
+                        {/* Subfolder: System Components (styled with Monaco TS keyword blue: #569CD6 dark / #0000FF light) */}
                         <div>
                           <div
                             onClick={() => toggleFolder('pluginsSystem')}
                             className={`flex items-center justify-between px-2 py-0.5 text-[11px] font-semibold cursor-pointer rounded transition ${
-                              isDark ? 'text-sky-300 hover:text-sky-200' : 'text-sky-500 hover:text-sky-600'
+                              isDark ? 'text-[#569cd6] hover:text-[#7ab6e8]' : 'text-[#0000ff] hover:text-[#0000cc]'
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
                               {expandedFolders.pluginsSystem ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                              <Folder className={`w-3 h-3 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
+                              <Folder className={`w-3 h-3 ${isDark ? 'text-[#569cd6]' : 'text-[#0000ff]'}`} />
                               <span>System ({systemPlugins.length})</span>
                             </div>
                           </div>
                           {expandedFolders.pluginsSystem && (
-                            <div className="pl-4 space-y-0.5 mt-0.5 border-l ml-2 border-sky-500/20">
+                            <div className={`pl-4 space-y-0.5 mt-0.5 border-l ml-2 ${isDark ? 'border-[#569cd6]/25' : 'border-[#0000ff]/20'}`}>
                               {systemPlugins.map((p) => (
                                 <div
                                   key={p.id}
@@ -4700,15 +4700,15 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                     'plugin',
                                     p.id,
                                     p.name,
-                                    'text-sky-300',
-                                    'text-sky-600'
+                                    'text-[#569cd6]',
+                                    'text-[#0000ff]'
                                   )}`}
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0 truncate">
                                     {defaultCodeView ? (
-                                      <FileCode className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
+                                      <FileCode className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-[#569cd6]' : 'text-[#0000ff]'}`} />
                                     ) : (
-                                      <Play className={`w-3 h-3 flex-shrink-0 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
+                                      <Play className={`w-3 h-3 flex-shrink-0 ${isDark ? 'text-[#569cd6]' : 'text-[#0000ff]'}`} />
                                     )}
                                     <span className="truncate">{p.name}</span>
                                   </div>
@@ -4975,18 +4975,18 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                           )}
                         </div>
 
-                        {/* Subfolder: System Tables */}
+                        {/* Subfolder: System Tables (styled with Monaco TS keyword blue: #569CD6 dark / #0000FF light) */}
                         {systemTables.length > 0 && (
                           <div>
                             <div
                               onClick={() => toggleFolder('tablesSystem')}
                               className={`flex items-center justify-between px-2 py-0.5 text-[11px] font-semibold cursor-pointer rounded transition ${
-                                isDark ? 'text-sky-300 hover:text-sky-200' : 'text-sky-500 hover:text-sky-600'
+                                isDark ? 'text-[#569cd6] hover:text-[#7ab6e8]' : 'text-[#0000ff] hover:text-[#0000cc]'
                               }`}
                             >
                               <div className="flex items-center gap-1.5 min-w-0">
                                 {expandedFolders.tablesSystem ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                                <Folder className={`w-3 h-3 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
+                                <Folder className={`w-3 h-3 ${isDark ? 'text-[#569cd6]' : 'text-[#0000ff]'}`} />
                                 <span>System ({systemTables.length})</span>
                               </div>
                               <button
@@ -4996,7 +4996,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                   handleAddNewTable();
                                 }}
                                 className={`p-0.5 rounded transition ${
-                                  isDark ? 'hover:bg-slate-700 text-sky-400 hover:text-white' : 'hover:bg-slate-200 text-sky-600 hover:text-black'
+                                  isDark ? 'hover:bg-slate-700 text-[#569cd6] hover:text-white' : 'hover:bg-slate-200 text-[#0000ff] hover:text-black'
                                 }`}
                                 title="Add New System Table (Creates pro-forma CREATE TABLE query)"
                               >
@@ -5004,7 +5004,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                               </button>
                             </div>
                             {expandedFolders.tablesSystem && (
-                              <div className="pl-4 space-y-0.5 mt-0.5 border-l ml-2 border-sky-500/20">
+                              <div className={`pl-4 space-y-0.5 mt-0.5 border-l ml-2 ${isDark ? 'border-[#569cd6]/25' : 'border-[#0000ff]/20'}`}>
                                 {systemTables.map((t) => {
                                   const isExpanded = !!expandedFolders[`table_${t.name}`];
                                   const cols = getTableColumns(t);
@@ -5015,8 +5015,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                           'table',
                                           undefined,
                                           t.name,
-                                          'text-sky-300',
-                                          'text-sky-600'
+                                          'text-[#569cd6]',
+                                          'text-[#0000ff]'
                                         )}`}
                                         title={`System Table: ${t.name} (Click name to view DDL, click arrow to view columns)`}
                                       >
@@ -5031,13 +5031,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                               toggleFolder(`table_${t.name}`);
                                             }}
                                             className={`p-0.5 -ml-0.5 rounded transition hover:bg-black/20 flex-shrink-0 ${
-                                              isDark ? 'text-sky-400 hover:text-white' : 'text-sky-600 hover:text-black'
+                                              isDark ? 'text-[#569cd6] hover:text-white' : 'text-[#0000ff] hover:text-black'
                                             }`}
                                             title={isExpanded ? `Collapse ${t.name} columns` : `Expand ${t.name} columns`}
                                           >
                                             {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                                           </button>
-                                          <TableIcon className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
+                                          <TableIcon className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-[#569cd6]' : 'text-[#0000ff]'}`} />
                                           <span className="truncate">{t.name}</span>
                                         </div>
                                         <span
@@ -5046,7 +5046,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                             toggleFolder(`table_${t.name}`);
                                           }}
                                           className={`text-[10px] font-mono px-1 rounded opacity-75 hover:opacity-100 flex-shrink-0 ${
-                                            isDark ? 'text-sky-400/80 hover:bg-slate-700/50' : 'text-sky-700/80 hover:bg-sky-100'
+                                            isDark ? 'text-[#569cd6]/85 hover:bg-slate-700/50' : 'text-[#0000ff]/80 hover:bg-blue-50'
                                           }`}
                                           title={`${cols.length} columns (Click to toggle)`}
                                         >
@@ -5056,7 +5056,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
                                       {/* Expanded Field Names and Types */}
                                       {isExpanded && (
-                                        <div className="pl-3.5 space-y-0.5 mt-0.5 border-l ml-3 border-sky-500/20">
+                                        <div className={`pl-3.5 space-y-0.5 mt-0.5 border-l ml-3 ${isDark ? 'border-[#569cd6]/25' : 'border-[#0000ff]/20'}`}>
                                           {cols.length === 0 ? (
                                             <div className="px-2 py-0.5 text-[10px] text-slate-500 italic">No columns found</div>
                                           ) : (
@@ -5066,7 +5066,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                                 className={`flex items-center justify-between gap-1.5 px-2 py-0.5 rounded text-[11px] select-text transition ${
                                                   isDark
                                                     ? 'hover:bg-slate-800/60 text-slate-300'
-                                                    : 'hover:bg-sky-50/70 text-slate-700'
+                                                    : 'hover:bg-blue-50/70 text-slate-700'
                                                 }`}
                                                 title={`Field: ${col.name}\nType: ${col.type || 'TEXT'}${col.pk ? ' (Primary Key)' : ''}${col.notnull ? ' (NOT NULL)' : ''}`}
                                               >
@@ -5256,18 +5256,18 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                           )}
                         </div>
 
-                        {/* Subfolder: System Views */}
+                        {/* Subfolder: System Views (styled with Monaco TS keyword blue: #569CD6 dark / #0000FF light) */}
                         {systemViews.length > 0 && (
                           <div>
                             <div
                               onClick={() => toggleFolder('viewsSystem')}
                               className={`flex items-center justify-between px-2 py-0.5 text-[11px] font-semibold cursor-pointer rounded transition ${
-                                isDark ? 'text-sky-300 hover:text-sky-200' : 'text-sky-500 hover:text-sky-600'
+                                isDark ? 'text-[#569cd6] hover:text-[#7ab6e8]' : 'text-[#0000ff] hover:text-[#0000cc]'
                               }`}
                             >
                               <div className="flex items-center gap-1.5 min-w-0">
                                 {expandedFolders.viewsSystem ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                                <Folder className={`w-3 h-3 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
+                                <Folder className={`w-3 h-3 ${isDark ? 'text-[#569cd6]' : 'text-[#0000ff]'}`} />
                                 <span>System ({systemViews.length})</span>
                               </div>
                               <button
@@ -5277,7 +5277,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                   handleAddNewView();
                                 }}
                                 className={`p-0.5 rounded transition ${
-                                  isDark ? 'hover:bg-slate-700 text-sky-400 hover:text-white' : 'hover:bg-slate-200 text-sky-600 hover:text-black'
+                                  isDark ? 'hover:bg-slate-700 text-[#569cd6] hover:text-white' : 'hover:bg-slate-200 text-[#0000ff] hover:text-black'
                                 }`}
                                 title="Add New System View (Creates pro-forma CREATE VIEW query)"
                               >
@@ -5285,7 +5285,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                               </button>
                             </div>
                             {expandedFolders.viewsSystem && (
-                              <div className="pl-4 space-y-0.5 mt-0.5 border-l ml-2 border-sky-500/20">
+                              <div className={`pl-4 space-y-0.5 mt-0.5 border-l ml-2 ${isDark ? 'border-[#569cd6]/25' : 'border-[#0000ff]/20'}`}>
                                 {systemViews.map((v) => {
                                   const isExpanded = !!expandedFolders[`view_${v.name}`];
                                   const cols = getTableColumns(v);
@@ -5296,8 +5296,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                           'table',
                                           undefined,
                                           v.name,
-                                          'text-sky-300',
-                                          'text-sky-600'
+                                          'text-[#569cd6]',
+                                          'text-[#0000ff]'
                                         )}`}
                                         title={`System View: ${v.name} (Click name to view DDL, click arrow to view columns)`}
                                       >
@@ -5312,13 +5312,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                               toggleFolder(`view_${v.name}`);
                                             }}
                                             className={`p-0.5 -ml-0.5 rounded transition hover:bg-black/20 flex-shrink-0 ${
-                                              isDark ? 'text-sky-400 hover:text-white' : 'text-sky-600 hover:text-black'
+                                              isDark ? 'text-[#569cd6] hover:text-white' : 'text-[#0000ff] hover:text-black'
                                             }`}
                                             title={isExpanded ? `Collapse ${v.name} columns` : `Expand ${v.name} columns`}
                                           >
                                             {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                                           </button>
-                                          <Eye className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-sky-400' : 'text-sky-500'}`} />
+                                          <Eye className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-[#569cd6]' : 'text-[#0000ff]'}`} />
                                           <span className="truncate">{v.name}</span>
                                         </div>
                                         <span
@@ -5327,7 +5327,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                             toggleFolder(`view_${v.name}`);
                                           }}
                                           className={`text-[10px] font-mono px-1 rounded opacity-75 hover:opacity-100 flex-shrink-0 ${
-                                            isDark ? 'text-sky-400/80 hover:bg-slate-700/50' : 'text-sky-700/80 hover:bg-sky-100'
+                                            isDark ? 'text-[#569cd6]/85 hover:bg-slate-700/50' : 'text-[#0000ff]/80 hover:bg-blue-50'
                                           }`}
                                           title={`${cols.length} columns (Click to toggle)`}
                                         >
@@ -5337,7 +5337,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
                                       {/* Expanded Field Names and Types */}
                                       {isExpanded && (
-                                        <div className="pl-3.5 space-y-0.5 mt-0.5 border-l ml-3 border-sky-500/20">
+                                        <div className={`pl-3.5 space-y-0.5 mt-0.5 border-l ml-3 ${isDark ? 'border-[#569cd6]/25' : 'border-[#0000ff]/20'}`}>
                                           {cols.length === 0 ? (
                                             <div className="px-2 py-0.5 text-[10px] text-slate-500 italic">No columns found</div>
                                           ) : (
@@ -5347,7 +5347,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                                 className={`flex items-center justify-between gap-1.5 px-2 py-0.5 rounded text-[11px] select-text transition ${
                                                   isDark
                                                     ? 'hover:bg-slate-800/60 text-slate-300'
-                                                    : 'hover:bg-sky-50/70 text-slate-700'
+                                                    : 'hover:bg-blue-50/70 text-slate-700'
                                                 }`}
                                                 title={`Field: ${col.name}\nType: ${col.type || 'TEXT'}`}
                                               >
@@ -6526,7 +6526,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.41 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.42 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)
