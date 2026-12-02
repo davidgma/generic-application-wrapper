@@ -62,7 +62,7 @@ const SaveAsIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5
 import { SQLiteEngine } from '../../engine/sqliteEngine';
 import { PluginEngine } from '../../engine/pluginEngine';
 import { FileStorageEngine } from '../../engine/fileStorage';
-import { H2BridgeEngine } from '../../engine/h2Bridge';
+import { H2BridgeEngine, formatProviderLabel } from '../../engine/h2Bridge';
 import { QueryResult, SavedQuery, TableSchema } from '../../types/sqlite';
 import { PluginRecord, SYSTEM_PLUGIN_IDS, isSystemPlugin } from '../../types/plugin';
 import { SavedReport } from '../../types/report';
@@ -6110,144 +6110,280 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         </div>
       </div>
 
-      {/* 4. BLUE IDE INFORMATION BOTTOM BAR */}
-      <div className="flex items-center justify-between px-3 py-1 bg-[#007acc] text-white text-[11px] font-sans select-text flex-shrink-0 z-20 shadow-xs">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="font-semibold flex items-center gap-1 flex-shrink-0">
-            <Code2 className="w-3.5 h-3.5" />
-            <span>IDE</span>
-          </span>
+      {/* 4. THEME-ADAPTIVE IDE STATUS BAR */}
+      {(() => {
+        const isCodeEditorVisible = Boolean(activeTab && !isViewToggled);
+        const hasH2File = Boolean(storageMeta.h2Provider && storageMeta.h2RelativePath);
+        const hasLocalFile = Boolean(storageMeta.hasFileHandle);
+        const isPersistedBacking = hasH2File || hasLocalFile;
+        const sourceLabel = hasH2File
+          ? formatProviderLabel(storageMeta.h2Provider)
+          : hasLocalFile
+          ? 'Local'
+          : null;
 
-          {/* Active Database File & Sync Status (replaces legacy footer bar) */}
-          <div className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-900/50 border border-blue-400/30 text-white font-mono text-[10px] flex-shrink-0">
-            <HardDrive className="w-3 h-3 text-sky-300" />
-            <span className="font-semibold">{storageMeta.fileName || 'new_database.sqlite'}</span>
-            <span className="opacity-75">({((storageMeta.fileSize || 0) / 1024).toFixed(1)} KB)</span>
-            {storageMeta.syncStatus === 'dirty' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (gawContext?.bridge?.getState?.().activeFile) {
-                    gawContext.bridge.saveDatabase().catch((err: any) => {
-                      gawContext.toast?.error?.(err?.message || 'Clockie H2 save failed.');
-                    });
-                  } else {
-                    gawContext?.storage?.save?.();
-                  }
-                }}
-                className="inline-flex items-center gap-1 ml-1 px-1.5 py-0.2 rounded bg-red-600/90 hover:bg-red-500 text-white font-bold transition cursor-pointer"
-                title="Unsaved database changes — click to save database file"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                <span>DB Unsaved</span>
-              </button>
-            ) : (
-              <span className="inline-flex items-center gap-1 ml-1 text-emerald-200 font-semibold" title="Database synchronized">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />
-                <span>DB Synced</span>
-              </span>
-            )}
-          </div>
-
-          {/* Full name of currently-active item being edited */}
-          {activeTab && (() => {
-            const displayTitle = (activeTab.type === 'table' || activeTab.type === 'query' || activeTab.type === 'sql')
-              ? activeTab.title.replace(/\.sql$/i, '')
-              : activeTab.title;
-            return (
+        return (
+          <div
+            className={`flex items-center justify-between px-3 py-1 border-t text-[11px] font-sans select-text flex-shrink-0 z-20 transition-colors ${
+              isDark
+                ? 'bg-[#323233] text-slate-200 border-[#252526]'
+                : 'bg-[#f3f3f3] text-slate-800 border-[#d4d4d4]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {/* Active Database File and Persistence Status */}
               <div
-                className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-900/60 border border-blue-400/40 text-white font-mono text-[11px] min-w-0"
-                title={`Active item: ${displayTitle}`}
+                className={`hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[10px] flex-shrink-0 ${
+                  isDark
+                    ? 'bg-[#252526] border-[#3c3c3c] text-slate-200'
+                    : 'bg-white border-[#d4d4d4] text-slate-800'
+                }`}
               >
-                {activeTab.type === 'plugin' ? (
-                  <FileCode className="w-3.5 h-3.5 text-emerald-300 flex-shrink-0" />
-                ) : activeTab.type === 'table' ? (
-                  <TableIcon className="w-3.5 h-3.5 text-sky-300 flex-shrink-0" />
-                ) : activeTab.type === 'report' ? (
-                  <FileText className="w-3.5 h-3.5 text-emerald-300 flex-shrink-0" />
-                ) : (
-                  <Database className="w-3.5 h-3.5 text-cyan-300 flex-shrink-0" />
-                )}
-                {/* Full name without truncation */}
+                <HardDrive
+                  className={`w-3 h-3 flex-shrink-0 ${
+                    isDark ? 'text-sky-400' : 'text-blue-600'
+                  }`}
+                />
                 <span
-                  className="font-bold whitespace-nowrap overflow-x-auto max-w-[240px] sm:max-w-[380px] md:max-w-[500px] scrollbar-none"
-                  title={displayTitle}
+                  className="font-semibold truncate max-w-[140px] md:max-w-[220px]"
+                  title={storageMeta.filePath || storageMeta.fileName || 'new_database.sqlite'}
                 >
-                  {displayTitle}
+                  {storageMeta.fileName || 'new_database.sqlite'}
                 </span>
-                {/* Saved / Unsaved Status */}
-                {activeTab.isDirty ? (
-                  <span className="inline-flex items-center gap-1 ml-1 text-red-200 font-bold text-[10px] flex-shrink-0" title="Unsaved changes in active tab">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-300 animate-pulse" />
-                    Unsaved
+                <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
+                  ({((storageMeta.fileSize || 0) / 1024).toFixed(1)} KB)
+                </span>
+                {sourceLabel && (
+                  <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
+                    · {sourceLabel}
+                  </span>
+                )}
+
+                {storageMeta.syncStatus === 'saving' ? (
+                  <span
+                    className={`inline-flex items-center gap-1 ml-1 font-semibold ${
+                      isDark ? 'text-sky-300' : 'text-blue-700'
+                    }`}
+                    title="Saving database file..."
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                        isDark ? 'bg-sky-400' : 'bg-blue-600'
+                      }`}
+                    />
+                    <span>Saving...</span>
+                  </span>
+                ) : storageMeta.syncStatus === 'dirty' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (gawContext?.bridge?.getState?.().activeFile) {
+                        gawContext.bridge.saveDatabase().catch((err: any) => {
+                          gawContext.toast?.error?.(err?.message || 'Clockie H2 save failed.');
+                        });
+                      } else {
+                        gawContext?.storage?.save?.();
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 ml-1 px-1.5 py-0.2 rounded bg-red-600 hover:bg-red-500 text-white font-semibold transition cursor-pointer"
+                    title="Unsaved database changes — click to save database file"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    <span>Unsaved</span>
+                  </button>
+                ) : isPersistedBacking ? (
+                  <span
+                    className={`inline-flex items-center gap-1 ml-1 font-semibold ${
+                      isDark ? 'text-emerald-400' : 'text-emerald-700'
+                    }`}
+                    title={`Saved to ${sourceLabel}${
+                      hasH2File && storageMeta.h2AutoSaveEnabled ? ' (Auto-Save enabled)' : ''
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isDark ? 'bg-emerald-400' : 'bg-emerald-600'
+                      }`}
+                    />
+                    <span>Saved</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 ml-1 text-emerald-200 text-[10px] flex-shrink-0" title="Tab saved">
-                    <Check className="w-3 h-3 text-emerald-300" />
-                    Saved
+                  <span
+                    className={`inline-flex items-center gap-1 ml-1 font-semibold ${
+                      isDark ? 'text-sky-300' : 'text-blue-700'
+                    }`}
+                    title="Database is currently in browser memory only — use File → Save As to save to disk or Clockie H2"
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isDark ? 'bg-sky-400' : 'bg-blue-600'
+                      }`}
+                    />
+                    <span>In-Memory</span>
                   </span>
                 )}
               </div>
-            );
-          })()}
 
-          {/* Pending two-step chord prompt (e.g. Alt+N waiting for C/Q/T/V/R) */}
-          {pendingChordPrefix && (
-            <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-emerald-700 border border-emerald-300/60 text-white font-mono text-[10px] font-semibold flex-shrink-0 shadow-xs">
-              <Keyboard className="w-3 h-3 text-emerald-200" />
-              <span>Chord: {pendingChordPrefix} — press next key (Esc to cancel)</span>
+              {/* Full name of currently-active item being edited */}
+              {activeTab && (() => {
+                const displayTitle = (activeTab.type === 'table' || activeTab.type === 'query' || activeTab.type === 'sql')
+                  ? activeTab.title.replace(/\.sql$/i, '')
+                  : activeTab.title;
+                return (
+                  <div
+                    className={`flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[11px] min-w-0 ${
+                      isDark
+                        ? 'bg-[#252526] border-[#3c3c3c] text-slate-100'
+                        : 'bg-white border-[#d4d4d4] text-slate-900'
+                    }`}
+                    title={`Active item: ${displayTitle}`}
+                  >
+                    {activeTab.type === 'plugin' ? (
+                      <FileCode className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
+                    ) : activeTab.type === 'table' ? (
+                      <TableIcon className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-sky-400' : 'text-blue-600'}`} />
+                    ) : activeTab.type === 'report' ? (
+                      <FileText className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
+                    ) : (
+                      <Database className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? 'text-sky-400' : 'text-blue-600'}`} />
+                    )}
+                    {/* Full name without truncation */}
+                    <span
+                      className="font-semibold whitespace-nowrap overflow-x-auto max-w-[240px] sm:max-w-[380px] md:max-w-[500px] scrollbar-none"
+                      title={displayTitle}
+                    >
+                      {displayTitle}
+                    </span>
+                    {/* Tab Saved / Unsaved Status (relative to in-memory SQLite DB) */}
+                    {activeTab.isDirty ? (
+                      <span
+                        className={`inline-flex items-center gap-1 ml-1 font-bold text-[10px] flex-shrink-0 ${
+                          isDark ? 'text-red-400' : 'text-red-600'
+                        }`}
+                        title="Unsaved changes in active tab"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
+                        Unsaved
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-1 ml-1 text-[10px] flex-shrink-0 ${
+                          isDark ? 'text-emerald-400' : 'text-emerald-700'
+                        }`}
+                        title="Tab saved"
+                      >
+                        <Check className="w-3 h-3" />
+                        Saved
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Pending two-step chord prompt (e.g. Alt+N waiting for C/Q/T/V/R) */}
+              {pendingChordPrefix && (
+                <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-emerald-700 border border-emerald-400/60 text-white font-mono text-[10px] font-semibold flex-shrink-0 shadow-xs">
+                  <Keyboard className="w-3 h-3 text-emerald-200" />
+                  <span>Chord: {pendingChordPrefix} — press next key (Esc to cancel)</span>
+                </div>
+              )}
+
+              {/* Editor diagnostics count — shown only while Monaco code editor is visible */}
+              {isCodeEditorVisible && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    editorRef.current?.getAction('editor.action.marker.next')?.run();
+                    editorRef.current?.focus();
+                  }}
+                  className={`hidden md:flex items-center gap-1.5 px-1.5 py-0.5 rounded transition cursor-pointer text-[11px] flex-shrink-0 ${
+                    isDark ? 'hover:bg-[#3c3c3c]' : 'hover:bg-slate-200'
+                  }`}
+                  title="Click to jump to next diagnostic error/warning in active file"
+                >
+                  <span
+                    className={`flex items-center gap-1 ${
+                      markerStats.errors > 0
+                        ? isDark
+                          ? 'text-red-400 font-bold'
+                          : 'text-red-600 font-bold'
+                        : isDark
+                        ? 'text-slate-400'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    <AlertCircle
+                      className={`w-3.5 h-3.5 ${
+                        markerStats.errors > 0
+                          ? isDark
+                            ? 'text-red-400'
+                            : 'text-red-600'
+                          : isDark
+                          ? 'text-slate-400'
+                          : 'text-slate-500'
+                      }`}
+                    />
+                    {markerStats.errors} {markerStats.errors === 1 ? 'error' : 'errors'}
+                  </span>
+                  <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>,</span>
+                  <span
+                    className={`flex items-center gap-1 ${
+                      markerStats.warnings > 0
+                        ? isDark
+                          ? 'text-sky-400 font-bold'
+                          : 'text-blue-700 font-bold'
+                        : isDark
+                        ? 'text-slate-400'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    <AlertTriangle
+                      className={`w-3.5 h-3.5 ${
+                        markerStats.warnings > 0
+                          ? isDark
+                            ? 'text-sky-400'
+                            : 'text-blue-700'
+                          : isDark
+                          ? 'text-slate-400'
+                          : 'text-slate-500'
+                      }`}
+                    />
+                    {markerStats.warnings} {markerStats.warnings === 1 ? 'warning' : 'warnings'}
+                  </span>
+                </button>
+              )}
             </div>
-          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              editorRef.current?.getAction('editor.action.marker.next')?.run();
-              editorRef.current?.focus();
-            }}
-            className="hidden md:flex items-center gap-1.5 opacity-90 hover:opacity-100 transition cursor-pointer text-[11px] flex-shrink-0"
-            title="Click to jump to next diagnostic error/warning in active file"
-          >
-            <span className={markerStats.errors > 0 ? "text-red-200 font-bold flex items-center gap-1" : "flex items-center gap-1 opacity-90"}>
-              <AlertCircle className="w-3.5 h-3.5 text-red-200" />
-              {markerStats.errors} {markerStats.errors === 1 ? 'error' : 'errors'}
-            </span>
-            <span>,</span>
-            <span className={markerStats.warnings > 0 ? "text-sky-100 font-bold flex items-center gap-1" : "flex items-center gap-1 opacity-90"}>
-              <AlertTriangle className="w-3.5 h-3.5 text-sky-200" />
-              {markerStats.warnings} {markerStats.warnings === 1 ? 'warning' : 'warnings'}
-            </span>
-          </button>
-        </div>
+            {/* Editor-only status items on the right — hidden when viewing alternate/live panels */}
+            {isCodeEditorVisible && (
+              <div
+                className={`flex items-center gap-3 sm:gap-4 flex-shrink-0 ${
+                  isDark ? 'text-slate-300' : 'text-slate-700'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={handleFormatDocument}
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
+                    isDark
+                      ? 'hover:bg-[#3c3c3c] hover:text-sky-300'
+                      : 'hover:bg-slate-200 hover:text-blue-700'
+                  }`}
+                  title="Click to format document with Prettier"
+                >
+                  <Sparkles className={`w-3 h-3 ${isDark ? 'text-sky-400' : 'text-blue-600'}`} />
+                  <span className="hidden sm:inline">Prettier: ✓</span>
+                </button>
 
-        <div className="flex items-center gap-3 sm:gap-4 flex-shrink-0">
-          <button
-            onClick={handleFormatDocument}
-            className="flex items-center gap-1 hover:underline cursor-pointer"
-            title="Click to format document with Prettier"
-          >
-            <Sparkles className="w-3 h-3" />
-            <span className="hidden sm:inline">Prettier: ✓</span>
-          </button>
-
-          <span>
-            Ln {cursorPos.line}, Col {cursorPos.col}
-          </span>
-          <span className="hidden sm:inline">Spaces: {editorTabSize}</span>
-          <span className="hidden sm:inline">UTF-8</span>
-          <span className="capitalize">{editorLanguage}</span>
-
-          <button
-            type="button"
-            onClick={() => handleSwitchToAppMode()}
-            className="flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[10px] cursor-pointer shadow-xs transition"
-            title="Auto-save dirty tabs and switch to App Mode (Ctrl+Shift+F)"
-          >
-            <Code2 className="w-3 h-3" />
-            <span>App Mode (Ctrl+Shift+F)</span>
-          </button>
-        </div>
-      </div>
+                <span>
+                  Ln {cursorPos.line}, Col {cursorPos.col}
+                </span>
+                <span className="hidden sm:inline">Spaces: {editorTabSize}</span>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* 5. MONACO IDE COMMAND PALETTE OVERLAY (Ctrl+Shift+P) */}
       {showCommandPalette && (
@@ -6390,7 +6526,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.40 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.41 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)
