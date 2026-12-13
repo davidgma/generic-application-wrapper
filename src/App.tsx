@@ -1856,8 +1856,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.46', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.46', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.47', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.47', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -1902,7 +1902,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.46', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.47', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -1980,7 +1980,7 @@ export default function App() {
 
           const packageJson = {
             name: 'gawkyy-studio-app',
-            version: '1.4.6',
+            version: '1.4.7',
             private: true,
             type: 'module',
             description:

@@ -50,6 +50,7 @@ export type IDEActionId =
   | 'file.openDrive.local'
   | 'file.save'
   | 'file.saveAs'
+  | 'file.rename'
   | 'file.saveAll'
   | 'file.deleteActive'
   | 'file.switchToAppMode'
@@ -384,7 +385,17 @@ export const IDE_ACTIONS_CATALOGUE: IDEActionDefinition[] = [
     defaultIcon: 'FilePenLine',
     defaultColor: 'default',
     shortcutActionId: 'file.saveAs',
-    description: 'Save or rename the active item under a new name.',
+    description: 'Save a copy of the active component, table, view, query, or report under a new name.',
+  },
+  {
+    id: 'file.rename',
+    label: 'Rename…',
+    menuPath: 'File → Rename…',
+    category: 'File',
+    defaultIcon: 'Pencil',
+    defaultColor: 'blue',
+    shortcutActionId: 'file.rename',
+    description: 'Rename the active user component, table, view, query, or report in place.',
   },
   {
     id: 'file.saveAll',
@@ -927,7 +938,7 @@ export const IDE_ACTIONS_BY_ID: Record<IDEActionId, IDEActionDefinition> = Objec
  * (Prettier, Toggle Sidebar, Theme, AI Spec) in a familiar IDE layout.
  */
 export const DEFAULT_IDE_TOOLBARS_CONFIG: BuilderToolbarsPrefs = {
-  version: 1,
+  version: 2,
   showGearButton: true,
   toolbars: [
     {
@@ -938,6 +949,7 @@ export const DEFAULT_IDE_TOOLBARS_CONFIG: BuilderToolbarsPrefs = {
       items: [
         { id: 'item_save', type: 'action', actionId: 'file.save' },
         { id: 'item_save_as', type: 'action', actionId: 'file.saveAs' },
+        { id: 'item_rename', type: 'action', actionId: 'file.rename', color: 'blue' },
         { id: 'item_save_all', type: 'action', actionId: 'file.saveAll' },
         { id: 'item_sep_1', type: 'separator' },
         { id: 'item_run', type: 'action', actionId: 'run.runQuery', color: 'green' },
@@ -1027,7 +1039,34 @@ export function loadToolbarsConfig(): BuilderToolbarsPrefs {
   try {
     const raw = safeStorage.getItem(TOOLBARS_STORAGE_KEY);
     if (!raw) return cloneDefaultToolbarsConfig();
-    return sanitizeToolbarsConfig(JSON.parse(raw));
+    const parsed = sanitizeToolbarsConfig(JSON.parse(raw));
+    // One-time non-destructive upgrade from toolbar layout v1 -> v2:
+    // insert the context-dependent Rename icon right after Save As in File & Run if absent.
+    if (parsed.version < 2) {
+      const hasRenameAnywhere = parsed.toolbars.some((tb) =>
+        tb.items.some((item) => item.actionId === 'file.rename')
+      );
+      if (!hasRenameAnywhere) {
+        const fileToolbar = parsed.toolbars.find((tb) => tb.id === 'tb_file_run');
+        if (fileToolbar) {
+          const saveAsIdx = fileToolbar.items.findIndex((item) => item.actionId === 'file.saveAs');
+          const renameItem: BuilderToolbarItemPref = {
+            id: 'item_rename',
+            type: 'action',
+            actionId: 'file.rename',
+            color: 'blue',
+          };
+          if (saveAsIdx >= 0) {
+            fileToolbar.items.splice(saveAsIdx + 1, 0, renameItem);
+          } else {
+            fileToolbar.items.unshift(renameItem);
+          }
+        }
+      }
+      parsed.version = 2;
+      saveToolbarsConfig(parsed);
+    }
+    return parsed;
   } catch {
     return cloneDefaultToolbarsConfig();
   }

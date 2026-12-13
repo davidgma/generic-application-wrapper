@@ -1468,7 +1468,7 @@ export class SQLiteEngine {
       for (const row of tablesResult.values) {
         const name = String(row[0]);
         const type = (row[1] === 'view' ? 'view' : 'table') as 'table' | 'view';
-        const isSystem = GAWKYY_SYSTEM_TABLES.has(name.toLowerCase()) || name.startsWith('sqlite_') || name.startsWith('t_gaw_');
+        const isSystem = this.isSystemTable(name);
 
         // Column info via PRAGMA
         const colRes = this.query(`PRAGMA table_info("${name}");`);
@@ -1885,7 +1885,590 @@ export class SQLiteEngine {
       't_reports',
     ]);
     const lower = tableName.toLowerCase();
-    return GAWKYY_SYSTEM_TABLES.has(lower) || lower.startsWith('sqlite_') || lower.startsWith('t_gaw_');
+    return (
+      GAWKYY_SYSTEM_TABLES.has(lower) ||
+      lower.startsWith('sqlite_') ||
+      lower.startsWith('t_gaw_') ||
+      lower.startsWith('v_gaw_')
+    );
+  }
+
+  /**
+   * Escapes a SQLite identifier for safe use inside double quotes (RFC / SQLite quoting rule:
+   * double any embedded double-quote character).
+   */
+  private escapeIdentifier(name: string): string {
+    return name.replace(/"/g, '""');
+  }
+
+  /**
+   * Builds a URL-friendly slug from a display name (used for component routes and IDs).
+   */
+  private slugifyName(name: string, separator: '-' | '_' = '-'): string {
+    const cleaned = name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, separator)
+      .replace(new RegExp(`^${separator}+|${separator}+$`, 'g'), '');
+    return cleaned || 'item';
+  }
+
+  /**
+   * Validates a proposed SQLite user table or view name.
+   * Ensures clean SQLite identifiers and prevents colliding with protected system prefixes.
+   */
+  public validateSqlObjectName(
+    proposedName: string,
+    options?: { allowExistingName?: string }
+  ): { valid: boolean; error?: string } {
+    const trimmed = proposedName.trim();
+    if (!trimmed) {
+      return { valid: false, error: 'Name cannot be empty.' };
+    }
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(trimmed)) {
+      return {
+        valid: false,
+        error: 'SQLite table and view names must start with a letter or underscore and contain only letters, numbers, and underscores.',
+      };
+    }
+    if (this.isSystemTable(trimmed)) {
+      return {
+        valid: false,
+        error: 'Names starting with "t_gaw_", "v_gaw_", or "sqlite_" (and reserved system names) cannot be used for user tables or views.',
+      };
+    }
+
+    const existingSchema = this.getSchema();
+    const allowLower = options?.allowExistingName?.toLowerCase();
+    const duplicate = existingSchema.find(
+      (item) =>
+        item.name.toLowerCase() === trimmed.toLowerCase() &&
+        item.name.toLowerCase() !== allowLower
+    );
+    if (duplicate) {
+      return {
+        valid: false,
+        error: `A ${duplicate.type} named "${duplicate.name}" already exists in this database.`,
+      };
+    }
+    return { valid: true };
+  }
+
+  /**
+   * Scans saved queries, saved reports, and other SQLite views for whole-word mentions of a
+   * table or view name so the Rename dialog can warn the user before committing a rename.
+   */
+  public findSqlObjectReferences(objectName: string): {
+    queries: string[];
+    reports: string[];
+    views: string[];
+  } {
+    const trimmed = objectName.trim();
+    if (!trimmed || !this.db) {
+      return { queries: [], reports: [], views: [] };
+    }
+
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`, 'i');
+
+    const queries = this.getSavedQueries()
+      .filter((q) => pattern.test(q.query || ''))
+      .map((q) => q.name);
+
+    const reports = this.getSavedReports()
+      .filter((r) => {
+        const cfg = typeof r.config === 'string' ? r.config : JSON.stringify(r.config || '');
+        return pattern.test(r.custom_sql || '') || pattern.test(cfg);
+      })
+      .map((r) => r.name);
+
+    const views: string[] = [];
+    try {
+      const res = this.query(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'view' AND name != ?;",
+        [trimmed]
+      );
+      for (const row of res.values) {
+        const viewName = String(row[0] || '');
+        const viewSql = String(row[1] || '');
+        if (viewName && pattern.test(viewSql)) {
+          views.push(viewName);
+        }
+      }
+    } catch {
+      // ignore read errors on sqlite_master
+    }
+
+    return { queries, reports, views };
+  }
+
+  /**
+   * Rewrites the object name inside a CREATE TABLE or CREATE VIEW DDL statement header while
+   * preserving column definitions, constraints, primary keys, defaults, and SELECT bodies.
+   */
+  private rewriteCreateDdlName(
+    ddl: string,
+    kind: 'table' | 'view',
+    newName: string
+  ): string {
+    const keyword = kind === 'view' ? 'VIEW' : 'TABLE';
+    // Match optional TEMP/TEMPORARY, optional IF NOT EXISTS, optional schema qualifier, and
+    // quoted ("...", `...`, [...]) or unquoted object name at the start of the CREATE statement.
+    const headerRegex = new RegExp(
+      `^(\\s*CREATE\\s+(?:TEMP(?:ORARY)?\\s+)?${keyword}\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?)(?:(?:"[^"]+"|\`[^\`]+\`|\\[[^\\]]+\\]|[A-Za-z_][A-Za-z0-9_]*)\\s*\\.\\s*)?(?:"(?:""|[^"])+"|\`(?:\`\`|[^\`])+\`|\\[[^\\]]+\\]|[A-Za-z_][A-Za-z0-9_]*)`,
+      'i'
+    );
+    const quotedNew = `"${this.escapeIdentifier(newName)}"`;
+    if (!headerRegex.test(ddl)) {
+      throw new Error(`Unable to parse original CREATE ${keyword} statement.`);
+    }
+    return ddl.replace(headerRegex, `$1${quotedNew}`);
+  }
+
+  /**
+   * Renames a user SQLite table in-place via ALTER TABLE ... RENAME TO ...
+   * Blocks system tables to protect Gawkyy metadata integrity.
+   */
+  public renameTable(oldName: string, newName: string): void {
+    if (!this.db) throw new Error('Database not initialized.');
+    if (this.isSystemTable(oldName)) {
+      throw new Error(`System table "${oldName}" cannot be renamed.`);
+    }
+    const cleanNew = newName.trim();
+    if (cleanNew === oldName) return;
+
+    const validation = this.validateSqlObjectName(cleanNew, { allowExistingName: oldName });
+    if (!validation.valid) {
+      throw new Error(validation.error || 'Invalid table name.');
+    }
+
+    const oldEsc = this.escapeIdentifier(oldName);
+    const newEsc = this.escapeIdentifier(cleanNew);
+    this.run(`ALTER TABLE "${oldEsc}" RENAME TO "${newEsc}";`);
+    this.notifyChange(true);
+  }
+
+  /**
+   * Creates a brand-new user copy of any table (user or system) by cloning its CREATE TABLE DDL
+   * (preserving primary keys, defaults, and column constraints) and optionally copying all rows.
+   */
+  public duplicateTable(
+    sourceName: string,
+    newName: string,
+    copyData: boolean = true
+  ): { rowCount: number } {
+    if (!this.db) throw new Error('Database not initialized.');
+    const cleanNew = newName.trim();
+    const validation = this.validateSqlObjectName(cleanNew);
+    if (!validation.valid) {
+      throw new Error(validation.error || 'Invalid table name.');
+    }
+
+    const ddlRes = this.query(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1;",
+      [sourceName]
+    );
+    const originalDdl =
+      ddlRes.values.length > 0 && ddlRes.values[0][0] ? String(ddlRes.values[0][0]).trim() : '';
+    if (!originalDdl) {
+      throw new Error(`Source table "${sourceName}" was not found.`);
+    }
+
+    const createCopySql = this.rewriteCreateDdlName(originalDdl, 'table', cleanNew);
+    const srcEsc = this.escapeIdentifier(sourceName);
+    const dstEsc = this.escapeIdentifier(cleanNew);
+
+    // Fetch column names so INSERT INTO ... (cols) SELECT (cols) FROM ... stays exact
+    const colInfo = this.query(`PRAGMA table_info("${srcEsc}");`);
+    const colNames = colInfo.values.map((c) => `"${this.escapeIdentifier(String(c[1]))}"`);
+
+    let rowCount = 0;
+    this.db.run('BEGIN TRANSACTION;');
+    try {
+      this.db.run(createCopySql);
+      if (copyData && colNames.length > 0) {
+        const colList = colNames.join(', ');
+        this.db.run(`INSERT INTO "${dstEsc}" (${colList}) SELECT ${colList} FROM "${srcEsc}";`);
+        const countRes = this.db.exec(`SELECT COUNT(*) FROM "${dstEsc}";`);
+        rowCount = Number(countRes[0]?.values?.[0]?.[0] || 0);
+      }
+      this.db.run('COMMIT;');
+    } catch (err) {
+      try {
+        this.db.run('ROLLBACK;');
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
+    }
+
+    this.notifyChange(true);
+    return { rowCount };
+  }
+
+  /**
+   * Renames a user SQLite view atomically inside a transaction (since SQLite has no ALTER VIEW RENAME).
+   * Creates the new view first so any SQL error rolls back safely without dropping the original view.
+   */
+  public renameView(oldName: string, newName: string): void {
+    if (!this.db) throw new Error('Database not initialized.');
+    if (this.isSystemTable(oldName)) {
+      throw new Error(`System view "${oldName}" cannot be renamed.`);
+    }
+    const cleanNew = newName.trim();
+    if (cleanNew === oldName) return;
+
+    const validation = this.validateSqlObjectName(cleanNew, { allowExistingName: oldName });
+    if (!validation.valid) {
+      throw new Error(validation.error || 'Invalid view name.');
+    }
+
+    const ddlRes = this.query(
+      "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = ? LIMIT 1;",
+      [oldName]
+    );
+    const originalDdl =
+      ddlRes.values.length > 0 && ddlRes.values[0][0] ? String(ddlRes.values[0][0]).trim() : '';
+    if (!originalDdl) {
+      throw new Error(`Source view "${oldName}" was not found.`);
+    }
+
+    const createRenamedSql = this.rewriteCreateDdlName(originalDdl, 'view', cleanNew);
+    const oldEsc = this.escapeIdentifier(oldName);
+
+    this.db.run('BEGIN TRANSACTION;');
+    try {
+      this.db.run(createRenamedSql);
+      this.db.run(`DROP VIEW "${oldEsc}";`);
+      this.db.run('COMMIT;');
+    } catch (err) {
+      try {
+        this.db.run('ROLLBACK;');
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
+    }
+
+    this.notifyChange(true);
+  }
+
+  /**
+   * Creates a brand-new user copy of any SQLite view (user or system) under a new name,
+   * leaving the original view untouched.
+   */
+  public duplicateView(sourceName: string, newName: string): void {
+    if (!this.db) throw new Error('Database not initialized.');
+    const cleanNew = newName.trim();
+    const validation = this.validateSqlObjectName(cleanNew);
+    if (!validation.valid) {
+      throw new Error(validation.error || 'Invalid view name.');
+    }
+
+    const ddlRes = this.query(
+      "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = ? LIMIT 1;",
+      [sourceName]
+    );
+    const originalDdl =
+      ddlRes.values.length > 0 && ddlRes.values[0][0] ? String(ddlRes.values[0][0]).trim() : '';
+    if (!originalDdl) {
+      throw new Error(`Source view "${sourceName}" was not found.`);
+    }
+
+    const createCopySql = this.rewriteCreateDdlName(originalDdl, 'view', cleanNew);
+    this.run(createCopySql);
+    this.notifyChange(true);
+  }
+
+  /**
+   * Renames a user component in-place while preserving its internal ID so React Components Manager,
+   * startup settings (initial_plugin), and internal links keep working automatically.
+   * Updates the component's route only if it still matches the auto-generated slug of the old name.
+   */
+  public renamePlugin(pluginId: string, newName: string): PluginRecord {
+    if (!this.db) throw new Error('Database not initialized.');
+    if (SYSTEM_PLUGIN_IDS.has(pluginId)) {
+      throw new Error('System components cannot be renamed. Use Save As to create a user copy.');
+    }
+
+    const cleanNew = newName.trim().replace(/\.(tsx|ts|jsx|js)$/i, '');
+    if (!cleanNew) {
+      throw new Error('Component name cannot be empty.');
+    }
+
+    const allPlugins = this.getPlugins();
+    const existing = allPlugins.find((p) => p.id === pluginId);
+    if (!existing) {
+      throw new Error('Component not found in database.');
+    }
+
+    const duplicate = allPlugins.find(
+      (p) => p.id !== pluginId && (p.name || '').trim().toLowerCase() === cleanNew.toLowerCase()
+    );
+    if (duplicate) {
+      throw new Error(`A component named "${duplicate.name}" already exists.`);
+    }
+
+    // Preserve any custom route the user configured; only update default auto-generated routes.
+    const oldDefaultRoute = `/${this.slugifyName(existing.name || '', '-')}`;
+    const legacyIdRoute = `/${existing.id}`;
+    let nextRoute = existing.route || oldDefaultRoute;
+    if (!existing.route || existing.route === oldDefaultRoute || existing.route === legacyIdRoute) {
+      const candidateBase = `/${this.slugifyName(cleanNew, '-')}`;
+      let candidate = candidateBase;
+      let suffix = 2;
+      const usedRoutes = new Set(
+        allPlugins.filter((p) => p.id !== pluginId).map((p) => (p.route || '').toLowerCase())
+      );
+      while (usedRoutes.has(candidate.toLowerCase())) {
+        candidate = `${candidateBase}-${suffix++}`;
+      }
+      nextRoute = candidate;
+    }
+
+    const tbl = this.getSysTableName('plugins');
+    const now = new Date().toISOString();
+    this.run(`UPDATE ${tbl} SET name = ?, route = ?, updated_at = ? WHERE id = ?;`, [
+      cleanNew,
+      nextRoute,
+      now,
+      pluginId,
+    ]);
+    this.notifyChange(true);
+
+    return {
+      ...existing,
+      name: cleanNew,
+      route: nextRoute,
+      updated_at: now,
+    };
+  }
+
+  /**
+   * Creates a brand-new user copy of any component (including System components) with a fresh ID,
+   * fresh route, and Custom category so it is immediately editable while leaving the original untouched.
+   */
+  public duplicatePlugin(
+    sourcePluginId: string | undefined,
+    options: { name: string; description?: string; code?: string }
+  ): PluginRecord {
+    if (!this.db) throw new Error('Database not initialized.');
+    const cleanNew = options.name.trim().replace(/\.(tsx|ts|jsx|js)$/i, '');
+    if (!cleanNew) {
+      throw new Error('Component name cannot be empty.');
+    }
+
+    const allPlugins = this.getPlugins();
+    const duplicate = allPlugins.find(
+      (p) => (p.name || '').trim().toLowerCase() === cleanNew.toLowerCase()
+    );
+    if (duplicate) {
+      throw new Error(`A component named "${duplicate.name}" already exists.`);
+    }
+
+    const source = sourcePluginId ? allPlugins.find((p) => p.id === sourcePluginId) : undefined;
+    const slugUnderscore = this.slugifyName(cleanNew, '_');
+    const newId = `plugin_${slugUnderscore}_${Date.now()}`;
+
+    const routeBase = `/${this.slugifyName(cleanNew, '-')}`;
+    let newRoute = routeBase;
+    let suffix = 2;
+    const usedRoutes = new Set(allPlugins.map((p) => (p.route || '').toLowerCase()));
+    while (usedRoutes.has(newRoute.toLowerCase())) {
+      newRoute = `${routeBase}-${suffix++}`;
+    }
+
+    const now = new Date().toISOString();
+    const newRecord: PluginRecord = {
+      id: newId,
+      name: cleanNew,
+      version: source?.version || '1.0.0',
+      enabled: 1,
+      icon: source?.icon || 'Puzzle',
+      menu_category: 'Custom',
+      route: newRoute,
+      description:
+        options.description !== undefined && options.description.trim() !== ''
+          ? options.description.trim()
+          : source?.description || `Custom component ${cleanNew}`,
+      code: options.code !== undefined ? options.code : source?.code || '',
+      target_area: source?.target_area || source?.targetArea || 'middle',
+      targetArea: source?.target_area || source?.targetArea || 'middle',
+      created_at: now,
+      updated_at: now,
+      is_system: false,
+      isSystem: false,
+    };
+
+    this.savePlugin(newRecord);
+    return newRecord;
+  }
+
+  /**
+   * Renames a saved SQL query in-place while preserving its ID so linked reports keep working.
+   */
+  public renameQuery(queryId: string, newName: string): SavedQuery {
+    if (!this.db) throw new Error('Database not initialized.');
+    const cleanNew = newName.trim().replace(/\.sql$/i, '');
+    if (!cleanNew) {
+      throw new Error('Query name cannot be empty.');
+    }
+
+    const allQueries = this.getSavedQueries();
+    const existing = allQueries.find((q) => q.id === queryId);
+    if (!existing) {
+      throw new Error('Saved query not found.');
+    }
+
+    const duplicate = allQueries.find(
+      (q) => q.id !== queryId && (q.name || '').trim().toLowerCase() === cleanNew.toLowerCase()
+    );
+    if (duplicate) {
+      throw new Error(`A query named "${duplicate.name}" already exists.`);
+    }
+
+    const tbl = this.getSysTableName('sql_queries');
+    this.run(`UPDATE ${tbl} SET name = ? WHERE id = ?;`, [cleanNew, queryId]);
+    this.notifyChange(true);
+
+    return {
+      ...existing,
+      name: cleanNew,
+    };
+  }
+
+  /**
+   * Creates a brand-new saved SQL query copy under a new name, leaving the original untouched.
+   */
+  public duplicateQuery(
+    sourceQueryId: string | undefined,
+    options: { name: string; description?: string; query?: string }
+  ): SavedQuery {
+    if (!this.db) throw new Error('Database not initialized.');
+    const cleanNew = options.name.trim().replace(/\.sql$/i, '');
+    if (!cleanNew) {
+      throw new Error('Query name cannot be empty.');
+    }
+
+    const allQueries = this.getSavedQueries();
+    const duplicate = allQueries.find(
+      (q) => (q.name || '').trim().toLowerCase() === cleanNew.toLowerCase()
+    );
+    if (duplicate) {
+      throw new Error(`A query named "${duplicate.name}" already exists.`);
+    }
+
+    const source = sourceQueryId ? allQueries.find((q) => q.id === sourceQueryId) : undefined;
+    const now = new Date().toISOString();
+    const newQuery: SavedQuery = {
+      id: `q_${this.slugifyName(cleanNew, '_')}_${Date.now()}`,
+      name: cleanNew,
+      description:
+        options.description !== undefined && options.description.trim() !== ''
+          ? options.description.trim()
+          : source?.description || `Saved query ${cleanNew}`,
+      query: options.query !== undefined ? options.query : source?.query || '',
+      params: source?.params || '{}',
+      layout: source?.layout || '{}',
+      created_at: now,
+    };
+
+    this.saveQuery(newQuery);
+    return newQuery;
+  }
+
+  /**
+   * Renames a saved JSON report in-place while preserving its ID.
+   */
+  public renameReport(reportId: string, newName: string): SavedReport {
+    if (!this.db) throw new Error('Database not initialized.');
+    const cleanNew = newName.trim().replace(/\.json$/i, '');
+    if (!cleanNew) {
+      throw new Error('Report name cannot be empty.');
+    }
+
+    const allReports = this.getSavedReports();
+    const existing = allReports.find((r) => r.id === reportId);
+    if (!existing) {
+      throw new Error('Saved report not found.');
+    }
+
+    const duplicate = allReports.find(
+      (r) => r.id !== reportId && (r.name || '').trim().toLowerCase() === cleanNew.toLowerCase()
+    );
+    if (duplicate) {
+      throw new Error(`A report named "${duplicate.name}" already exists.`);
+    }
+
+    const tbl = this.getSysTableName('reports');
+    this.run(`UPDATE ${tbl} SET name = ? WHERE id = ?;`, [cleanNew, reportId]);
+    this.notifyChange(true);
+
+    return {
+      ...existing,
+      name: cleanNew,
+    };
+  }
+
+  /**
+   * Creates a brand-new copy of a saved report under a new name, leaving the original untouched.
+   */
+  public duplicateReport(
+    sourceReportId: string | undefined,
+    options: { name: string; description?: string; rawJson?: string }
+  ): SavedReport {
+    if (!this.db) throw new Error('Database not initialized.');
+    const cleanNew = options.name.trim().replace(/\.json$/i, '');
+    if (!cleanNew) {
+      throw new Error('Report name cannot be empty.');
+    }
+
+    const allReports = this.getSavedReports();
+    const duplicate = allReports.find(
+      (r) => (r.name || '').trim().toLowerCase() === cleanNew.toLowerCase()
+    );
+    if (duplicate) {
+      throw new Error(`A report named "${duplicate.name}" already exists.`);
+    }
+
+    const source = sourceReportId ? allReports.find((r) => r.id === sourceReportId) : undefined;
+    let parsedFromEditor: any = null;
+    if (options.rawJson && options.rawJson.trim()) {
+      try {
+        parsedFromEditor = JSON.parse(options.rawJson);
+      } catch {
+        parsedFromEditor = null;
+      }
+    }
+
+    const now = new Date().toISOString();
+    const newId = `r_${this.slugifyName(cleanNew, '_')}_${Date.now()}`;
+    const resolvedConfig =
+      parsedFromEditor && parsedFromEditor.config !== undefined
+        ? typeof parsedFromEditor.config === 'string'
+          ? parsedFromEditor.config
+          : JSON.stringify(parsedFromEditor.config)
+        : source
+        ? typeof source.config === 'string'
+          ? source.config
+          : JSON.stringify(source.config || {})
+        : '{}';
+
+    const newReport: SavedReport = {
+      id: newId,
+      name: cleanNew,
+      description:
+        options.description !== undefined && options.description.trim() !== ''
+          ? options.description.trim()
+          : parsedFromEditor?.description || source?.description || `Report ${cleanNew}`,
+      query_id: parsedFromEditor?.query_id ?? source?.query_id ?? '',
+      custom_sql: parsedFromEditor?.custom_sql ?? source?.custom_sql ?? '',
+      config: resolvedConfig,
+      created_at: now,
+    };
+
+    this.saveReport(newReport);
+    return newReport;
   }
 
   public getTableDDL(tableName: string): string {

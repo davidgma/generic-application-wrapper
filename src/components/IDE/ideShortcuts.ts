@@ -24,6 +24,7 @@ export type ShortcutActionId =
   | 'file.openDrive.local'
   | 'file.save'
   | 'file.saveAs'
+  | 'file.rename'
   | 'file.saveAll'
   | 'edit.cut'
   | 'edit.copy'
@@ -198,7 +199,15 @@ export const SYSTEM_SHORTCUTS: ShortcutDefinition[] = [
     label: 'File: Save As…',
     category: 'File',
     defaultBindings: ['Alt+Shift+S', 'Ctrl+Shift+S'],
-    description: 'Rename or save the active item under a new name.',
+    description: 'Save a copy of the active component, table, view, query, or report under a new name.',
+    customizable: true,
+  },
+  {
+    id: 'file.rename',
+    label: 'File: Rename…',
+    category: 'File',
+    defaultBindings: ['Alt+Shift+R'],
+    description: 'Rename the active user component, table, view, query, or report in place.',
     customizable: true,
   },
   {

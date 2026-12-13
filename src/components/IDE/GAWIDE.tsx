@@ -95,6 +95,15 @@ import {
 import { IDEToolbar } from './IDEToolbar';
 import type { BuilderToolbarsPrefs } from '../../utils/builderPreferences';
 import { BridgeInteractionsModal } from './BridgeInteractionsModal';
+import {
+  ObjectNameDialog,
+  IDEObjectKind,
+  SqlReferenceSummary,
+} from './ObjectNameDialog';
+import {
+  ExplorerContextMenu,
+  ExplorerContextMenuItem,
+} from './ExplorerContextMenu';
 
 export interface TabItem {
   id: string;
@@ -383,6 +392,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const handleToggleCommentsRef = useRef<() => void>(() => {});
   const handleToggleViewInIDERef = useRef<() => void>(() => {});
   const handleOpenSaveAsRef = useRef<() => void>(() => {});
+  const handleOpenRenameRef = useRef<() => void>(() => {});
   const shortcutActionHandlersRef = useRef<Partial<Record<ShortcutActionId, () => void>>>({});
   const savedCursorPosRef = useRef<Record<string, { lineNumber: number; column: number }>>({});
   const sqlCompletionProviderRef = useRef<any>(null);
@@ -1043,11 +1053,34 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }
   }, [isViewToggled, activeTabId, activeTab?.type, activeTab?.content, activeTab?.tableName, activeTab?.title, queryResults, dbVersion, engine]);
 
-  // Save As Modal State
-  const [showSaveAsModal, setShowSaveAsModal] = useState(false);
-  const [saveAsName, setSaveAsName] = useState('');
-  const [saveAsDescription, setSaveAsDescription] = useState('');
-  const [saveAsTarget, setSaveAsTarget] = useState<TargetTabInfo | TabItem | null>(null);
+  // Unified Rename & Save As Dialog State (supports Components, Tables, Views, Queries, Reports)
+  interface IDEObjectTarget {
+    kind: IDEObjectKind;
+    id?: string;
+    name: string;
+    isSystem: boolean;
+    tabId?: string;
+    content?: string;
+    description?: string;
+    isUnsavedScratchpad?: boolean;
+  }
+
+  const [objectDialogState, setObjectDialogState] = useState<{
+    mode: 'rename' | 'saveAs';
+    target: IDEObjectTarget;
+    initialName: string;
+    initialDescription: string;
+    references?: SqlReferenceSummary;
+  } | null>(null);
+
+  // Floating Right-Click Context Menu State for the Workspace Explorer
+  const [explorerContextMenu, setExplorerContextMenu] = useState<{
+    x: number;
+    y: number;
+    headerLabel: string;
+    headerSublabel?: string;
+    items: ExplorerContextMenuItem[];
+  } | null>(null);
 
   // Schema state for autocompletion and explorer
   const schema = useMemo(() => engine.getSchema(), [engine, dbVersion]);
@@ -1433,11 +1466,17 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           setTimeout(() => editorRef.current?.focus(), 10);
           return;
         }
-        if (showSaveAsModal) {
+        if (objectDialogState) {
           e.preventDefault();
           e.stopPropagation();
-          setShowSaveAsModal(false);
+          setObjectDialogState(null);
           setTimeout(() => editorRef.current?.focus(), 10);
+          return;
+        }
+        if (explorerContextMenu) {
+          e.preventDefault();
+          e.stopPropagation();
+          setExplorerContextMenu(null);
           return;
         }
       }
@@ -1445,7 +1484,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       // Do not trigger background IDE shortcuts while a modal dialog is open
       if (
         showCommandPalette ||
-        showSaveAsModal ||
+        Boolean(objectDialogState) ||
         showBridgeLogModal ||
         showAboutModal
       ) {
@@ -1748,7 +1787,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     showCommandPalette,
     activeMenu,
     showAboutModal,
-    showSaveAsModal,
+    objectDialogState,
+    explorerContextMenu,
     handleCloseCommandPalette,
     shortcutLookup,
     clearPendingChord,
@@ -2202,17 +2242,15 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         );
         if (!silent) gawContext?.toast?.success?.(`Saved ${currentTab.title} (temporary in-memory for this session)`);
       } else {
-        const now = new Date().toISOString();
-        engine.run('UPDATE t_gaw_plugins SET code = ?, updated_at = ? WHERE id = ?', [
-          contentToSave,
-          now,
-          currentTab.pluginId,
-        ]);
+        engine.savePlugin({
+          id: currentTab.pluginId,
+          name: currentTab.title.replace(/\.(tsx|jsx|ts|js)$/i, ''),
+          code: contentToSave,
+        });
         PluginEngine.clearCache(currentTab.pluginId);
         setTabs((prev) =>
           prev.map((t) => (t.id === currentTab.id ? { ...t, content: contentToSave, savedContent: contentToSave, isDirty: false } : t))
         );
-        engine.notifyChange(true);
         if (!silent) gawContext?.toast?.success?.(`Saved ${currentTab.title}`);
       }
     } else if (currentTab.type === 'table') {
@@ -2335,11 +2373,11 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             code: latestContent,
           });
         } else {
-          engine.run('UPDATE t_gaw_plugins SET code = ?, updated_at = ? WHERE id = ?', [
-            latestContent,
-            now,
-            tab.pluginId,
-          ]);
+          engine.savePlugin({
+            id: tab.pluginId,
+            name: tab.title.replace(/\.(tsx|jsx|ts|js)$/i, ''),
+            code: latestContent,
+          });
           anyUserMutation = true;
         }
         PluginEngine.clearCache(tab.pluginId);
@@ -2484,8 +2522,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       }
     } else if (currentTab.type === 'table') {
       const tableName = currentTab.tableName || cleanTitle;
-      if (tableName.toLowerCase().startsWith('t_gaw_')) {
-        gawContext?.toast?.warning?.(`System table "${tableName}" is protected and cannot be deleted.`);
+      if (engine.isSystemTable(tableName)) {
+        gawContext?.toast?.warning?.(`System object "${tableName}" is protected and cannot be deleted.`);
         return;
       }
       const dropScript = engine.getTableDropScript(tableName);
@@ -2502,8 +2540,9 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         )
       );
 
+      const isViewObj = schema.find((s) => s.name.toLowerCase() === tableName.toLowerCase())?.type === 'view';
       gawContext?.toast?.info?.(
-        `Loaded DROP statement for table "${tableName}". Press Ctrl+/ to uncomment, then Save to create a query.`
+        `Loaded DROP statement for ${isViewObj ? 'view' : 'table'} "${tableName}". Press Ctrl+/ to uncomment, then Save to create a query.`
       );
       return;
     } else if (currentTab.type === 'plugin' && currentTab.pluginId) {
@@ -2527,165 +2566,716 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         setDbVersion((v) => v + 1);
       }
     }
-  }, [tabs, activeTabId, activeTab, engine, onDeleteObject, closeTab, gawContext]);
+  }, [tabs, activeTabId, activeTab, schema, engine, onDeleteObject, closeTab, gawContext]);
 
-  // Save As Handler - Prefills query name so user can edit/rename query directly
-  const handleOpenSaveAs = useCallback((targetItem?: TargetTabInfo | TabItem | null) => {
-    const target = targetItem || activeTab;
-    setSaveAsTarget(target);
-    const rawName = target ? (target as any).name || (target as any).title || 'Query' : 'Query';
-    const cleanName = rawName.replace(/\.(sql|tsx|json)$/i, '');
-    setSaveAsName(cleanName);
-    setSaveAsDescription((target as any)?.description || `Query ${cleanName}`);
-    setShowSaveAsModal(true);
-  }, [activeTab]);
+  // --- Unified Object Target Resolution (Active Tab or Explorer Right-Click Item) ---
 
-  const handleConfirmSaveAs = useCallback(() => {
-    if (!saveAsName.trim()) return;
-    const cleanName = saveAsName.trim().replace(/\.(sql|tsx|json)$/i, '');
-    const currentTabToSave = saveAsTarget || activeTab;
-    if (!currentTabToSave) return;
+  const resolveTargetFromTab = useCallback(
+    (tab?: TabItem | null): IDEObjectTarget | null => {
+      if (!tab) return null;
+      if (tab.type === 'types' || tab.type === 'json') return null;
 
-    const editorVal = editorRef.current && (currentTabToSave as TabItem).id === activeTabId
-      ? editorRef.current.getValue()
-      : ((currentTabToSave as TabItem).content || (currentTabToSave as TargetTabInfo).code || '');
+      const liveContent =
+        tab.id === activeTabId && editorRef.current && !isViewToggled
+          ? editorRef.current.getValue()
+          : tab.content;
 
-    const now = new Date().toISOString();
-    const type = currentTabToSave.type;
-
-    if (type === 'plugin') {
-      const pId = (currentTabToSave as TabItem).pluginId || (currentTabToSave as TargetTabInfo).id;
-      if (pId) {
-        engine.run('UPDATE t_gaw_plugins SET name = ?, description = ?, code = ?, updated_at = ? WHERE id = ?;', [
-          cleanName,
-          saveAsDescription.trim() || `Plugin ${cleanName}`,
-          editorVal,
-          now,
-          pId,
-        ]);
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.pluginId === pId || t.id === (currentTabToSave as TabItem).id
-              ? { ...t, title: formatPluginFilename(cleanName), content: editorVal, savedContent: editorVal, isDirty: false }
-              : t
-          )
-        );
-      } else {
-        const pluginId = `plugin_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now()}`;
-        engine.run(
-          'INSERT INTO t_gaw_plugins (id, name, version, enabled, icon, menu_category, route, description, code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [
-            pluginId,
-            cleanName,
-            '1.0.0',
-            1,
-            'Boxes',
-            'Custom',
-            `/${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-            saveAsDescription.trim() || `Custom plugin ${cleanName}`,
-            editorVal,
-            now,
-            now,
-          ]
-        );
-        openOrActivateItem({ type: 'plugin', id: pluginId, name: cleanName });
-      }
-      engine.notifyChange(true);
-      setDbVersion((v) => v + 1);
-      gawContext?.toast?.success?.(`Saved plugin "${formatPluginFilename(cleanName)}"`);
-    } else if (type === 'report') {
-      const rId = (currentTabToSave as TabItem).reportId || (currentTabToSave as TargetTabInfo).id;
-      if (rId) {
-        engine.saveReport({
-          id: rId,
+      if (tab.type === 'plugin') {
+        const plugin = tab.pluginId
+          ? allPlugins.find((p) => p.id === tab.pluginId)
+          : undefined;
+        const cleanName = (plugin?.name || tab.title).replace(/\.(tsx|ts|jsx|js)$/i, '');
+        return {
+          kind: 'component',
+          id: tab.pluginId,
           name: cleanName,
-          description: saveAsDescription.trim() || `Report ${cleanName}`,
-          query_id: '',
-          custom_sql: '',
-          config: typeof editorVal === 'string' ? editorVal : JSON.stringify(editorVal || {}),
-          created_at: now,
-        });
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.reportId === rId || t.id === (currentTabToSave as TabItem).id
-              ? { ...t, title: `${cleanName}.json`, content: editorVal, savedContent: editorVal, isDirty: false }
-              : t
-          )
-        );
-      } else {
-        const reportId = `r_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now()}`;
-        engine.saveReport({
-          id: reportId,
-          name: cleanName,
-          description: saveAsDescription.trim() || `Report ${cleanName}`,
-          query_id: '',
-          custom_sql: 'SELECT * FROM customers LIMIT 25;',
-          config: typeof editorVal === 'string' ? editorVal : JSON.stringify(editorVal || {}),
-          created_at: now,
-        });
-        openOrActivateItem({ type: 'report', id: reportId, name: cleanName });
+          isSystem: Boolean(tab.pluginId && isSystemPlugin({ id: tab.pluginId })),
+          tabId: tab.id,
+          content: liveContent,
+          description: plugin?.description || '',
+        };
       }
-      engine.notifyChange(true);
-      setDbVersion((v) => v + 1);
-      gawContext?.toast?.success?.(`Saved report "${cleanName}.json"`);
-    } else {
-      // Query / SQL / Table: Update existing query name or insert new if unsaved
-      const existingQueries = engine.getSavedQueries();
-      const targetQueryId = (currentTabToSave as TabItem).queryId || (currentTabToSave as TargetTabInfo).id;
-      const existing = existingQueries.find(
-        (q) => q.id === targetQueryId || q.name === (currentTabToSave as any).name || q.name === (currentTabToSave as any).title
+
+      if (tab.type === 'table') {
+        const objName = (tab.tableName || tab.title).replace(/\.sql$/i, '');
+        const schemaEntry = schema.find((s) => s.name.toLowerCase() === objName.toLowerCase());
+        const kind: IDEObjectKind = schemaEntry?.type === 'view' ? 'view' : 'table';
+        const isSys = Boolean(schemaEntry?.isSystem || engine.isSystemTable(objName));
+        return {
+          kind,
+          name: schemaEntry?.name || objName,
+          isSystem: isSys,
+          tabId: tab.id,
+          content: liveContent,
+        };
+      }
+
+      if (tab.type === 'query' || tab.type === 'sql') {
+        const cleanName = tab.title.replace(/\.sql$/i, '');
+        const saved = allQueries.find(
+          (q) => (tab.queryId && q.id === tab.queryId) || q.name === cleanName
+        );
+        return {
+          kind: 'query',
+          id: saved?.id || tab.queryId,
+          name: saved?.name || cleanName,
+          isSystem: false,
+          tabId: tab.id,
+          content: liveContent,
+          description: saved?.description || '',
+          isUnsavedScratchpad: !saved,
+        };
+      }
+
+      if (tab.type === 'report') {
+        const cleanName = tab.title.replace(/\.json$/i, '');
+        const saved = allReports.find(
+          (r) => (tab.reportId && r.id === tab.reportId) || r.name === cleanName
+        );
+        return {
+          kind: 'report',
+          id: saved?.id || tab.reportId,
+          name: saved?.name || cleanName,
+          isSystem: false,
+          tabId: tab.id,
+          content: liveContent,
+          description: saved?.description || '',
+        };
+      }
+
+      return null;
+    },
+    [activeTabId, isViewToggled, allPlugins, schema, allQueries, allReports, engine]
+  );
+
+  // Find an open tab corresponding to a specific Explorer object so we know its dirty state & live content
+  const findOpenTabForTarget = useCallback(
+    (kind: IDEObjectKind, id: string | undefined, name: string): TabItem | undefined => {
+      const cleanName = name.replace(/\.(tsx|ts|jsx|js|sql|json)$/i, '').toLowerCase();
+      return tabs.find((t) => {
+        if (kind === 'component') {
+          return t.type === 'plugin' && ((id && t.pluginId === id) || t.title.replace(/\.(tsx|ts|jsx|js)$/i, '').toLowerCase() === cleanName);
+        }
+        if (kind === 'table' || kind === 'view') {
+          return t.type === 'table' && (t.tableName || t.title.replace(/\.sql$/i, '')).toLowerCase() === cleanName;
+        }
+        if (kind === 'query') {
+          return (t.type === 'query' || t.type === 'sql') && ((id && t.queryId === id) || t.title.replace(/\.sql$/i, '').toLowerCase() === cleanName);
+        }
+        if (kind === 'report') {
+          return t.type === 'report' && ((id && t.reportId === id) || t.title.replace(/\.json$/i, '').toLowerCase() === cleanName);
+        }
+        return false;
+      });
+    },
+    [tabs]
+  );
+
+  // Evaluates whether Rename is permitted for a given target and returns a clear tooltip reason when disabled
+  const getRenamePermission = useCallback(
+    (target: IDEObjectTarget | null): { allowed: boolean; label: string; reason?: string } => {
+      if (!target) {
+        return {
+          allowed: false,
+          label: 'Rename…',
+          reason: 'Open or select a user component, table, view, query, or report to rename.',
+        };
+      }
+      const kindTitle =
+        target.kind === 'component'
+          ? 'Component'
+          : target.kind === 'table'
+          ? 'Table'
+          : target.kind === 'view'
+          ? 'View'
+          : target.kind === 'query'
+          ? 'Query'
+          : 'Report';
+
+      if (target.isSystem) {
+        return {
+          allowed: false,
+          label: `Rename ${kindTitle}…`,
+          reason: `System ${kindTitle.toLowerCase()}s cannot be renamed — use Save As… to create a user copy.`,
+        };
+      }
+      if (target.isUnsavedScratchpad) {
+        return {
+          allowed: false,
+          label: `Rename ${kindTitle}…`,
+          reason: 'Save this scratchpad first (or use Save As…) before renaming.',
+        };
+      }
+      return {
+        allowed: true,
+        label: `Rename ${kindTitle}…`,
+      };
+    },
+    []
+  );
+
+  // Suggest a unique, non-colliding copy name for Save As across all 5 object types
+  const suggestCopyName = useCallback(
+    (target: IDEObjectTarget): string => {
+      if (target.kind === 'table' || target.kind === 'view') {
+        // Strip reserved system prefixes so copying a System table/view starts with a valid User name
+        const stripped = target.name
+          .replace(/^t_gaw_ext_/i, '')
+          .replace(/^t_gaw_/i, '')
+          .replace(/^v_gaw_/i, '')
+          .replace(/^sqlite_/i, '')
+          .replace(/[^A-Za-z0-9_]+/g, '_');
+        const safeBase = /^[A-Za-z_]/.test(stripped) ? stripped : `user_${stripped || target.kind}`;
+        const existingLower = new Set(schema.map((s) => s.name.toLowerCase()));
+        let candidate = `${safeBase}_copy`;
+        let counter = 2;
+        while (existingLower.has(candidate.toLowerCase()) || engine.isSystemTable(candidate)) {
+          candidate = `${safeBase}_copy_${counter++}`;
+        }
+        return candidate;
+      }
+
+      if (target.kind === 'component') {
+        const existingLower = new Set(allPlugins.map((p) => (p.name || '').trim().toLowerCase()));
+        let candidate = `${target.name} Copy`;
+        let counter = 2;
+        while (existingLower.has(candidate.toLowerCase())) {
+          candidate = `${target.name} Copy ${counter++}`;
+        }
+        return candidate;
+      }
+
+      if (target.kind === 'query') {
+        if (target.isUnsavedScratchpad) return target.name;
+        const existingLower = new Set(allQueries.map((q) => (q.name || '').trim().toLowerCase()));
+        let candidate = `${target.name} Copy`;
+        let counter = 2;
+        while (existingLower.has(candidate.toLowerCase())) {
+          candidate = `${target.name} Copy ${counter++}`;
+        }
+        return candidate;
+      }
+
+      const existingLower = new Set(allReports.map((r) => (r.name || '').trim().toLowerCase()));
+      let candidate = `${target.name} Copy`;
+      let counter = 2;
+      while (existingLower.has(candidate.toLowerCase())) {
+        candidate = `${target.name} Copy ${counter++}`;
+      }
+      return candidate;
+    },
+    [schema, allPlugins, allQueries, allReports, engine]
+  );
+
+  // Open the type-aware Save As modal (always creates a new copy, leaving the original untouched)
+  const handleOpenSaveAs = useCallback(
+    (explicitTarget?: IDEObjectTarget | null) => {
+      const resolved = explicitTarget || resolveTargetFromTab(activeTab);
+      if (!resolved) {
+        gawContext?.toast?.warning?.(
+          'This workspace reference file is read-only and cannot be saved under a new name.'
+        );
+        return;
+      }
+      setObjectDialogState({
+        mode: 'saveAs',
+        target: resolved,
+        initialName: suggestCopyName(resolved),
+        initialDescription: resolved.description || '',
+      });
+    },
+    [activeTab, resolveTargetFromTab, suggestCopyName, gawContext]
+  );
+
+  // Open the type-aware Rename modal (disallows System objects and unsaved scratchpads)
+  const handleOpenRename = useCallback(
+    (explicitTarget?: IDEObjectTarget | null) => {
+      const resolved = explicitTarget || resolveTargetFromTab(activeTab);
+      const perm = getRenamePermission(resolved);
+      if (!resolved || !perm.allowed) {
+        if (perm.reason) {
+          gawContext?.toast?.warning?.(perm.reason);
+        }
+        return;
+      }
+
+      const references =
+        resolved.kind === 'table' || resolved.kind === 'view'
+          ? engine.findSqlObjectReferences(resolved.name)
+          : undefined;
+
+      setObjectDialogState({
+        mode: 'rename',
+        target: resolved,
+        initialName: resolved.name,
+        initialDescription: resolved.description || '',
+        references,
+      });
+    },
+    [activeTab, resolveTargetFromTab, getRenamePermission, engine, gawContext]
+  );
+
+  // Live name validator shared by Rename and Save As dialogs
+  const validateDialogName = useCallback(
+    (proposedName: string): string | null => {
+      if (!objectDialogState) return null;
+      const { mode, target } = objectDialogState;
+
+      if (target.kind === 'table' || target.kind === 'view') {
+        const res = engine.validateSqlObjectName(proposedName, {
+          allowExistingName: mode === 'rename' ? target.name : undefined,
+        });
+        return res.valid ? null : res.error || 'Invalid SQLite name.';
+      }
+
+      if (target.kind === 'component') {
+        const clean = proposedName.trim().replace(/\.(tsx|ts|jsx|js)$/i, '');
+        if (!clean) return 'Component name cannot be empty.';
+        const dup = allPlugins.find(
+          (p) =>
+            (mode === 'saveAs' || p.id !== target.id) &&
+            (p.name || '').trim().toLowerCase() === clean.toLowerCase()
+        );
+        return dup ? `A component named "${dup.name}" already exists.` : null;
+      }
+
+      if (target.kind === 'query') {
+        const clean = proposedName.trim().replace(/\.sql$/i, '');
+        if (!clean) return 'Query name cannot be empty.';
+        const dup = allQueries.find(
+          (q) =>
+            (mode === 'saveAs' || q.id !== target.id) &&
+            (q.name || '').trim().toLowerCase() === clean.toLowerCase()
+        );
+        return dup ? `A query named "${dup.name}" already exists.` : null;
+      }
+
+      const clean = proposedName.trim().replace(/\.json$/i, '');
+      if (!clean) return 'Report name cannot be empty.';
+      const dup = allReports.find(
+        (r) =>
+          (mode === 'saveAs' || r.id !== target.id) &&
+          (r.name || '').trim().toLowerCase() === clean.toLowerCase()
       );
+      return dup ? `A report named "${dup.name}" already exists.` : null;
+    },
+    [objectDialogState, engine, allPlugins, allQueries, allReports]
+  );
 
-      if (existing) {
-        engine.saveQuery({
-          id: existing.id,
-          name: cleanName,
-          description: saveAsDescription.trim() || existing.description || `Query ${cleanName}`,
-          query: editorVal,
-          params: existing.params || '{}',
-          layout: existing.layout || '{}',
-          created_at: existing.created_at || now,
+  // Execute confirmed Rename or Save As across SQLiteEngine, open tabs, Explorer, and eventBus
+  const handleConfirmObjectDialog = useCallback(
+    ({ name, description, copyData }: { name: string; description: string; copyData: boolean }) => {
+      if (!objectDialogState) return;
+      const { mode, target } = objectDialogState;
+
+      // Capture the latest live text from Monaco if this target is the active open tab
+      const liveContent =
+        target.tabId && target.tabId === activeTabId && editorRef.current && !isViewToggled
+          ? editorRef.current.getValue()
+          : target.content;
+
+      try {
+        if (mode === 'rename') {
+          if (target.kind === 'component' && target.id) {
+            const updated = engine.renamePlugin(target.id, name);
+            PluginEngine.clearCache(target.id);
+            const nextTitle = formatPluginFilename(updated.name);
+            setTabs((prev) =>
+              prev.map((t) =>
+                t.type === 'plugin' && t.pluginId === target.id
+                  ? { ...t, title: nextTitle }
+                  : t
+              )
+            );
+            setDbVersion((v) => v + 1);
+            gawContext?.eventBus?.emit?.('db_changed');
+            gawContext?.toast?.success?.(`Renamed component to "${nextTitle}".`);
+          } else if (target.kind === 'table' || target.kind === 'view') {
+            const oldName = target.name;
+            const cleanNew = name.trim();
+            if (target.kind === 'view') {
+              engine.renameView(oldName, cleanNew);
+            } else {
+              engine.renameTable(oldName, cleanNew);
+            }
+
+            const newTabId = `tab_table_${cleanNew}`;
+            const refreshedScript = engine.getTableIDEScript(cleanNew);
+            let matchedOldTabId: string | null = null;
+            let matchedWasClean = true;
+
+            setTabs((prev) =>
+              prev.map((t) => {
+                if (
+                  t.type === 'table' &&
+                  (t.tableName || t.title.replace(/\.sql$/i, '')).toLowerCase() ===
+                    oldName.toLowerCase()
+                ) {
+                  matchedOldTabId = t.id;
+                  matchedWasClean = !t.isDirty;
+                  return {
+                    ...t,
+                    id: newTabId,
+                    title: cleanNew,
+                    tableName: cleanNew,
+                    // Preserve unsaved edits if the tab was dirty; otherwise refresh generated DDL script
+                    content: t.isDirty ? t.content : refreshedScript,
+                    savedContent: refreshedScript,
+                  };
+                }
+                return t;
+              })
+            );
+
+            if (matchedOldTabId) {
+              const oldId = matchedOldTabId;
+              if (activeTabId === oldId) {
+                setActiveTabId(newTabId);
+                if (matchedWasClean && editorRef.current && !isViewToggled) {
+                  editorRef.current.setValue(refreshedScript);
+                }
+              }
+              setToggledTabIds((prev) => {
+                if (!(oldId in prev)) return prev;
+                const next = { ...prev };
+                next[newTabId] = next[oldId];
+                delete next[oldId];
+                return next;
+              });
+              if (savedCursorPosRef.current[oldId]) {
+                savedCursorPosRef.current[newTabId] = savedCursorPosRef.current[oldId];
+                delete savedCursorPosRef.current[oldId];
+              }
+            }
+
+            // Keep Explorer column-expansion state aligned with the renamed table/view
+            const folderPrefix = target.kind === 'view' ? 'view_' : 'table_';
+            setExpandedFolders((prev) => {
+              const oldKey = `${folderPrefix}${oldName}`;
+              if (!(oldKey in prev)) return prev;
+              const next = { ...prev, [`${folderPrefix}${cleanNew}`]: prev[oldKey] };
+              delete next[oldKey];
+              safeStorage.setItem('gaw_ide_expanded_folders', JSON.stringify(next));
+              return next;
+            });
+
+            lastExecutedTabContentRef.current = '';
+            setDbVersion((v) => v + 1);
+            gawContext?.eventBus?.emit?.('db_changed');
+            gawContext?.toast?.success?.(
+              `Renamed ${target.kind} "${oldName}" to "${cleanNew}".`
+            );
+          } else if (target.kind === 'query' && target.id) {
+            const updated = engine.renameQuery(target.id, name);
+            setTabs((prev) =>
+              prev.map((t) =>
+                (t.type === 'query' || t.type === 'sql') && t.queryId === target.id
+                  ? { ...t, title: updated.name }
+                  : t
+              )
+            );
+            setDbVersion((v) => v + 1);
+            gawContext?.eventBus?.emit?.('db_changed');
+            gawContext?.toast?.success?.(`Renamed query to "${updated.name}".`);
+          } else if (target.kind === 'report' && target.id) {
+            const updated = engine.renameReport(target.id, name);
+            const nextTitle = `${updated.name}.json`;
+            let updatedActiveEditorJson: string | null = null;
+
+            setTabs((prev) =>
+              prev.map((t) => {
+                if (t.type !== 'report' || t.reportId !== target.id) return t;
+                let nextContent = t.content;
+                try {
+                  const parsed = JSON.parse(t.content);
+                  parsed.name = updated.name;
+                  nextContent = JSON.stringify(parsed, null, 2);
+                } catch {
+                  // Preserve invalid JSON edits as-is while still updating the tab title
+                }
+                if (t.id === activeTabId) {
+                  updatedActiveEditorJson = nextContent;
+                }
+                return {
+                  ...t,
+                  title: nextTitle,
+                  content: nextContent,
+                  savedContent: t.isDirty ? t.savedContent : nextContent,
+                };
+              })
+            );
+
+            if (updatedActiveEditorJson !== null && editorRef.current && !isViewToggled) {
+              editorRef.current.setValue(updatedActiveEditorJson);
+            }
+
+            setDbVersion((v) => v + 1);
+            gawContext?.eventBus?.emit?.('db_changed');
+            gawContext?.toast?.success?.(`Renamed report to "${nextTitle}".`);
+          }
+        } else {
+          // --- SAVE AS (always creates a brand-new copy, leaving the original untouched) ---
+          if (target.kind === 'component') {
+            const created = engine.duplicatePlugin(target.id, {
+              name,
+              description,
+              code: liveContent,
+            });
+            setExpandedFolders((prev) => {
+              const next = { ...prev, plugins: true, pluginsUser: true };
+              safeStorage.setItem('gaw_ide_expanded_folders', JSON.stringify(next));
+              return next;
+            });
+            setDbVersion((v) => v + 1);
+            gawContext?.eventBus?.emit?.('db_changed');
+            openOrActivateItem({ type: 'plugin', id: created.id, name: created.name });
+            gawContext?.toast?.success?.(
+              `Saved copy as "${formatPluginFilename(created.name)}" under User components.`
+            );
+          } else if (target.kind === 'table') {
+            const cleanNew = name.trim();
+            const { rowCount } = engine.duplicateTable(target.name, cleanNew, copyData);
+            setExpandedFolders((prev) => {
+              const next = { ...prev, tables: true, tablesUser: true };
+              safeStorage.setItem('gaw_ide_expanded_folders', JSON.stringify(next));
+              return next;
+            });
+            setDbVersion((v) => v + 1);
+            gawContext?.eventBus?.emit?.('db_changed');
+            openOrActivateItem({ type: 'table', name: cleanNew });
+            gawContext?.toast?.success?.(
+              copyData
+                ? `Saved table copy "${cleanNew}" (${rowCount} ${rowCount === 1 ? 'row' : 'rows'} copied).`
+                : `Saved empty table structure copy "${cleanNew}".`
+            );
+          } else if (target.kind === 'view') {
+            const cleanNew = name.trim();
+            engine.duplicateView(target.name, cleanNew);
+            setExpandedFolders((prev) => {
+              const next = { ...prev, views: true, viewsUser: true };
+              safeStorage.setItem('gaw_ide_expanded_folders', JSON.stringify(next));
+              return next;
+            });
+            setDbVersion((v) => v + 1);
+            gawContext?.eventBus?.emit?.('db_changed');
+            openOrActivateItem({ type: 'table', name: cleanNew });
+            gawContext?.toast?.success?.(`Saved view copy "${cleanNew}".`);
+          } else if (target.kind === 'query') {
+            const created = engine.duplicateQuery(target.id, {
+              name,
+              description,
+              query: liveContent,
+            });
+            setExpandedFolders((prev) => {
+              const next = { ...prev, queries: true };
+              safeStorage.setItem('gaw_ide_expanded_folders', JSON.stringify(next));
+              return next;
+            });
+            if (target.isUnsavedScratchpad && target.tabId) {
+              const nextTabId = `tab_query_${created.id}`;
+              setTabs((prev) =>
+                prev.map((t) =>
+                  t.id === target.tabId
+                    ? {
+                        ...t,
+                        id: nextTabId,
+                        type: 'query',
+                        title: created.name,
+                        queryId: created.id,
+                        content: created.query,
+                        savedContent: created.query,
+                        isDirty: false,
+                      }
+                    : t
+                )
+              );
+              if (activeTabId === target.tabId) {
+                setActiveTabId(nextTabId);
+              }
+            } else {
+              openOrActivateItem({
+                type: 'query',
+                id: created.id,
+                name: created.name,
+                code: created.query,
+              });
+            }
+            setDbVersion((v) => v + 1);
+            gawContext?.eventBus?.emit?.('db_changed');
+            gawContext?.toast?.success?.(`Saved query copy "${created.name}".`);
+          } else if (target.kind === 'report') {
+            const created = engine.duplicateReport(target.id, {
+              name,
+              description,
+              rawJson: liveContent,
+            });
+            setExpandedFolders((prev) => {
+              const next = { ...prev, reports: true };
+              safeStorage.setItem('gaw_ide_expanded_folders', JSON.stringify(next));
+              return next;
+            });
+            setDbVersion((v) => v + 1);
+            gawContext?.eventBus?.emit?.('db_changed');
+            openOrActivateItem({ type: 'report', id: created.id, name: created.name });
+            gawContext?.toast?.success?.(`Saved report copy "${created.name}.json".`);
+          }
+        }
+
+        setObjectDialogState(null);
+        setTimeout(() => editorRef.current?.focus(), 20);
+      } catch (err: any) {
+        gawContext?.toast?.error?.(err?.message || 'Operation failed.');
+      }
+    },
+    [objectDialogState, activeTabId, isViewToggled, engine, gawContext, openOrActivateItem]
+  );
+
+  // Save a specific open tab (invoked by the Explorer right-click menu's Save option)
+  const handleSaveSpecificTab = useCallback(
+    async (tabId: string) => {
+      if (tabId === activeTabId) {
+        await handleSaveActiveTabRef.current?.();
+        return;
+      }
+      const targetTab = tabsRef.current.find((t) => t.id === tabId);
+      if (!targetTab) return;
+
+      if (targetTab.type === 'plugin' && targetTab.pluginId) {
+        engine.savePlugin({
+          id: targetTab.pluginId,
+          name: targetTab.title.replace(/\.(tsx|ts|jsx|js)$/i, ''),
+          code: targetTab.content,
         });
+        PluginEngine.clearCache(targetTab.pluginId);
         setTabs((prev) =>
           prev.map((t) =>
-            t.queryId === existing.id || t.id === (currentTabToSave as TabItem).id
-              ? { ...t, title: cleanName, content: editorVal, savedContent: editorVal, isDirty: false }
-              : t
+            t.id === tabId ? { ...t, savedContent: t.content, isDirty: false } : t
           )
         );
-        gawContext?.toast?.success?.(`Renamed query to "${cleanName}"`);
-      } else {
-        const queryId = targetQueryId || `q_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now()}`;
+        gawContext?.toast?.success?.(`Saved ${targetTab.title}`);
+      } else if (targetTab.type === 'query' || targetTab.type === 'sql') {
+        const cleanName = targetTab.title.replace(/\.sql$/i, '');
+        const existing = engine.getSavedQueries().find((q) => q.id === targetTab.queryId || q.name === cleanName);
+        const queryId = targetTab.queryId || existing?.id || `q_${Date.now()}`;
         engine.saveQuery({
           id: queryId,
           name: cleanName,
-          description: saveAsDescription.trim() || `Saved query ${cleanName}`,
-          query: editorVal,
-          params: '{}',
-          layout: '{}',
-          created_at: now,
+          description: existing?.description || 'Custom Query saved from IDE',
+          query: targetTab.content,
+          params: existing?.params || '{}',
+          layout: existing?.layout || '{}',
+          created_at: existing?.created_at || new Date().toISOString(),
         });
         setTabs((prev) =>
           prev.map((t) =>
-            t.id === (currentTabToSave as TabItem).id
-              ? { ...t, title: cleanName, content: editorVal, savedContent: editorVal, isDirty: false, queryId }
+            t.id === tabId ? { ...t, savedContent: t.content, isDirty: false, queryId } : t
+          )
+        );
+        gawContext?.toast?.success?.(`Saved query "${cleanName}"`);
+      } else if (targetTab.type === 'report' && targetTab.reportId) {
+        try {
+          const parsed = JSON.parse(targetTab.content);
+          engine.saveReport({
+            id: targetTab.reportId,
+            name: parsed.name || targetTab.title.replace(/\.json$/i, ''),
+            description: parsed.description || '',
+            query_id: parsed.query_id || '',
+            custom_sql: parsed.custom_sql || '',
+            config: typeof parsed.config === 'string' ? parsed.config : JSON.stringify(parsed.config || {}),
+            created_at: parsed.created_at || new Date().toISOString(),
+          });
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === tabId ? { ...t, savedContent: t.content, isDirty: false } : t
+            )
+          );
+          gawContext?.toast?.success?.(`Saved ${targetTab.title}`);
+        } catch (err: any) {
+          gawContext?.toast?.error?.(`Invalid JSON in report "${targetTab.title}": ${err.message}`);
+        }
+      }
+    },
+    [activeTabId, engine, gawContext]
+  );
+
+  // Delete an item directly from the Explorer right-click menu (protects System objects)
+  const handleDeleteExplorerTarget = useCallback(
+    (target: IDEObjectTarget) => {
+      if (target.isSystem) {
+        gawContext?.toast?.warning?.(
+          `System ${target.kind} "${target.name}" is protected and cannot be deleted.`
+        );
+        return;
+      }
+
+      if (target.kind === 'component' && target.id) {
+        if (onDeleteObject) {
+          onDeleteObject('plugin', target.id, target.name);
+        } else {
+          engine.deletePlugin(target.id);
+          if (target.tabId) closeTab(target.tabId);
+          setDbVersion((v) => v + 1);
+          gawContext?.eventBus?.emit?.('db_changed');
+          gawContext?.toast?.info?.(`Deleted component "${formatPluginFilename(target.name)}".`);
+        }
+      } else if (target.kind === 'query' && target.id) {
+        const existing = engine.getSavedQueries().find((q) => q.id === target.id);
+        if (existing) {
+          deletedQueriesUndoStackRef.current.push({
+            id: existing.id,
+            name: existing.name,
+            description: existing.description || '',
+            query: existing.query,
+            params: existing.params,
+            layout: existing.layout,
+            created_at: existing.created_at,
+          });
+          engine.deleteQuery(existing.id);
+          if (target.tabId) closeTab(target.tabId);
+          setDbVersion((v) => v + 1);
+          gawContext?.eventBus?.emit?.('db_changed');
+          gawContext?.toast?.info?.(
+            `Deleted query "${existing.name}". Press Ctrl+Z or Edit -> Undo to restore.`
+          );
+        }
+      } else if (target.kind === 'report' && target.id) {
+        if (onDeleteObject) {
+          onDeleteObject('report', target.id, target.name);
+        } else {
+          engine.deleteReport(target.id);
+          if (target.tabId) closeTab(target.tabId);
+          setDbVersion((v) => v + 1);
+          gawContext?.eventBus?.emit?.('db_changed');
+          gawContext?.toast?.info?.(`Deleted report "${target.name}.json".`);
+        }
+      } else if (target.kind === 'table' || target.kind === 'view') {
+        // Open the table/view tab in code view and load its safe commented DROP script
+        openOrActivateItem({ type: 'table', name: target.name }, { source: 'forceCode' });
+        const dropScript = engine.getTableDropScript(target.name);
+        const tabId = `tab_table_${target.name}`;
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === tabId || (t.type === 'table' && (t.tableName || t.title) === target.name)
+              ? { ...t, content: dropScript, savedContent: dropScript, isDirty: false }
               : t
           )
         );
-        openOrActivateItem({ type: 'query', id: queryId, name: cleanName, code: editorVal });
-        gawContext?.toast?.success?.(`Saved query as "${cleanName}"`);
+        setTimeout(() => {
+          if (editorRef.current) editorRef.current.setValue(dropScript);
+        }, 30);
+        gawContext?.toast?.info?.(
+          `Loaded DROP statement for ${target.kind} "${target.name}". Press Ctrl+/ to uncomment, then Save to create a query.`
+        );
       }
-      engine.notifyChange(true);
-      setDbVersion((v) => v + 1);
-    }
-
-    setShowSaveAsModal(false);
-  }, [saveAsName, saveAsDescription, saveAsTarget, activeTab, activeTabId, engine, gawContext, openOrActivateItem]);
+    },
+    [engine, onDeleteObject, closeTab, openOrActivateItem, gawContext]
+  );
 
   handleSaveActiveTabRef.current = handleSaveActiveTab;
   handleDeleteActiveItemRef.current = handleDeleteActiveItem;
   handleToggleViewInIDERef.current = handleToggleViewInIDE;
-  handleOpenSaveAsRef.current = handleOpenSaveAs;
+  handleOpenSaveAsRef.current = () => handleOpenSaveAs();
+  handleOpenRenameRef.current = () => handleOpenRename();
 
   // Component creation and cloud/local import are handled by the 'New Component' system component (plugin_new_component)
 
@@ -2840,6 +3430,271 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const handleOpenNewComponent = useCallback(() => {
     openAndTogglePlugin('plugin_new_component', 'New Component');
   }, [openAndTogglePlugin]);
+
+  // --- Explorer Right-Click Context Menu Builders ---
+
+  const handleOpenExplorerFolderContextMenu = useCallback(
+    (e: React.MouseEvent, kind: IDEObjectKind, folderTitle: string) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAllMenus();
+
+      const newActionMap: Record<
+        IDEObjectKind,
+        { label: string; shortcut: string; run: () => void }
+      > = {
+        component: {
+          label: 'New Component…',
+          shortcut: getMenuShortcut('file.new.component'),
+          run: () => handleOpenNewComponent(),
+        },
+        table: {
+          label: 'New Table…',
+          shortcut: getMenuShortcut('file.new.table'),
+          run: () => handleAddNewTable(),
+        },
+        view: {
+          label: 'New View…',
+          shortcut: getMenuShortcut('file.new.view'),
+          run: () => handleAddNewView(),
+        },
+        query: {
+          label: 'New Query',
+          shortcut: getMenuShortcut('file.new.query'),
+          run: () => handleAddNewQuery(),
+        },
+        report: {
+          label: 'New Report',
+          shortcut: getMenuShortcut('file.new.report'),
+          run: () => handleAddNewReport(),
+        },
+      };
+
+      const info = newActionMap[kind];
+      setExplorerContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        headerLabel: folderTitle,
+        headerSublabel: 'Explorer Folder',
+        items: [
+          {
+            id: `ctx_new_${kind}`,
+            label: info.label,
+            shortcut: info.shortcut,
+            icon: 'new',
+            onSelect: info.run,
+          },
+        ],
+      });
+    },
+    [
+      closeAllMenus,
+      getMenuShortcut,
+      handleOpenNewComponent,
+      handleAddNewTable,
+      handleAddNewView,
+      handleAddNewQuery,
+      handleAddNewReport,
+    ]
+  );
+
+  const handleOpenExplorerItemContextMenu = useCallback(
+    (
+      e: React.MouseEvent,
+      rawTarget: {
+        kind: IDEObjectKind;
+        id?: string;
+        name: string;
+        isSystem: boolean;
+        content?: string;
+        description?: string;
+      }
+    ) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAllMenus();
+
+      const openTab = findOpenTabForTarget(rawTarget.kind, rawTarget.id, rawTarget.name);
+      const isOpenDirty = Boolean(
+        openTab &&
+          (openTab.isDirty ||
+            (openTab.id === activeTabId &&
+              editorRef.current &&
+              !isViewToggled &&
+              editorRef.current.getValue() !== (openTab.savedContent ?? openTab.content)))
+      );
+
+      const resolvedContent =
+        openTab
+          ? openTab.id === activeTabId && editorRef.current && !isViewToggled
+            ? editorRef.current.getValue()
+            : openTab.content
+          : rawTarget.content;
+
+      const target: IDEObjectTarget = {
+        kind: rawTarget.kind,
+        id: rawTarget.id,
+        name: rawTarget.name,
+        isSystem: rawTarget.isSystem,
+        tabId: openTab?.id,
+        content: resolvedContent,
+        description: rawTarget.description,
+      };
+
+      const renamePerm = getRenamePermission(target);
+
+      const kindDisplay =
+        target.kind === 'component'
+          ? 'Component'
+          : target.kind === 'table'
+          ? 'Table'
+          : target.kind === 'view'
+          ? 'View'
+          : target.kind === 'query'
+          ? 'Query'
+          : 'Report';
+
+      const displayFileName =
+        target.kind === 'component'
+          ? target.isSystem
+            ? target.name
+            : formatPluginFilename(target.name)
+          : target.kind === 'report'
+          ? `${target.name}.json`
+          : target.name;
+
+      const openTabPayload: TargetTabInfo =
+        target.kind === 'component'
+          ? { type: 'plugin', id: target.id, name: target.name }
+          : target.kind === 'table' || target.kind === 'view'
+          ? { type: 'table', name: target.name }
+          : target.kind === 'query'
+          ? { type: 'query', id: target.id, name: target.name }
+          : { type: 'report', id: target.id, name: target.name };
+
+      const altViewLabel =
+        target.kind === 'component'
+          ? 'Open Live UI'
+          : target.kind === 'table' || target.kind === 'view'
+          ? 'Open Data Grid'
+          : target.kind === 'query'
+          ? 'Open Results'
+          : 'Open Report Preview';
+
+      const newSiblingAction =
+        target.kind === 'component'
+          ? { label: 'New Component…', run: () => handleOpenNewComponent() }
+          : target.kind === 'table'
+          ? { label: 'New Table…', run: () => handleAddNewTable() }
+          : target.kind === 'view'
+          ? { label: 'New View…', run: () => handleAddNewView() }
+          : target.kind === 'query'
+          ? { label: 'New Query', run: () => handleAddNewQuery() }
+          : { label: 'New Report', run: () => handleAddNewReport() };
+
+      const items: ExplorerContextMenuItem[] = [
+        {
+          id: 'ctx_open_code',
+          label: target.kind === 'component' ? 'Open Code (.tsx)' : 'Open Code / SQL',
+          icon: 'open',
+          onSelect: () => openOrActivateItem(openTabPayload, { source: 'forceCode' }),
+        },
+        {
+          id: 'ctx_open_alt',
+          label: altViewLabel,
+          icon: 'openAlt',
+          onSelect: () => openOrActivateItem(openTabPayload, { source: 'forceView' }),
+        },
+        {
+          id: 'ctx_save',
+          label: 'Save',
+          shortcut: getMenuShortcut('file.save'),
+          icon: 'save',
+          dividerBefore: true,
+          disabled: !openTab || !isOpenDirty,
+          tooltip: !openTab
+            ? 'Open this item in an editor tab to save changes.'
+            : !isOpenDirty
+            ? 'No unsaved changes for this item.'
+            : `Save changes to "${displayFileName}"`,
+          onSelect: () => {
+            if (openTab) {
+              void handleSaveSpecificTab(openTab.id);
+            }
+          },
+        },
+        {
+          id: 'ctx_save_as',
+          label: target.isSystem ? 'Save As User Copy…' : 'Save As…',
+          shortcut: getMenuShortcut('file.saveAs'),
+          icon: 'saveAs',
+          tooltip: target.isSystem
+            ? `Create an editable User copy of System ${kindDisplay.toLowerCase()} "${target.name}"`
+            : `Save a copy of "${displayFileName}" under a new name`,
+          onSelect: () => handleOpenSaveAs(target),
+        },
+        {
+          id: 'ctx_rename',
+          label: 'Rename…',
+          shortcut: getMenuShortcut('file.rename'),
+          icon: 'rename',
+          disabled: !renamePerm.allowed,
+          tooltip: renamePerm.allowed
+            ? `Rename "${displayFileName}" in place`
+            : renamePerm.reason,
+          onSelect: () => handleOpenRename(target),
+        },
+        {
+          id: 'ctx_new',
+          label: newSiblingAction.label,
+          icon: 'new',
+          dividerBefore: true,
+          onSelect: newSiblingAction.run,
+        },
+        {
+          id: 'ctx_delete',
+          label:
+            target.kind === 'table' || target.kind === 'view'
+              ? `Delete ${kindDisplay} (DROP Script)`
+              : `Delete ${kindDisplay}`,
+          icon: 'delete',
+          danger: true,
+          dividerBefore: true,
+          disabled: target.isSystem,
+          tooltip: target.isSystem
+            ? `System ${kindDisplay.toLowerCase()}s are protected and cannot be deleted.`
+            : `Delete "${displayFileName}"`,
+          onSelect: () => handleDeleteExplorerTarget(target),
+        },
+      ];
+
+      setExplorerContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        headerLabel: displayFileName,
+        headerSublabel: `${target.isSystem ? 'System' : 'User'} ${kindDisplay}`,
+        items,
+      });
+    },
+    [
+      closeAllMenus,
+      findOpenTabForTarget,
+      activeTabId,
+      isViewToggled,
+      getRenamePermission,
+      getMenuShortcut,
+      openOrActivateItem,
+      handleSaveSpecificTab,
+      handleOpenSaveAs,
+      handleOpenRename,
+      handleOpenNewComponent,
+      handleAddNewTable,
+      handleAddNewView,
+      handleAddNewQuery,
+      handleAddNewReport,
+      handleDeleteExplorerTarget,
+    ]
+  );
 
   // Open Keyboard Shortcuts system component on either System or Custom tab
   const handleOpenShortcutsComponent = useCallback(
@@ -3105,6 +3960,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     'file.openDrive.local': () => handleOpenDrive('local'),
     'file.save': () => handleSaveActiveTabRef.current?.(),
     'file.saveAs': () => handleOpenSaveAsRef.current?.(),
+    'file.rename': () => handleOpenRenameRef.current?.(),
     'file.saveAll': () => {
       saveDirtyTabsRef.current?.();
     },
@@ -3222,9 +4078,15 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       },
       {
         id: 'cmd_save_as',
-        title: 'File: Save As...',
-        shortcut: 'Ctrl+Shift+S',
+        title: 'File: Save As…',
+        shortcut: getMenuShortcut('file.saveAs'),
         action: () => handleOpenSaveAs(),
+      },
+      {
+        id: 'cmd_rename',
+        title: 'File: Rename Active Item…',
+        shortcut: getMenuShortcut('file.rename'),
+        action: () => handleOpenRename(),
       },
       {
         id: 'cmd_toggle_theme',
@@ -3430,7 +4292,18 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   // Active query result to render
   const currentResult = queryResults[activeResultIndex] || queryResults[0];
 
-  // Determines whether the currently active tab can be deleted (protects system plugins, system tables, and virtual files)
+  // Active tab object metadata & context-dependent Rename / Save As / Delete eligibility
+  const activeObjectTarget = useMemo(
+    () => resolveTargetFromTab(activeTab),
+    [activeTab, resolveTargetFromTab]
+  );
+
+  const activeRenameStatus = useMemo(
+    () => getRenamePermission(activeObjectTarget),
+    [activeObjectTarget, getRenamePermission]
+  );
+
+  // Determines whether the currently active tab can be deleted (protects system plugins, system tables/views, and virtual files)
   const canDeleteActiveTab = useMemo(() => {
     if (!activeTab) return false;
     if (activeTab.type === 'types' || activeTab.type === 'json') return false;
@@ -3439,10 +4312,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }
     if (activeTab.type === 'table') {
       const tableName = (activeTab.tableName || activeTab.title || '').replace(/\.sql$/i, '');
-      if (tableName.toLowerCase().startsWith('t_gaw_')) return false;
+      if (engine.isSystemTable(tableName)) return false;
     }
     return true;
-  }, [activeTab]);
+  }, [activeTab, engine]);
 
   // Resolves the live shortcut string displayed in toolbar tooltips for any catalogued IDE action
   const getToolbarShortcutLabel = useCallback(
@@ -3493,8 +4366,28 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       run: () => handleSaveActiveTabRef.current?.(),
     },
     'file.saveAs': {
-      disabled: !activeTab,
+      disabled: !activeObjectTarget,
+      tooltipOverride: activeObjectTarget
+        ? `Save ${
+            activeObjectTarget.kind === 'component'
+              ? 'Component'
+              : activeObjectTarget.kind === 'table'
+              ? 'Table'
+              : activeObjectTarget.kind === 'view'
+              ? 'View'
+              : activeObjectTarget.kind === 'query'
+              ? 'Query'
+              : 'Report'
+          } As…`
+        : 'Save As…',
       run: () => handleOpenSaveAsRef.current?.(),
+    },
+    'file.rename': {
+      disabled: !activeRenameStatus.allowed,
+      tooltipOverride: activeRenameStatus.allowed
+        ? activeRenameStatus.label
+        : activeRenameStatus.reason || 'Rename…',
+      run: () => handleOpenRenameRef.current?.(),
     },
     'file.saveAll': {
       run: () => {
@@ -3505,7 +4398,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       disabled: !canDeleteActiveTab,
       tooltipOverride:
         activeTab?.type === 'table'
-          ? 'Delete Active Table (Load DROP Script)'
+          ? `Delete Active ${activeObjectTarget?.kind === 'view' ? 'View' : 'Table'} (Load DROP Script)`
           : 'Delete Active Item',
       run: () => handleDeleteActiveItemRef.current?.(),
     },
@@ -3897,6 +4790,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         shortcut: getMenuShortcut('file.saveAs'),
         disabled: actionRuntimeMap['file.saveAs'].disabled,
         action: () => actionRuntimeMap['file.saveAs'].run(),
+      },
+      {
+        label: activeRenameStatus.label,
+        mnemonic: 'R',
+        shortcut: getMenuShortcut('file.rename'),
+        disabled: actionRuntimeMap['file.rename'].disabled,
+        action: () => actionRuntimeMap['file.rename'].run(),
       },
       {
         label: 'Save All',
@@ -4633,7 +5533,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             {/* Content for Activity */}
             <div
               ref={sidebarContentRef}
-              onScroll={handleSidebarScroll}
+              onScroll={(e) => {
+                handleSidebarScroll(e);
+                if (explorerContextMenu) setExplorerContextMenu(null);
+              }}
               className="flex-1 overflow-y-auto p-2 space-y-3"
             >
               {/* TAB A: EXPLORER */}
@@ -4643,6 +5546,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                   <div>
                     <div
                       onClick={() => toggleFolder('plugins')}
+                      onContextMenu={(e) => handleOpenExplorerFolderContextMenu(e, 'component', 'Components')}
                       className={`flex items-center justify-between px-2 py-1 font-bold cursor-pointer rounded transition group ${
                         isDark ? 'text-slate-300 hover:text-white hover:bg-[#2a2d2e]' : 'text-slate-950 font-extrabold hover:text-black hover:bg-slate-100'
                       }`}
@@ -4691,6 +5595,16 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                 <div
                                   key={p.id}
                                   onClick={() => openOrActivateItem({ type: 'plugin', id: p.id, name: p.name }, { source: 'explorer' })}
+                                  onContextMenu={(e) =>
+                                    handleOpenExplorerItemContextMenu(e, {
+                                      kind: 'component',
+                                      id: p.id,
+                                      name: p.name,
+                                      isSystem: true,
+                                      content: p.code,
+                                      description: p.description,
+                                    })
+                                  }
                                   title={
                                     defaultCodeView
                                       ? `Open "${p.name}" in Code View (or activate existing tab; Ctrl+Shift+K for Live UI)`
@@ -4738,6 +5652,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                         <div>
                           <div
                             onClick={() => toggleFolder('pluginsUser')}
+                            onContextMenu={(e) => handleOpenExplorerFolderContextMenu(e, 'component', 'User Components')}
                             className={`flex items-center justify-between px-2 py-0.5 text-[11px] font-semibold cursor-pointer rounded transition ${
                               isDark ? 'text-emerald-300 hover:text-emerald-200' : 'text-emerald-500 hover:text-emerald-600'
                             }`}
@@ -4770,6 +5685,16 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                 <div
                                   key={p.id}
                                   onClick={() => openOrActivateItem({ type: 'plugin', id: p.id, name: p.name }, { source: 'explorer' })}
+                                  onContextMenu={(e) =>
+                                    handleOpenExplorerItemContextMenu(e, {
+                                      kind: 'component',
+                                      id: p.id,
+                                      name: p.name,
+                                      isSystem: false,
+                                      content: p.code,
+                                      description: p.description,
+                                    })
+                                  }
                                   title={
                                     defaultCodeView
                                       ? `Open "${formatPluginFilename(p.name)}" in Code View (or activate existing tab; Ctrl+Shift+K for Live UI)`
@@ -4820,6 +5745,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                   <div>
                     <div
                       onClick={() => toggleFolder('tables')}
+                      onContextMenu={(e) => handleOpenExplorerFolderContextMenu(e, 'table', 'Tables')}
                       className={`flex items-center justify-between px-2 py-1 font-bold cursor-pointer rounded transition group ${
                         isDark ? 'text-slate-300 hover:text-white hover:bg-[#2a2d2e]' : 'text-slate-950 font-extrabold hover:text-black hover:bg-slate-100'
                       }`}
@@ -4850,6 +5776,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                         <div>
                           <div
                             onClick={() => toggleFolder('tablesUser')}
+                            onContextMenu={(e) => handleOpenExplorerFolderContextMenu(e, 'table', 'User Tables')}
                             className={`flex items-center justify-between px-2 py-0.5 text-[11px] font-semibold cursor-pointer rounded transition ${
                               isDark ? 'text-emerald-300 hover:text-emerald-200' : 'text-emerald-500 hover:text-emerald-600'
                             }`}
@@ -4884,6 +5811,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                 return (
                                   <div key={t.name} className="space-y-0.5">
                                     <div
+                                      onContextMenu={(e) =>
+                                        handleOpenExplorerItemContextMenu(e, {
+                                          kind: 'table',
+                                          name: t.name,
+                                          isSystem: false,
+                                        })
+                                      }
                                       className={`flex items-center justify-between gap-1 px-1.5 py-1 rounded cursor-pointer transition select-text group ${getItemClass(
                                         'table',
                                         undefined,
@@ -5011,6 +5945,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                   return (
                                     <div key={t.name} className="space-y-0.5">
                                       <div
+                                        onContextMenu={(e) =>
+                                          handleOpenExplorerItemContextMenu(e, {
+                                            kind: 'table',
+                                            name: t.name,
+                                            isSystem: true,
+                                          })
+                                        }
                                         className={`flex items-center justify-between gap-1 px-1.5 py-1 rounded cursor-pointer transition select-text group ${getItemClass(
                                           'table',
                                           undefined,
@@ -5110,6 +6051,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                   <div>
                     <div
                       onClick={() => toggleFolder('views')}
+                      onContextMenu={(e) => handleOpenExplorerFolderContextMenu(e, 'view', 'Views')}
                       className={`flex items-center justify-between px-2 py-1 font-bold cursor-pointer rounded transition group ${
                         isDark ? 'text-slate-300 hover:text-white hover:bg-[#2a2d2e]' : 'text-slate-950 font-extrabold hover:text-black hover:bg-slate-100'
                       }`}
@@ -5140,6 +6082,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                         <div>
                           <div
                             onClick={() => toggleFolder('viewsUser')}
+                            onContextMenu={(e) => handleOpenExplorerFolderContextMenu(e, 'view', 'User Views')}
                             className={`flex items-center justify-between px-2 py-0.5 text-[11px] font-semibold cursor-pointer rounded transition ${
                               isDark ? 'text-emerald-300 hover:text-emerald-200' : 'text-emerald-500 hover:text-emerald-600'
                             }`}
@@ -5174,6 +6117,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                 return (
                                   <div key={v.name} className="space-y-0.5">
                                     <div
+                                      onContextMenu={(e) =>
+                                        handleOpenExplorerItemContextMenu(e, {
+                                          kind: 'view',
+                                          name: v.name,
+                                          isSystem: false,
+                                        })
+                                      }
                                       className={`flex items-center justify-between gap-1 px-1.5 py-1 rounded cursor-pointer transition select-text group ${getItemClass(
                                         'table',
                                         undefined,
@@ -5292,6 +6242,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                   return (
                                     <div key={v.name} className="space-y-0.5">
                                       <div
+                                        onContextMenu={(e) =>
+                                          handleOpenExplorerItemContextMenu(e, {
+                                            kind: 'view',
+                                            name: v.name,
+                                            isSystem: true,
+                                          })
+                                        }
                                         className={`flex items-center justify-between gap-1 px-1.5 py-1 rounded cursor-pointer transition select-text group ${getItemClass(
                                           'table',
                                           undefined,
@@ -5382,6 +6339,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                   <div>
                     <div
                       onClick={() => toggleFolder('queries')}
+                      onContextMenu={(e) => handleOpenExplorerFolderContextMenu(e, 'query', 'Queries')}
                       className={`flex items-center justify-between px-2 py-1 font-bold cursor-pointer rounded transition group ${
                         isDark ? 'text-slate-300 hover:text-white hover:bg-[#2a2d2e]' : 'text-slate-950 font-extrabold hover:text-black hover:bg-slate-100'
                       }`}
@@ -5411,6 +6369,16 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                           <div
                             key={q.id}
                             onClick={() => openOrActivateItem({ type: 'query', id: q.id, name: q.name }, { source: 'explorer' })}
+                            onContextMenu={(e) =>
+                              handleOpenExplorerItemContextMenu(e, {
+                                kind: 'query',
+                                id: q.id,
+                                name: q.name.replace(/\.sql$/i, ''),
+                                isSystem: false,
+                                content: q.query,
+                                description: q.description,
+                              })
+                            }
                             className={`group flex items-center justify-between px-2 py-1 rounded cursor-pointer transition select-text ${getItemClass(
                               'query',
                               q.id,
@@ -5427,12 +6395,21 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleOpenSaveAs({ type: 'query', id: q.id, name: q.name, code: q.query });
+                                const openTab = findOpenTabForTarget('query', q.id, q.name);
+                                handleOpenSaveAs({
+                                  kind: 'query',
+                                  id: q.id,
+                                  name: q.name.replace(/\.sql$/i, ''),
+                                  isSystem: false,
+                                  tabId: openTab?.id,
+                                  content: openTab ? openTab.content : q.query,
+                                  description: q.description,
+                                });
                               }}
                               className={`p-0.5 rounded opacity-0 group-hover:opacity-100 transition flex-shrink-0 ${
                                 isDark ? 'hover:bg-slate-700 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-600 hover:text-black'
                               }`}
-                              title="Save As..."
+                              title="Save Copy As…"
                             >
                               <SaveAsIcon className="w-3 h-3" />
                             </button>
@@ -5446,6 +6423,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                   <div>
                     <div
                       onClick={() => toggleFolder('reports')}
+                      onContextMenu={(e) => handleOpenExplorerFolderContextMenu(e, 'report', 'Reports')}
                       className={`flex items-center justify-between px-2 py-1 font-bold cursor-pointer rounded transition group ${
                         isDark ? 'text-slate-300 hover:text-white hover:bg-[#2a2d2e]' : 'text-slate-950 font-extrabold hover:text-black hover:bg-slate-100'
                       }`}
@@ -5477,6 +6455,15 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                           <div
                             key={r.id}
                             onClick={() => openOrActivateItem({ type: 'report', id: r.id, name: r.name }, { source: 'explorer' })}
+                            onContextMenu={(e) =>
+                              handleOpenExplorerItemContextMenu(e, {
+                                kind: 'report',
+                                id: r.id,
+                                name: r.name.replace(/\.json$/i, ''),
+                                isSystem: false,
+                                description: r.description,
+                              })
+                            }
                             className={`flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer transition truncate ${getItemClass(
                               'report',
                               r.id,
@@ -6526,7 +7513,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.46 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.47 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.1'}
@@ -6563,105 +7550,42 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         </div>
       )}
 
-      {/* 7. SAVE AS MODAL */}
-      {showSaveAsModal && (
-        <div
-          onClick={() => setShowSaveAsModal(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-text"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-md rounded-xl p-6 shadow-2xl border ${
-              isDark
-                ? 'bg-[#252526] border-[#454545] text-slate-200'
-                : 'bg-white border-[#d4d4d4] text-slate-800'
-            }`}
-          >
-            <div className="flex items-center gap-3 mb-4">
-              <div className="p-2.5 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center">
-                <SaveAsIcon className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold">Save As / Rename</h3>
-                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Update name or save changes in database
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-4 mb-6">
-              <div>
-                <label className={`block text-xs font-semibold mb-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Query Name:
-                </label>
-                <input
-                  type="text"
-                  value={saveAsName}
-                  onChange={(e) => setSaveAsName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleConfirmSaveAs();
-                    }
-                  }}
-                  autoFocus
-                  placeholder="Enter new query name..."
-                  className={`w-full px-3 py-2 rounded text-xs focus:outline-none border ${
-                    isDark
-                      ? 'bg-[#1e1e1e] border-[#454545] text-white placeholder-slate-500 focus:border-blue-500'
-                      : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-blue-600'
-                  }`}
-                />
-              </div>
-
-              <div>
-                <label className={`block text-xs font-semibold mb-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Description (optional):
-                </label>
-                <input
-                  type="text"
-                  value={saveAsDescription}
-                  onChange={(e) => setSaveAsDescription(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleConfirmSaveAs();
-                    }
-                  }}
-                  placeholder="Enter query description..."
-                  className={`w-full px-3 py-2 rounded text-xs focus:outline-none border ${
-                    isDark
-                      ? 'bg-[#1e1e1e] border-[#454545] text-white placeholder-slate-500 focus:border-blue-500'
-                      : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-blue-600'
-                  }`}
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowSaveAsModal(false)}
-                className={`px-3 py-1.5 rounded text-xs font-medium transition ${
-                  isDark ? 'hover:bg-slate-700 text-slate-300' : 'hover:bg-slate-200 text-slate-700'
-                }`}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmSaveAs}
-                disabled={!saveAsName.trim()}
-                className="px-4 py-1.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold text-xs shadow transition active:scale-95 cursor-pointer"
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* 7. TYPE-AWARE RENAME & SAVE AS DIALOG */}
+      {objectDialogState && (
+        <ObjectNameDialog
+          isOpen={true}
+          mode={objectDialogState.mode}
+          objectType={objectDialogState.target.kind}
+          sourceName={objectDialogState.target.name}
+          isSourceSystem={objectDialogState.target.isSystem}
+          initialName={objectDialogState.initialName}
+          initialDescription={objectDialogState.initialDescription}
+          defaultCopyData={true}
+          references={objectDialogState.references}
+          isDark={isDark}
+          validateName={validateDialogName}
+          onCancel={() => {
+            setObjectDialogState(null);
+            setTimeout(() => editorRef.current?.focus(), 10);
+          }}
+          onConfirm={handleConfirmObjectDialog}
+        />
       )}
 
-      {/* 8. CLOCKIE H2 BRIDGE INTERACTIONS LOG MODAL (Bridge -> Show Interactions Log) */}
+      {/* 8. WORKSPACE EXPLORER RIGHT-CLICK CONTEXT MENU */}
+      {explorerContextMenu && (
+        <ExplorerContextMenu
+          x={explorerContextMenu.x}
+          y={explorerContextMenu.y}
+          headerLabel={explorerContextMenu.headerLabel}
+          headerSublabel={explorerContextMenu.headerSublabel}
+          items={explorerContextMenu.items}
+          isDark={isDark}
+          onClose={() => setExplorerContextMenu(null)}
+        />
+      )}
+
+      {/* 9. CLOCKIE H2 BRIDGE INTERACTIONS LOG MODAL (Bridge -> Show Interactions Log) */}
       {showBridgeLogModal && (
         <BridgeInteractionsModal
           isDark={isDark}
