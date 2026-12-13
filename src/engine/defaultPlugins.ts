@@ -1489,11 +1489,28 @@ export default function ClockieH2Plugin({ gaw }) {
         ? res.tree.children
         : Array.isArray(res?.children)
         ? res.children
+        : Array.isArray(res?.entries)
+        ? res.entries
+        : Array.isArray(res?.items)
+        ? res.items
         : [];
 
+      const isH2Folder = (node) => {
+        if (!node || typeof node !== 'object') return false;
+        const types = [node.type, node.itemType, node.kind, node.entryType]
+          .filter((v) => typeof v === 'string')
+          .map((v) => v.trim().toLowerCase());
+        if (types.some((t) => t === 'folder' || t === 'directory' || t === 'dir')) return true;
+        if (node.isFolder === true || node.isDirectory === true || node.isDir === true) return true;
+        if (String(node.mimeType || '').trim().toLowerCase() === 'application/vnd.google-apps.folder') return true;
+        const isExplicitFile = types.includes('file') || node.isFile === true;
+        if (!isExplicitFile && ((node.folderId && !node.fileId) || Array.isArray(node.children))) return true;
+        return false;
+      };
+
       const sorted = [...rawChildren].sort((a, b) => {
-        const aIsDir = a.type === 'folder' || a.type === 'directory';
-        const bIsDir = b.type === 'folder' || b.type === 'directory';
+        const aIsDir = isH2Folder(a);
+        const bIsDir = isH2Folder(b);
         if (aIsDir !== bIsDir) return aIsDir ? -1 : 1;
         return (a.name || '').localeCompare(b.name || '');
       });
@@ -2048,7 +2065,17 @@ export default function ClockieH2Plugin({ gaw }) {
             isDark ? 'divide-slate-800/80 border-slate-800' : 'divide-slate-200 border-slate-200'
           )}>
             {entries.map((node, idx) => {
-              const isDir = node.type === 'folder' || node.type === 'directory';
+              const nodeTypes = [node.type, node.itemType, node.kind, node.entryType]
+                .filter((v) => typeof v === 'string')
+                .map((v) => v.trim().toLowerCase());
+              const isExplicitFile = nodeTypes.includes('file') || node.isFile === true;
+              const isDir =
+                nodeTypes.some((t) => t === 'folder' || t === 'directory' || t === 'dir') ||
+                node.isFolder === true ||
+                node.isDirectory === true ||
+                node.isDir === true ||
+                String(node.mimeType || '').trim().toLowerCase() === 'application/vnd.google-apps.folder' ||
+                (!isExplicitFile && ((Boolean(node.folderId) && !node.fileId) || Array.isArray(node.children)));
               const isSqlite = !isDir && /\\.(db|sqlite|sqlite3)$/i.test(node.name || '');
               return (
                 <div
@@ -2869,7 +2896,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.48
+                      v1.49
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -8259,13 +8286,16 @@ function formatProviderName(prov) {
 }
 
 function isFolderNode(node) {
-  if (!node) return false;
-  return (
-    node.type === 'folder' ||
-    node.type === 'directory' ||
-    node.itemType === 'folder' ||
-    node.isFolder === true
-  );
+  if (!node || typeof node !== 'object') return false;
+  const types = [node.type, node.itemType, node.kind, node.entryType]
+    .filter((v) => typeof v === 'string')
+    .map((v) => v.trim().toLowerCase());
+  if (types.some((t) => t === 'folder' || t === 'directory' || t === 'dir')) return true;
+  if (node.isFolder === true || node.isDirectory === true || node.isDir === true) return true;
+  if (String(node.mimeType || '').trim().toLowerCase() === 'application/vnd.google-apps.folder') return true;
+  const isExplicitFile = types.includes('file') || node.isFile === true;
+  if (!isExplicitFile && ((node.folderId && !node.fileId) || Array.isArray(node.children))) return true;
+  return false;
 }
 
 export default function NewComponentPlugin({ gaw }) {
@@ -9643,7 +9673,7 @@ import { Copy, Check, Database, Sparkles, FileCode, Package, Search, X } from 'l
 
 const FALLBACK_RUNTIME_INFO = {
   name: 'gawkyy-studio-app',
-  version: '1.4.8',
+  version: '1.4.9',
   description:
     'Gawkyy Studio in-browser SQLite and React TSX runtime environment for dynamic components.',
   runtimeStack: [
@@ -9657,7 +9687,7 @@ const FALLBACK_RUNTIME_INFO = {
   ],
   packageJson: {
     name: 'gawkyy-studio-app',
-    version: '1.4.8',
+    version: '1.4.9',
     private: true,
     type: 'module',
     dependencies: {
@@ -9836,7 +9866,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
       '### Objective',
       customGoal || 'Build a high-performance React component for Gawkyy.',
       '',
-      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.4.8') + ', API v' + apiVersion + ')',
+      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.4.9') + ', API v' + apiVersion + ')',
       stackSummary,
       '- Components are compiled in-browser at runtime using Sucrase (no server restart required).',
       '- Standard React hooks (useState, useEffect, useMemo, useCallback, useRef) and Lucide icons (from lucide-react) are available.',
@@ -9981,7 +10011,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
               ? 'bg-blue-500/20 text-sky-300 border-blue-500/30'
               : 'bg-blue-100 text-blue-800 border-blue-300'
           )}>
-            Runtime v{runtimeInfo.version || '1.4.8'}
+            Runtime v{runtimeInfo.version || '1.4.9'}
           </span>
         </div>
       </div>
@@ -10280,7 +10310,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
                   Runtime Manifest (package.json)
                 </h2>
                 <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.4.8'}).
+                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.4.9'}).
                 </p>
               </div>
               <button

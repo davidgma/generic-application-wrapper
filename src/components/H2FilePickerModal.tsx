@@ -113,6 +113,42 @@ function normalizeExtensions(extensions?: string[]): string[] {
 }
 
 /**
+ * Resiliently determines whether a raw Clockie H2 listFolder / tree entry represents a folder.
+ * Handles all known Clockie H2 v1.6 and cloud-provider shapes (pCloud, Google Drive, Dropbox, Local):
+ * - Explicit type/itemType/kind/entryType strings ('folder', 'directory', 'dir')
+ * - Boolean flags (isFolder, isDirectory, isDir)
+ * - Google Drive folder MIME type ('application/vnd.google-apps.folder')
+ * - Structural hints (folderId without fileId, or children array) when not explicitly typed as 'file'
+ */
+function isH2FolderNode(node: any): boolean {
+  if (!node || typeof node !== 'object') return false;
+
+  const typeCandidates = [node.type, node.itemType, node.kind, node.entryType]
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => v.trim().toLowerCase());
+
+  if (typeCandidates.some((t) => t === 'folder' || t === 'directory' || t === 'dir')) {
+    return true;
+  }
+
+  if (node.isFolder === true || node.isDirectory === true || node.isDir === true) {
+    return true;
+  }
+
+  if (typeof node.mimeType === 'string' && node.mimeType.trim().toLowerCase() === 'application/vnd.google-apps.folder') {
+    return true;
+  }
+
+  const explicitlyFile = typeCandidates.includes('file') || node.isFile === true;
+  if (!explicitlyFile) {
+    if (node.folderId && !node.fileId) return true;
+    if (Array.isArray(node.children)) return true;
+  }
+
+  return false;
+}
+
+/**
  * Extracts and normalizes file/folder nodes from any Clockie H2 listFolder / tree response shape.
  */
 function parseListFolderResponse(res: any, currentPath: string): NormalizedEntry[] {
@@ -122,18 +158,29 @@ function parseListFolderResponse(res: any, currentPath: string): NormalizedEntry
     ? res.tree.children
     : Array.isArray(res?.children)
     ? res.children
+    : Array.isArray(res?.entries)
+    ? res.entries
+    : Array.isArray(res?.items)
+    ? res.items
     : [];
 
   return rawChildren
     .filter((node) => node && typeof node.name === 'string' && node.name.length > 0)
     .map((node) => {
-      const isFolder = node.type === 'folder' || node.type === 'directory';
+      const isFolder = isH2FolderNode(node);
       const fallbackPath = currentPath ? `${currentPath}/${node.name}` : node.name;
-      const relativePath = normalizeRelativePath(node.relativePath || fallbackPath);
+      const relativePath = normalizeRelativePath(node.relativePath || node.path || fallbackPath);
       const sizeValue = typeof node.sizeBytes === 'number'
         ? node.sizeBytes
         : typeof node.size === 'number'
         ? node.size
+        : undefined;
+      const modifiedValue = typeof node.modifiedMs === 'number'
+        ? node.modifiedMs
+        : typeof node.mtimeMs === 'number'
+        ? node.mtimeMs
+        : typeof node.modifiedAt === 'number'
+        ? node.modifiedAt
         : undefined;
 
       return {
@@ -143,7 +190,7 @@ function parseListFolderResponse(res: any, currentPath: string): NormalizedEntry
         fileId: !isFolder ? node.fileId || node.id || undefined : undefined,
         folderId: isFolder ? node.folderId || node.id || undefined : undefined,
         sizeBytes: sizeValue,
-        modifiedMs: typeof node.modifiedMs === 'number' ? node.modifiedMs : undefined,
+        modifiedMs: modifiedValue,
         revision: typeof node.revision === 'string' ? node.revision : undefined,
         mimeType: typeof node.mimeType === 'string' ? node.mimeType : undefined,
       };
@@ -249,8 +296,9 @@ export const H2FilePickerModal: React.FC<H2FilePickerModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllFiles, setShowAllFiles] = useState(false);
 
-  // Open mode selection state
+  // Open mode selection state and single-click folder highlight state (for Enter-to-open)
   const [selectedFile, setSelectedFile] = useState<NormalizedEntry | null>(null);
+  const [highlightedFolder, setHighlightedFolder] = useState<NormalizedEntry | null>(null);
 
   // Save mode filename input, overwrite confirmation, and inline New folder creation state
   const [fileNameInput, setFileNameInput] = useState<string>(() =>
@@ -307,6 +355,7 @@ export const H2FilePickerModal: React.FC<H2FilePickerModalProps> = ({
       setLoadingFolder(true);
       setFolderError(null);
       setSelectedFile(null);
+      setHighlightedFolder(null);
       setPendingOverwrite(null);
 
       try {
@@ -682,7 +731,7 @@ export const H2FilePickerModal: React.FC<H2FilePickerModalProps> = ({
     finalizeSaveSelection,
   ]);
 
-  // Keyboard handling: Escape closes nested inline forms first, then cancels the modal
+  // Keyboard handling: Escape closes nested inline forms first, then cancels; Enter opens highlighted folder
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -694,11 +743,20 @@ export const H2FilePickerModal: React.FC<H2FilePickerModalProps> = ({
         } else {
           finishWithCancel();
         }
+        return;
+      }
+
+      if (e.key === 'Enter' && highlightedFolder && !creatingFolder && !pendingOverwrite) {
+        const activeTag = (document.activeElement?.tagName || '').toLowerCase();
+        if (activeTag !== 'input' && activeTag !== 'textarea' && activeTag !== 'button') {
+          e.preventDefault();
+          handleOpenFolder(highlightedFolder);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingOverwrite, creatingFolder, finishWithCancel]);
+  }, [pendingOverwrite, creatingFolder, finishWithCancel, highlightedFolder]);
 
   // Filter visible entries by search query and extension filter (folders always remain visible)
   const visibleEntries = useMemo(() => {
@@ -1100,20 +1158,25 @@ export const H2FilePickerModal: React.FC<H2FilePickerModalProps> = ({
                   </thead>
                   <tbody className={`divide-y ${isDark ? 'divide-[#303031]' : 'divide-slate-100'}`}>
                     {visibleEntries.map((item) => {
+                      const isFolderHighlighted =
+                        item.isFolder && highlightedFolder?.relativePath === item.relativePath;
                       const isSelected =
-                        !item.isFolder &&
-                        ((!isSaveMode && selectedFile?.relativePath === item.relativePath) ||
-                          (isSaveMode &&
-                            fileNameInput.trim().toLowerCase() === item.name.toLowerCase()));
+                        isFolderHighlighted ||
+                        (!item.isFolder &&
+                          ((!isSaveMode && selectedFile?.relativePath === item.relativePath) ||
+                            (isSaveMode &&
+                              fileNameInput.trim().toLowerCase() === item.name.toLowerCase())));
 
                       return (
                         <tr
                           key={`${item.isFolder ? 'd' : 'f'}:${item.relativePath}:${item.fileId || item.folderId || ''}`}
                           onClick={() => {
                             if (item.isFolder) {
+                              setHighlightedFolder(item);
                               if (!isSaveMode) setSelectedFile(null);
                               return;
                             }
+                            setHighlightedFolder(null);
                             if (isSaveMode) {
                               setFileNameInput(item.name);
                               setSaveValidationError(null);
