@@ -288,3 +288,86 @@ export interface H2BridgeState {
   error: string | null;
   reasonCode: H2ReasonCode | null;
 }
+
+// --- Clockie H2 Reusable File Picker Modal Types ---
+
+/**
+ * Options passed to gaw.bridge.pickFile(...) to open the shared cloud file browser modal.
+ */
+export interface H2PickFileOptions {
+  /** Custom modal heading, e.g. "Select KMyMoney file". Defaults to "Open file". */
+  title?: string;
+  /**
+   * Optional list of allowed file extensions (e.g. ['.xml', '.kmy'] or ['xml', 'kmy']).
+   * Users can still override this filter using the "Show all files" toggle inside the modal.
+   */
+  extensions?: string[];
+  /** Optional initial drive provider ('pcloud' | 'gdrive' | 'dropbox' | 'local') to open on. */
+  initialProvider?: H2Provider;
+  /** Optional initial folder relative path (e.g. 'Finance/2026') to reopen on. */
+  initialPath?: string;
+  /** Optional initial folder ID (especially helpful for reopening nested Google Drive folders). */
+  initialFolderId?: string;
+}
+
+/**
+ * File selection returned by gaw.bridge.pickFile(...).
+ * Structured so it can be passed directly into gaw.bridge.readFile(...) or gaw.bridge.readBinaryFile(...).
+ */
+export interface H2PickedFile {
+  provider: H2Provider;
+  relativePath: string;
+  driveRoot: boolean;
+  name: string;
+  fileId?: string;
+  parentPath?: string;
+  parentFolderId?: string;
+  sizeBytes?: number;
+  modifiedMs?: number;
+  revision?: string;
+  mimeType?: string;
+}
+
+/**
+ * Options passed to gaw.bridge.pickSaveFile(...) to pick a destination folder and filename.
+ */
+export interface H2PickSaveFileOptions {
+  /** Custom modal heading, e.g. "Export transactions CSV". Defaults to "Save file". */
+  title?: string;
+  /** Suggested initial filename pre-filled in the filename input, e.g. "export.csv". */
+  defaultFileName?: string;
+  /**
+   * Optional list of preferred extensions (e.g. ['.csv']).
+   * Used to filter visible files and to auto-append the first extension when the user omits one
+   * (unless "Show all files" is checked).
+   */
+  extensions?: string[];
+  /** Optional initial drive provider ('pcloud' | 'gdrive' | 'dropbox' | 'local') to open on. */
+  initialProvider?: H2Provider;
+  /** Optional initial folder relative path to reopen on. */
+  initialPath?: string;
+  /** Optional initial folder ID (helpful for Google Drive). */
+  initialFolderId?: string;
+  /** Whether to prompt for confirmation if a file with the same name already exists. Defaults to true. */
+  confirmOverwrite?: boolean;
+}
+
+/**
+ * Save destination returned by gaw.bridge.pickSaveFile(...).
+ * Structured so it can be passed directly into gaw.bridge.saveFile(...) or gaw.bridge.saveBinaryFile(...).
+ */
+export interface H2PickedSaveTarget {
+  provider: H2Provider;
+  relativePath: string;
+  driveRoot: boolean;
+  name: string;
+  parentPath: string;
+  parentFolderId?: string;
+  /** Populated when overwriting an existing file so providers like Google Drive update in place. */
+  fileId?: string;
+  /** Revision of the existing file being overwritten, if available. */
+  existingRevision?: string;
+  /** True when the chosen filename already existed in the target folder. */
+  overwriting: boolean;
+}
+

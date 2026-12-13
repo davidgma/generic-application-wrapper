@@ -19,6 +19,10 @@ import {
   H2ObserveFolderResponse,
   H2FileChangedEvent,
   H2FolderChangedEvent,
+  H2PickFileOptions,
+  H2PickedFile,
+  H2PickSaveFileOptions,
+  H2PickedSaveTarget,
 } from './storage';
 import type {
   ShortcutDefinition,
@@ -37,6 +41,15 @@ import type {
   IDEActionId,
   ToolbarColorPreset,
 } from '../components/IDE/ideActions';
+
+/**
+ * Semantic version of the Gawkyy component API contract (gaw.d.ts).
+ * Incremented independently of Gawkyy UI releases:
+ * - Patch (1.0.x): documentation or type accuracy refinements without runtime API changes.
+ * - Minor (1.x.0): backwards-compatible API additions (new methods or optional parameters).
+ * - Major (x.0.0): breaking API changes.
+ */
+export const GAW_API_VERSION = '1.0.0';
 
 export const SYSTEM_PLUGIN_IDS = new Set<string>([
   'plugin_clockie_h2',
@@ -298,6 +311,10 @@ export interface GAWBridgeApi {
   unobserve: (observationIdOrOptions?: string | { observationId?: string; all?: boolean }) => Promise<any>;
   onFileChanged: (handler: (event: H2FileChangedEvent) => void) => () => void;
   onFolderChanged: (handler: (event: H2FolderChangedEvent) => void) => () => void;
+
+  // Interactive Cloud File Picker Modals
+  pickFile: (options?: H2PickFileOptions) => Promise<H2PickedFile | null>;
+  pickSaveFile: (options?: H2PickSaveFileOptions) => Promise<H2PickedSaveTarget | null>;
 }
 
 export interface GAWPluginsApi {
@@ -410,6 +427,8 @@ export interface GAWRuntimePackageInfo {
 }
 
 export interface GAWReferenceApi {
+  /** Returns the semantic API version of the gaw.d.ts contract (e.g. '1.0.0'). */
+  getApiVersion: () => string;
   /** Returns the live TypeScript declaration source (gaw.d.ts) injected into Monaco IDE. */
   getGawTypesDeclaration: () => string;
   /** Returns the live Gawkyy runtime stack and package.json manifest available to components. */
@@ -417,6 +436,8 @@ export interface GAWReferenceApi {
 }
 
 export interface GAWContext {
+  /** Semantic version of the Gawkyy component API contract exposed by this host (e.g. '1.0.0'). */
+  readonly apiVersion: string;
   db: GAWDatabaseApi;
   toast: GAWToastApi;
   dialog: GAWDialogApi;

@@ -10,9 +10,16 @@ import { FileStorageEngine } from './engine/fileStorage';
 import { H2BridgeEngine, formatProviderLabel } from './engine/h2Bridge';
 import { PluginEngine } from './engine/pluginEngine';
 import { TableSchema, SavedQuery, QueryResult } from './types/sqlite';
-import { PluginRecord, GAWContext, isSystemPlugin } from './types/plugin';
+import { PluginRecord, GAWContext, GAW_API_VERSION, isSystemPlugin } from './types/plugin';
 import { SavedReport } from './types/report';
-import { ConflictDetails, StorageMetadata } from './types/storage';
+import {
+  ConflictDetails,
+  StorageMetadata,
+  H2PickFileOptions,
+  H2PickedFile,
+  H2PickSaveFileOptions,
+  H2PickedSaveTarget,
+} from './types/storage';
 import { RecentFilesManager } from './engine/recentFiles';
 import { safeStorage } from './utils/storage';
 import { logDebugStage, APP_START_TIME } from './utils/debugLogger';
@@ -50,6 +57,7 @@ import {
 } from './components/IDE/ideActions';
 import { PluginHost } from './components/PluginHost';
 import { ConflictDialog } from './components/ConflictDialog';
+import { H2FilePickerModal, H2FilePickerRequest } from './components/H2FilePickerModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { DEFAULT_HELP_PLUGIN_CODE } from './engine/defaultPlugins';
 import { GAW_TYPES_DECLARATION } from './components/IDE/gawTypesDeclaration';
@@ -290,6 +298,32 @@ export default function App() {
     resolve: (val: any) => void;
   } | null>(null);
   const [promptInput, setPromptInput] = useState('');
+
+  // Shared Clockie H2 cloud file picker modal state (backs gaw.bridge.pickFile and gaw.bridge.pickSaveFile)
+  const [h2PickerRequest, setH2PickerRequest] = useState<H2FilePickerRequest | null>(null);
+
+  const handlePickH2File = useCallback(
+    (options?: H2PickFileOptions): Promise<H2PickedFile | null> =>
+      new Promise<H2PickedFile | null>((resolve) => {
+        setH2PickerRequest((prev) => {
+          // If an earlier picker was somehow still open, cancel it cleanly so its promise never hangs
+          if (prev) prev.resolve(null);
+          return { mode: 'open', options: options || {}, resolve };
+        });
+      }),
+    []
+  );
+
+  const handlePickH2SaveFile = useCallback(
+    (options?: H2PickSaveFileOptions): Promise<H2PickedSaveTarget | null> =>
+      new Promise<H2PickedSaveTarget | null>((resolve) => {
+        setH2PickerRequest((prev) => {
+          if (prev) prev.resolve(null);
+          return { mode: 'save', options: options || {}, resolve };
+        });
+      }),
+    []
+  );
 
   // Toast API
   const addToast = useCallback((type: 'success' | 'error' | 'info' | 'warning', message: string) => {
@@ -1369,6 +1403,7 @@ export default function App() {
           return { columns: r.columns, values: r.values };
         },
       },
+      apiVersion: GAW_API_VERSION,
       toast: toastApi,
       dialog: dialogApi,
       theme,
@@ -1616,6 +1651,8 @@ export default function App() {
         unobserve: (arg) => h2Engine.getClient().unobserve(arg),
         onFileChanged: (handler) => h2Engine.getClient().onFileChanged(handler),
         onFolderChanged: (handler) => h2Engine.getClient().onFolderChanged(handler),
+        pickFile: handlePickH2File,
+        pickSaveFile: handlePickH2SaveFile,
       },
       plugins: {
         getAll: () => SQLiteEngine.getInstance().getPlugins(),
@@ -1819,8 +1856,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.43', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.43', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.44', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.44', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -1865,7 +1902,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.43', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.44', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -1900,6 +1937,7 @@ export default function App() {
       },
       // Live API reference metadata consumed by AI Spec and API Reference component
       reference: {
+        getApiVersion: () => GAW_API_VERSION,
         getGawTypesDeclaration: () => GAW_TYPES_DECLARATION.trim(),
         getRuntimePackageInfo: () => {
           const runtimeStack = [
@@ -1942,7 +1980,7 @@ export default function App() {
 
           const packageJson = {
             name: 'gawkyy-studio-app',
-            version: '1.4.3',
+            version: '1.4.4',
             private: true,
             type: 'module',
             description:
@@ -1985,6 +2023,8 @@ export default function App() {
     theme,
     storageEngine,
     h2Engine,
+    handlePickH2File,
+    handlePickH2SaveFile,
     handleOpenInIDE,
     handleOpenSpreadsheet,
     handleToggleMode,
@@ -2576,6 +2616,15 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Clockie H2 Shared Cloud File Picker Modal (pickFile / pickSaveFile) */}
+      {h2PickerRequest && (
+        <H2FilePickerModal
+          request={h2PickerRequest}
+          theme={theme}
+          onClose={() => setH2PickerRequest(null)}
+        />
       )}
 
       {/* Toast Notifications Overlay */}
