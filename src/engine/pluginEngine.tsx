@@ -2,9 +2,11 @@
  * Official Documentation:
  * - Sucrase Fast TypeScript/JSX Transpiler: https://github.com/alangpierce/sucrase
  * - React Error Boundaries: https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary
+ * - ReactDOM (createPortal): https://react.dev/reference/react-dom/createPortal
  * - Lucide React Icons: https://lucide.dev/guide/packages/lucide-react
  */
 import React, { Component, ErrorInfo, ReactNode } from 'react';
+import * as ReactDOM from 'react-dom';
 import { transform } from 'sucrase';
 import * as LucideIcons from 'lucide-react';
 import * as Motion from 'motion/react';
@@ -47,19 +49,23 @@ export class PluginEngine {
       const moduleObj: any = { exports: exportsObj };
 
       const reactModule = { ...React, default: React, __esModule: true };
+      const reactDomModule = { ...ReactDOM, default: ReactDOM, __esModule: true };
       const lucideModule = { ...LucideIcons, default: LucideIcons, __esModule: true };
       const motionModule = { ...Motion, default: Motion, __esModule: true };
 
-      // Scope providers
+      // Scope providers (bare globals available even when a component omits explicit React hook imports)
       const scopeArgs = [
         'React',
+        'ReactDOM',
         'useState',
         'useEffect',
+        'useLayoutEffect',
         'useMemo',
         'useCallback',
         'useRef',
         'useContext',
         'useReducer',
+        'useId',
         'LucideIcons',
         'Motion',
         'exports',
@@ -68,27 +74,31 @@ export class PluginEngine {
 
       const scopeValues = [
         React,
+        ReactDOM,
         React.useState,
         React.useEffect,
+        React.useLayoutEffect,
         React.useMemo,
         React.useCallback,
         React.useRef,
         React.useContext,
         React.useReducer,
+        React.useId,
         LucideIcons,
         Motion,
         exportsObj,
         moduleObj,
       ];
 
-      // Custom require polyfill inside plugin for Lucide icons, React, motion, and type-only 'gaw' imports
+      // Custom require polyfill inside plugin for React, ReactDOM, Lucide icons, motion, and type-only 'gaw' imports
       const mockRequire = (mod: string) => {
         if (mod === 'react') return reactModule;
+        if (mod === 'react-dom') return reactDomModule;
         if (mod === 'lucide-react') return lucideModule;
         if (mod === 'motion' || mod === 'motion/react' || mod === 'framer-motion') return motionModule;
         // Safeguard in case a component writes `import { H2Provider } from 'gaw'` without the `type` keyword
         if (mod === 'gaw' || mod === '@types/gaw') return {};
-        throw new Error(`Module "${mod}" is not available in sandbox. Use globals or React / Lucide.`);
+        throw new Error(`Module "${mod}" is not available in sandbox. Use globals or React / ReactDOM / Lucide.`);
       };
 
       scopeArgs.push('require');

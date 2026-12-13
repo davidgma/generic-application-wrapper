@@ -74,7 +74,11 @@ import { ReportViewer } from '../ReportViewer';
 import { MultiQueryResultsView } from '../MultiQueryResultsView';
 import { CodeFormatter } from '../../engine/formatter';
 import { GAW_TYPES_DECLARATION } from './gawTypesDeclaration';
-import { REACT_TYPES_DECLARATION, LUCIDE_TYPES_DECLARATION } from './vendorTypesDeclaration';
+import {
+  REACT_TYPES_DECLARATION,
+  REACT_DOM_TYPES_DECLARATION,
+  LUCIDE_TYPES_DECLARATION,
+} from './vendorTypesDeclaration';
 import {
   CustomShortcutOverrides,
   ShortcutActionId,
@@ -2005,6 +2009,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     const extraLibs = [
       { content: GAW_TYPES_DECLARATION, filePath: 'file:///node_modules/@types/gaw/index.d.ts' },
       { content: REACT_TYPES_DECLARATION, filePath: 'file:///node_modules/@types/react/index.d.ts' },
+      { content: REACT_DOM_TYPES_DECLARATION, filePath: 'file:///node_modules/@types/react-dom/index.d.ts' },
       { content: LUCIDE_TYPES_DECLARATION, filePath: 'file:///node_modules/@types/lucide-react/index.d.ts' },
     ];
     monaco.languages.typescript.typescriptDefaults.setExtraLibs(extraLibs);
@@ -7513,7 +7518,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.47 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.48 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.1'}
