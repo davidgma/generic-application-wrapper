@@ -1,3 +1,8 @@
+# Official Documentation:
+# - GitHub Actions Workflow Syntax: https://docs.github.com/en/actions/reference/workflow-syntax-for-github-actions
+# - Deploying with GitHub Actions to GitHub Pages: https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#publishing-with-a-custom-github-actions-workflow
+# - GitHub Actions Concurrency: https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs
+
 name: Deploy to GitHub Pages
 
 on:
@@ -7,25 +12,30 @@ on:
       - master
   workflow_dispatch:
 
+# Grant the minimal GITHUB_TOKEN permissions needed to publish to GitHub Pages
 permissions:
   contents: read
   pages: write
   id-token: write
 
+# Allow only one Pages deployment at a time, and never cancel an active deployment mid-publish
+# (GitHub's recommended setting for the 'pages' concurrency group)
 concurrency:
   group: 'pages'
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # v5 runs natively on Node.js 24, avoiding Node 20 runner deprecation warnings
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
+      # v5 runs natively on Node.js 24 while provisioning Node 22 LTS for building the app
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: 'npm'
@@ -36,8 +46,9 @@ jobs:
       - name: Build project
         run: npm run build
 
+      # v5 packages ./dist for GitHub Pages using Node.js 24-native artifact upload
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: ./dist
 
@@ -49,6 +60,7 @@ jobs:
     timeout-minutes: 10
     needs: build
     steps:
+      # v5 publishes the uploaded Pages artifact using Node.js 24 natively
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
