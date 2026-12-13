@@ -6526,10 +6526,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.45 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.46 (Gawkyy Studio Edition)
               </p>
               <p>
-                <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.0'}
+                <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.1'}
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)

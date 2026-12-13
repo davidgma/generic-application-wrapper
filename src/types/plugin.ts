@@ -49,7 +49,7 @@ import type {
  * - Minor (1.x.0): backwards-compatible API additions (new methods or optional parameters).
  * - Major (x.0.0): breaking API changes.
  */
-export const GAW_API_VERSION = '1.0.0';
+export const GAW_API_VERSION = '1.0.1';
 
 export const SYSTEM_PLUGIN_IDS = new Set<string>([
   'plugin_clockie_h2',

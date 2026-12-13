@@ -2869,7 +2869,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.45
+                      v1.46
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -3105,7 +3105,7 @@ export default function HelpPlugin({ gaw }) {
                   ['gaw.storage.save() / .saveAs()', 'Manual local disk save with pre-save timestamp conflict guard.'],
                   ['gaw.bridge.pickFile() / .pickSaveFile()', 'Reusable Clockie H2 cloud file browser and save destination modals returning Promise<H2PickedFile | null> or Promise<H2PickedSaveTarget | null>.'],
                   ['gaw.bridge.readFile() / .readBinaryFile() / .saveFile() / .observeFile()', 'Clockie H2 Bridge v1.6 multi-drive read, clash-free save, live observation, and auto-recovering sessions.'],
-                  ['gaw.apiVersion / gaw.theme', 'Semantic component API contract version (e.g. "1.0.0") and current theme ("vs-dark" | "vs-light").'],
+                  ['gaw.apiVersion / gaw.theme', 'Semantic component API contract version (e.g. "1.0.1") and current theme ("vs-dark" | "vs-light").'],
                 ].map(([api, desc], i) => (
                   <div key={i} className="py-2.5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
                     <code className={'font-mono text-[11px] font-semibold ' + (isDark ? 'text-sky-300' : 'text-indigo-900')}>{api}</code>
@@ -9643,7 +9643,7 @@ import { Copy, Check, Database, Sparkles, FileCode, Package, Search, X } from 'l
 
 const FALLBACK_RUNTIME_INFO = {
   name: 'gawkyy-studio-app',
-  version: '1.4.5',
+  version: '1.4.6',
   description:
     'Gawkyy Studio in-browser SQLite and React TSX runtime environment for dynamic components.',
   runtimeStack: [
@@ -9657,7 +9657,7 @@ const FALLBACK_RUNTIME_INFO = {
   ],
   packageJson: {
     name: 'gawkyy-studio-app',
-    version: '1.4.5',
+    version: '1.4.6',
     private: true,
     type: 'module',
     dependencies: {
@@ -9740,7 +9740,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
     } catch {
       // Fall back below if unavailable
     }
-    return '1.0.0';
+    return '1.0.1';
   }, [gaw?.reference, gaw?.apiVersion]);
 
   // Read live gaw.d.ts declarations directly from the host IDE runtime so docs never drift
@@ -9836,7 +9836,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
       '### Objective',
       customGoal || 'Build a high-performance React component for Gawkyy.',
       '',
-      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.4.5') + ', API v' + apiVersion + ')',
+      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.4.6') + ', API v' + apiVersion + ')',
       stackSummary,
       '- Components are compiled in-browser at runtime using Sucrase (no server restart required).',
       '- Standard React hooks (useState, useEffect, useMemo, useCallback, useRef) and Lucide icons (from lucide-react) are available.',
@@ -9981,7 +9981,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
               ? 'bg-blue-500/20 text-sky-300 border-blue-500/30'
               : 'bg-blue-100 text-blue-800 border-blue-300'
           )}>
-            Runtime v{runtimeInfo.version || '1.4.5'}
+            Runtime v{runtimeInfo.version || '1.4.6'}
           </span>
         </div>
       </div>
@@ -10280,7 +10280,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
                   Runtime Manifest (package.json)
                 </h2>
                 <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.4.5'}).
+                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.4.6'}).
                 </p>
               </div>
               <button

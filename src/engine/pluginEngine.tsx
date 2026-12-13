@@ -1,3 +1,9 @@
+/**
+ * Official Documentation:
+ * - Sucrase Fast TypeScript/JSX Transpiler: https://github.com/alangpierce/sucrase
+ * - React Error Boundaries: https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary
+ * - Lucide React Icons: https://lucide.dev/guide/packages/lucide-react
+ */
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { transform } from 'sucrase';
 import * as LucideIcons from 'lucide-react';
@@ -75,11 +81,13 @@ export class PluginEngine {
         moduleObj,
       ];
 
-      // Custom require polyfill inside plugin for Lucide icons, React, motion
+      // Custom require polyfill inside plugin for Lucide icons, React, motion, and type-only 'gaw' imports
       const mockRequire = (mod: string) => {
         if (mod === 'react') return reactModule;
         if (mod === 'lucide-react') return lucideModule;
         if (mod === 'motion' || mod === 'motion/react' || mod === 'framer-motion') return motionModule;
+        // Safeguard in case a component writes `import { H2Provider } from 'gaw'` without the `type` keyword
+        if (mod === 'gaw' || mod === '@types/gaw') return {};
         throw new Error(`Module "${mod}" is not available in sandbox. Use globals or React / Lucide.`);
       };
 
