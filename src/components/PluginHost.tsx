@@ -1,5 +1,15 @@
-import React, { useMemo, useState } from 'react';
+/**
+ * Official Documentation:
+ * - React Hooks (useEffect, useMemo, useRef, useState): https://react.dev/reference/react
+ * - Tailwind CSS v4 Utility Classes: https://tailwindcss.com/docs/styling-with-utility-classes
+ * - CSS Container Queries (MDN): https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries
+ */
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PluginEngine, PluginErrorBoundary } from '../engine/pluginEngine';
+import {
+  ensureDynamicTailwindForSource,
+  observeDynamicTailwindContainer,
+} from '../engine/dynamicTailwind';
 import { GAWContext } from '../types/plugin';
 import { SQLiteEngine } from '../engine/sqliteEngine';
 import {
@@ -60,7 +70,24 @@ export const PluginHost: React.FC<PluginHostProps> = ({
   onOpenInIDE,
 }) => {
   const [restoredCode, setRestoredCode] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const effectiveCode = restoredCode ?? code;
+  // Built-in unmodified system components already have their classes statically compiled by Vite.
+  // Custom or edited components run through Gawkyy's offline dynamic Tailwind v4 compiler so
+  // any Tailwind utility, shade, opacity, variant, or arbitrary value renders reliably.
+  const needsDynamicTailwind = DEFAULT_PLUGIN_REGISTRY[pluginId] !== effectiveCode;
+
+  // Proactively compile any Tailwind v4 utilities referenced in custom/edited TSX source
+  useEffect(() => {
+    if (!needsDynamicTailwind || !effectiveCode) return;
+    ensureDynamicTailwindForSource(effectiveCode);
+  }, [needsDynamicTailwind, effectiveCode]);
+
+  // Observe live DOM class mutations inside the plugin container (catches template-interpolated classes)
+  useEffect(() => {
+    if (!needsDynamicTailwind) return;
+    return observeDynamicTailwindContainer(containerRef.current);
+  }, [needsDynamicTailwind, pluginId, effectiveCode]);
 
   // Compile the TSX source code into an executable React component
   const { success, component: Component, error } = useMemo(() => {
@@ -146,7 +173,10 @@ export const PluginHost: React.FC<PluginHostProps> = ({
 
   return (
     <PluginErrorBoundary pluginName={pluginName} onOpenInIDE={onOpenInIDE}>
-      <div className={`@container plugin-container w-full h-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${theme === 'vs-dark' ? 'bg-slate-900 text-slate-100' : 'bg-slate-100 text-slate-900'}`}>
+      <div
+        ref={containerRef}
+        className={`@container plugin-container w-full h-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${theme === 'vs-dark' ? 'bg-slate-900 text-slate-100' : 'bg-slate-100 text-slate-900'}`}
+      >
         {React.isValidElement(Component) ? (
           Component
         ) : typeof Component === 'function' || typeof Component === 'object' ? (

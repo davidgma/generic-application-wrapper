@@ -1,4 +1,36 @@
+/**
+ * Official Documentation:
+ * - Tailwind CSS v4 Stylesheet Configuration & @source inline: https://tailwindcss.com/docs/detecting-classes-in-source-files#safelisting-specific-utilities
+ * - Tailwind CSS v4 Custom Dark Variant: https://tailwindcss.com/docs/dark-mode#toggling-dark-mode-manually
+ * - CSS Container Queries (MDN): https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries
+ */
 @import "tailwindcss";
+
+/* Align Tailwind v4's dark: variant with Gawkyy's .dark class on <html> rather than OS media query */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Core Tailwind v4 safelist for dynamically pasted runtime components (frame-0 availability).
+ * Structured selectively (rather than a single Cartesian product) to keep bundle CSS compact
+ * while Gawkyy's offline in-browser Tailwind v4 compiler (src/engine/dynamicTailwind.ts)
+ * dynamically compiles any additional colours, opacities, variants, or arbitrary values on demand.
+ */
+
+/* Core colour utilities: solid shades (50-950) across slate, gray, blue, green, emerald, red */
+@source inline("{bg,text,border,divide,ring}-{slate,gray,blue,green,emerald,red}-{50,100,200,300,400,500,600,700,800,900,950}");
+
+/* Interactive states for buttons, links, inputs, and cards */
+@source inline("{hover,focus-visible,disabled}:{bg,text,border}-{slate,gray,blue,green,emerald,red}-{50,100,200,300,400,500,600,700,800,900,950}");
+@source inline("{focus,focus-visible}:ring-{slate,gray,blue,green,emerald,red}-{400,500,600}");
+
+/* Common translucent alert, badge, and tinted surface utilities */
+@source inline("{bg,border,hover:bg}-{slate,gray,blue,green,emerald,red}-{100,200,400,500,600,700,800,900,950}/{20,25,30,40,50,60,70,80}");
+
+/* Standard layout, grid, and spacing utilities including sm:/md:/lg: responsive breakpoints */
+@source inline("{,sm:,md:,lg:}grid-cols-{1,2,3,4,5,6}");
+@source inline("{,sm:,md:,lg:}col-span-{1,2,3,4,5,6,full}");
+@source inline("{,sm:,md:,lg:}{gap,p,px,py,mt,mb,space-y,space-x}-{0,1,1.5,2,2.5,3,4,5,6,8,10,12}");
+@source inline("disabled:{opacity-40,opacity-50,opacity-60,cursor-not-allowed,pointer-events-none}");
 
 @layer base {
   *, ::before, ::after {

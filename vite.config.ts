@@ -181,6 +181,7 @@ export default defineConfig(() => {
               { name: 'vendor-excel', test: /node_modules[\\/](read-excel-file|write-excel-file|fflate)[\\/]/ },
               { name: 'vendor-motion', test: /node_modules[\\/](motion|framer-motion)[\\/]/ },
               { name: 'vendor-monaco', test: /node_modules[\\/](@monaco-editor|monaco-editor)[\\/]/ },
+              { name: 'vendor-tailwindcss', test: /node_modules[\\/]tailwindcss[\\/]/ },
               { name: 'vendor-sqljs', test: /node_modules[\\/]sql\.js[\\/]/ },
             ],
           },
