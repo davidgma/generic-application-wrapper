@@ -516,6 +516,8 @@ declare global {
     saveDatabase: () => Promise<boolean>;
     /** Save the active SQLite database to a specific Clockie H2 path */
     saveDatabaseAs?: (opts: { provider: H2Provider; relativePath: string; driveRoot?: boolean; overwrite?: boolean }) => Promise<boolean>;
+    /** Rename the active Clockie H2 SQLite database file in place */
+    renameDatabase?: (newFileName: string) => Promise<boolean>;
   }
 
   interface GAWPluginsApi {

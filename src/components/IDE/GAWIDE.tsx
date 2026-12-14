@@ -3863,6 +3863,47 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     [gawContext, openAndTogglePlugin]
   );
 
+  // Opens File & Workspace Manager and activates the targeted whole-database card
+  const openFileManagerWithAction = useCallback(
+    (action: 'open' | 'save' | 'saveAs' | 'rename' | 'close') => {
+      try {
+        window.sessionStorage.setItem('gaw_fm_pending_action', action);
+      } catch {
+        // ignore sessionStorage errors
+      }
+      openAndTogglePlugin('plugin_file_manager', 'File & Workspace Manager');
+      gawContext?.eventBus?.emit?.('file_manager_action', { action });
+    },
+    [gawContext, openAndTogglePlugin]
+  );
+
+  // File -> Database -> Save: saves directly to bound Clockie H2 or Local Disk target,
+  // or activates the Save As card in File & Workspace Manager when unbound
+  const handleDatabaseSave = useCallback(async () => {
+    const h2State = h2BridgeEngine.getState();
+    if (h2BridgeEngine.isConnected() && h2State.activeFile && gawContext?.bridge?.saveDatabase) {
+      try {
+        await gawContext.bridge.saveDatabase();
+      } catch (err: any) {
+        gawContext?.toast?.error?.(`Failed to save database: ${err?.message || 'Unknown error'}`);
+      }
+      return;
+    }
+
+    const storageMeta = gawContext?.storage?.getMetadata?.();
+    if (storageMeta?.hasFileHandle && gawContext?.storage?.save) {
+      try {
+        await gawContext.storage.save();
+      } catch (err: any) {
+        gawContext?.toast?.error?.(`Failed to save local database: ${err?.message || 'Unknown error'}`);
+      }
+      return;
+    }
+
+    gawContext?.toast?.info?.('Choose a file name and save destination to save this database.');
+    openFileManagerWithAction('saveAs');
+  }, [gawContext, h2BridgeEngine, openFileManagerWithAction]);
+
   // View -> Refresh (Alt+V R): refresh DB schema/Explorer, clear compiled plugin cache,
   // reset toggled view cache, and verify active Clockie H2 file revision via lightweight statFile
   const handleRefreshView = useCallback(async () => {
@@ -3958,7 +3999,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     },
     'file.closeAllTabs': () => closeAllTabs(),
     'file.undoCloseTab': () => handleUndoCloseTab(),
-    'file.open': () => openAndTogglePlugin('plugin_file_manager', 'File & Workspace Manager'),
+    'file.open': () => openFileManagerWithAction('open'),
+    'file.database.save': () => {
+      void handleDatabaseSave();
+    },
+    'file.database.saveAs': () => openFileManagerWithAction('saveAs'),
+    'file.database.rename': () => openFileManagerWithAction('rename'),
+    'file.database.close': () => openFileManagerWithAction('close'),
     'file.openDrive.pcloud': () => handleOpenDrive('pcloud'),
     'file.openDrive.gdrive': () => handleOpenDrive('gdrive'),
     'file.openDrive.dropbox': () => handleOpenDrive('dropbox'),
@@ -4086,6 +4133,38 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         title: 'File: Save As…',
         shortcut: getMenuShortcut('file.saveAs'),
         action: () => handleOpenSaveAs(),
+      },
+      {
+        id: 'cmd_db_open',
+        title: 'File: Database — Open',
+        shortcut: getMenuShortcut('file.open'),
+        action: () => openFileManagerWithAction('open'),
+      },
+      {
+        id: 'cmd_db_save',
+        title: 'File: Database — Save',
+        shortcut: getMenuShortcut('file.database.save'),
+        action: () => {
+          void handleDatabaseSave();
+        },
+      },
+      {
+        id: 'cmd_db_save_as',
+        title: 'File: Database — Save As…',
+        shortcut: getMenuShortcut('file.database.saveAs'),
+        action: () => openFileManagerWithAction('saveAs'),
+      },
+      {
+        id: 'cmd_db_rename',
+        title: 'File: Database — Rename…',
+        shortcut: getMenuShortcut('file.database.rename'),
+        action: () => openFileManagerWithAction('rename'),
+      },
+      {
+        id: 'cmd_db_close',
+        title: 'File: Database — Close',
+        shortcut: getMenuShortcut('file.database.close'),
+        action: () => openFileManagerWithAction('close'),
       },
       {
         id: 'cmd_rename',
@@ -4284,6 +4363,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     defaultCodeView,
     getMenuShortcut,
     openAndTogglePlugin,
+    openFileManagerWithAction,
+    handleDatabaseSave,
     openOrActivateItem,
   ]);
 
@@ -4360,7 +4441,21 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       run: () => handleUndoCloseTab(),
     },
     'file.open': {
-      run: () => openAndTogglePlugin('plugin_file_manager', 'File & Workspace Manager'),
+      run: () => openFileManagerWithAction('open'),
+    },
+    'file.database.save': {
+      run: () => {
+        void handleDatabaseSave();
+      },
+    },
+    'file.database.saveAs': {
+      run: () => openFileManagerWithAction('saveAs'),
+    },
+    'file.database.rename': {
+      run: () => openFileManagerWithAction('rename'),
+    },
+    'file.database.close': {
+      run: () => openFileManagerWithAction('close'),
     },
     'file.openDrive.pcloud': { run: () => handleOpenDrive('pcloud') },
     'file.openDrive.gdrive': { run: () => handleOpenDrive('gdrive') },
@@ -4747,10 +4842,41 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         divider: true,
       },
       {
-        label: 'Open',
-        mnemonic: 'O',
-        shortcut: getMenuShortcut('file.open'),
-        action: () => actionRuntimeMap['file.open'].run(),
+        label: 'Database',
+        mnemonic: 'B',
+        children: [
+          {
+            label: 'Open',
+            mnemonic: 'O',
+            shortcut: getMenuShortcut('file.open'),
+            action: () => actionRuntimeMap['file.open'].run(),
+          },
+          {
+            label: 'Save',
+            mnemonic: 'S',
+            shortcut: getMenuShortcut('file.database.save'),
+            action: () => actionRuntimeMap['file.database.save'].run(),
+          },
+          {
+            label: 'Save As…',
+            mnemonic: 'A',
+            shortcut: getMenuShortcut('file.database.saveAs'),
+            action: () => actionRuntimeMap['file.database.saveAs'].run(),
+          },
+          {
+            label: 'Rename…',
+            mnemonic: 'R',
+            shortcut: getMenuShortcut('file.database.rename'),
+            action: () => actionRuntimeMap['file.database.rename'].run(),
+            divider: true,
+          },
+          {
+            label: 'Close',
+            mnemonic: 'C',
+            shortcut: getMenuShortcut('file.database.close'),
+            action: () => actionRuntimeMap['file.database.close'].run(),
+          },
+        ],
       },
       {
         label: 'Open Drive',
@@ -7518,7 +7644,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.51 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.52 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.1'}

@@ -2896,7 +2896,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.51
+                      v1.52
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -4195,7 +4195,13 @@ export default function PluginManagerPlugin({ gaw }) {
 }
 `;
 
-export const DEFAULT_FILE_MANAGER_PLUGIN_CODE = `import React, { useState, useEffect } from 'react';
+export const DEFAULT_FILE_MANAGER_PLUGIN_CODE = `/**
+ * Official Documentation:
+ * - React Hooks (useState, useEffect, useRef): https://react.dev/reference/react/hooks
+ * - Tailwind CSS Utility Classes: https://tailwindcss.com/docs
+ * - Lucide React Icons: https://lucide.dev/guide/packages/lucide-react
+ */
+import React, { useState, useEffect, useRef } from 'react';
 import {
   FolderOpen,
   PlusCircle,
@@ -4204,40 +4210,79 @@ import {
   Sparkles,
   Clock,
   Trash2,
-  RefreshCw,
   CheckCircle2,
   AlertCircle,
   X,
   ExternalLink,
   Database,
-  PanelLeftClose,
-  PanelLeftOpen,
-  ArrowRight,
-  Shield,
-  FileCode,
   Save,
   Check,
-  Folder,
-  Download,
-  FileSpreadsheet,
   Edit2,
   Building2,
   Tag,
-  ShieldCheck
+  ShieldCheck,
+  Loader2
 } from 'lucide-react';
+
+const H2_PREF_STORAGE_KEY = 'gaw_fm_use_h2_bridge';
+const PENDING_ACTION_STORAGE_KEY = 'gaw_fm_pending_action';
 
 export default function FileManagerPlugin({ gaw }) {
   const [storageMeta, setStorageMeta] = useState(() => gaw.storage.getMetadata());
   const [bridgeState, setBridgeState] = useState(() => gaw.bridge.getState());
   const [recentFiles, setRecentFiles] = useState(() => gaw.workspace.getRecentFiles());
-  const [sidebarOpen, setSidebarOpen] = useState(() => gaw.workspace.isSidebarOpen());
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [subTab, setSubTab] = useState('database');
+
+  // Visual highlight & refs so File -> Database menu items scroll to and activate the right card
+  const [highlightedCard, setHighlightedCard] = useState(null);
+  const highlightTimerRef = useRef(null);
+  const openCardRef = useRef(null);
+  const dbNameCardRef = useRef(null);
+  const closeCardRef = useRef(null);
+  const dbNameInputRef = useRef(null);
+
+  // Busy flags for async storage/bridge operations
+  const [isOpeningDb, setIsOpeningDb] = useState(false);
+  const [isSavingDb, setIsSavingDb] = useState(false);
+  const [isRenamingDb, setIsRenamingDb] = useState(false);
+  const [isClosingDb, setIsClosingDb] = useState(false);
 
   const isDbActive = !!storageMeta && !!(storageMeta.fileName || storageMeta.filePath || (gaw.db?.getTables && gaw.db.getTables().length));
   const hasLocalFile = !!storageMeta?.hasFileHandle;
   const isBridgeConnected = bridgeState?.status === 'connected';
   const hasBridgeFile = isBridgeConnected && !!bridgeState?.activeFile;
+  const isUnsaved = storageMeta?.syncStatus === 'dirty';
+
+  // Count active connected drives reported by Clockie H2 Bridge
+  const connectedDrives = Object.entries(bridgeState?.drives || {}).filter(([, info]) => Boolean(info && info.connected));
+  const hasActiveH2Drives = isBridgeConnected && connectedDrives.length > 0;
+
+  // User preference for the "Use H2 Bridge" toggle slider (defaults ON when drives are active)
+  const [useH2Preference, setUseH2Preference] = useState(() => {
+    try {
+      const saved = localStorage.getItem(H2_PREF_STORAGE_KEY);
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
+
+  // Effective toggle state: forced OFF whenever H2 Bridge is offline or has no active connected drives
+  const effectiveUseH2 = hasActiveH2Drives && useH2Preference;
+
+  const toggleUseH2 = () => {
+    if (!hasActiveH2Drives) return;
+    const next = !useH2Preference;
+    setUseH2Preference(next);
+    try {
+      localStorage.setItem(H2_PREF_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const formatProv = (p) => {
     if (p === 'pcloud') return 'pCloud';
@@ -4258,8 +4303,9 @@ export default function FileManagerPlugin({ gaw }) {
     storageMeta.fileName || 'new_database.sqlite'
   );
 
-  // Field being edited inline
+  // Field being edited inline ('dbName' | 'appTitle' | 'companyName' | null)
   const [editingField, setEditingField] = useState(null);
+  const [dbNameIntent, setDbNameIntent] = useState('rename'); // 'rename' | 'saveAs'
   const [tempValue, setTempValue] = useState('');
 
   const [currentTheme, setCurrentTheme] = useState(() => {
@@ -4279,6 +4325,19 @@ export default function FileManagerPlugin({ gaw }) {
 
   const isDark = currentTheme === 'vs-dark';
 
+  const syncLocalMetadataFromHost = () => {
+    const meta = gaw.storage.getMetadata();
+    setStorageMeta(meta);
+    if (meta && meta.fileName) {
+      setDbName(meta.fileName);
+    }
+    if (gaw.workspace?.getSetting) {
+      setAppTitle(gaw.workspace.getSetting('app_title', 'New Application'));
+      setCompanyName(gaw.workspace.getSetting('company_name', 'None'));
+    }
+    setRecentFiles(gaw.workspace.getRecentFiles());
+  };
+
   useEffect(() => {
     const unsubStorage = gaw.storage.onStatusChange((meta) => {
       setStorageMeta(meta);
@@ -4293,15 +4352,7 @@ export default function FileManagerPlugin({ gaw }) {
       setRecentFiles(gaw.workspace.getRecentFiles());
     });
     const unsubDb = gaw.eventBus.on('db_changed', () => {
-      if (gaw.workspace?.getSetting) {
-        setAppTitle(gaw.workspace.getSetting('app_title', 'New Application'));
-        setCompanyName(gaw.workspace.getSetting('company_name', 'None'));
-      }
-      const meta = gaw.storage.getMetadata();
-      setStorageMeta(meta);
-      if (meta && meta.fileName) {
-        setDbName(meta.fileName);
-      }
+      syncLocalMetadataFromHost();
     });
 
     return () => {
@@ -4312,9 +4363,153 @@ export default function FileManagerPlugin({ gaw }) {
     };
   }, [gaw]);
 
+  // Helper to smoothly scroll a card into view and apply a temporary ring highlight
+  const pulseCard = (cardKey, refObj) => {
+    setSubTab('database');
+    setHighlightedCard(cardKey);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedCard(null);
+    }, 2400);
+
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        refObj?.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 40);
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  const normalizeDbFileName = (raw) => {
+    const clean = (raw || '').trim();
+    if (!clean) return '';
+    return /\.(sqlite|db|sqlite3)$/i.test(clean) ? clean : clean + '.sqlite';
+  };
+
+  const activateDbNameEditor = (intent) => {
+    const latestMeta = gaw.storage.getMetadata();
+    const latestName = latestMeta?.fileName || dbName || 'new_database.sqlite';
+    setSubTab('database');
+    setEditingField('dbName');
+    setDbNameIntent(intent === 'saveAs' ? 'saveAs' : 'rename');
+    setTempValue(latestName);
+    pulseCard(intent === 'saveAs' ? 'saveAs' : 'rename', dbNameCardRef);
+    setTimeout(() => {
+      if (dbNameInputRef.current) {
+        dbNameInputRef.current.focus();
+        const dotIdx = latestName.lastIndexOf('.');
+        if (dotIdx > 0) {
+          dbNameInputRef.current.setSelectionRange(0, dotIdx);
+        } else {
+          dbNameInputRef.current.select();
+        }
+      }
+    }, 80);
+  };
+
+  // Smart Save: saves directly to active H2 or Local Disk target, or activates Save As if unbound
+  const handleSaveDatabaseSmart = async () => {
+    if (isSavingDb) return false;
+    const latestBridge = gaw.bridge.getState();
+    const latestMeta = gaw.storage.getMetadata();
+    const boundH2 = latestBridge?.status === 'connected' && !!latestBridge?.activeFile;
+    const boundLocal = !!latestMeta?.hasFileHandle;
+
+    if (boundH2) {
+      setIsSavingDb(true);
+      try {
+        const ok = await gaw.bridge.saveDatabase();
+        if (ok) {
+          syncLocalMetadataFromHost();
+        }
+        return ok;
+      } catch (err) {
+        gaw.toast.error('Failed to save database to Clockie H2: ' + (err?.message || 'Unknown error'));
+        return false;
+      } finally {
+        setIsSavingDb(false);
+      }
+    }
+
+    if (boundLocal) {
+      setIsSavingDb(true);
+      try {
+        const ok = await gaw.storage.save();
+        if (ok) {
+          syncLocalMetadataFromHost();
+        }
+        return ok;
+      } catch (err) {
+        gaw.toast.error('Failed to save local database: ' + (err?.message || 'Unknown error'));
+        return false;
+      } finally {
+        setIsSavingDb(false);
+      }
+    }
+
+    // Unbound in-memory database: guide user into the Save As panel
+    gaw.toast.info('Choose a file name and save destination below to save this database.');
+    activateDbNameEditor('saveAs');
+    return false;
+  };
+
+  // Handle menu-driven actions emitted by IDE (File -> Database -> Open / Save / Save As / Rename / Close)
+  const applyMenuActionRef = useRef(null);
+  applyMenuActionRef.current = (action) => {
+    if (!action) return;
+    if (action === 'open') {
+      pulseCard('open', openCardRef);
+    } else if (action === 'rename') {
+      activateDbNameEditor('rename');
+    } else if (action === 'saveAs') {
+      activateDbNameEditor('saveAs');
+    } else if (action === 'close') {
+      pulseCard('close', closeCardRef);
+    } else if (action === 'save') {
+      void handleSaveDatabaseSmart();
+    }
+  };
+
+  useEffect(() => {
+    // 1. Check one-shot pending action stored before this view mounted
+    try {
+      const pending = sessionStorage.getItem(PENDING_ACTION_STORAGE_KEY);
+      if (pending) {
+        sessionStorage.removeItem(PENDING_ACTION_STORAGE_KEY);
+        applyMenuActionRef.current?.(pending);
+      }
+    } catch {
+      // ignore sessionStorage errors
+    }
+
+    // 2. Listen for live events when File & Workspace Manager is already open
+    const unsubAction = gaw.eventBus?.on('file_manager_action', (payload) => {
+      const action = typeof payload === 'string' ? payload : payload?.action;
+      if (action) {
+        try {
+          sessionStorage.removeItem(PENDING_ACTION_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        applyMenuActionRef.current?.(action);
+      }
+    });
+    return () => {
+      if (unsubAction) unsubAction();
+    };
+  }, [gaw.eventBus]);
+
   const handleStartEdit = (field) => {
+    if (field === 'dbName') {
+      activateDbNameEditor('rename');
+      return;
+    }
     setEditingField(field);
-    if (field === 'dbName') setTempValue(dbName);
     if (field === 'appTitle') setTempValue(appTitle);
     if (field === 'companyName') setTempValue(companyName);
   };
@@ -4324,28 +4519,93 @@ export default function FileManagerPlugin({ gaw }) {
     setTempValue('');
   };
 
-  const handleSaveEdit = () => {
-    const clean = tempValue.trim();
-    if (!clean && editingField === 'dbName') {
+  // Rename button inside the Database File Name card
+  const handleRenameDatabase = async () => {
+    const finalName = normalizeDbFileName(tempValue);
+    if (!finalName) {
       gaw.toast.warning('Database file name cannot be empty.');
       return;
     }
 
-    if (editingField === 'dbName') {
-      const finalName = clean.endsWith('.sqlite') || clean.endsWith('.db') || clean.endsWith('.sqlite3')
-        ? clean
-        : clean + '.sqlite';
-
-      if (gaw.storage.setFileName) {
-        gaw.storage.setFileName(finalName);
-      } else if (gaw.storage.markDirty) {
-        gaw.storage.markDirty();
+    if (hasBridgeFile && gaw.bridge?.renameDatabase) {
+      setIsRenamingDb(true);
+      try {
+        const ok = await gaw.bridge.renameDatabase(finalName);
+        if (ok) {
+          setDbName(finalName);
+          syncLocalMetadataFromHost();
+          setEditingField(null);
+          setTempValue('');
+        }
+      } catch (err) {
+        gaw.toast.error('Failed to rename cloud database: ' + (err?.message || 'Unknown error'));
+      } finally {
+        setIsRenamingDb(false);
       }
-      setDbName(finalName);
-      const meta = gaw.storage.getMetadata();
-      setStorageMeta(meta);
-      gaw.toast.success('Database file name changed to ' + finalName + '. Marked as unsaved/unsynced.');
-    } else if (editingField === 'appTitle') {
+      return;
+    }
+
+    if (gaw.storage.setFileName) {
+      gaw.storage.setFileName(finalName);
+    } else if (gaw.storage.markDirty) {
+      gaw.storage.markDirty();
+    }
+    setDbName(finalName);
+    syncLocalMetadataFromHost();
+    setEditingField(null);
+    setTempValue('');
+    gaw.toast.success('Database file name updated to ' + finalName + '. Click Save to write the renamed file.');
+  };
+
+  // Save (Save As) button inside the Database File Name card
+  const handleSaveDatabaseAs = async () => {
+    const finalName = normalizeDbFileName(tempValue || dbName);
+    if (!finalName) {
+      gaw.toast.warning('Database file name cannot be empty.');
+      return;
+    }
+
+    setIsSavingDb(true);
+    try {
+      if (effectiveUseH2 && gaw.bridge?.pickSaveFile && gaw.bridge?.saveDatabaseAs) {
+        const target = await gaw.bridge.pickSaveFile({
+          title: 'Save Database As',
+          defaultFileName: finalName,
+          extensions: ['.sqlite', '.db', '.sqlite3'],
+          initialProvider: bridgeState?.activeFile?.provider,
+        });
+        if (!target) return;
+
+        const ok = await gaw.bridge.saveDatabaseAs({
+          provider: target.provider,
+          relativePath: target.relativePath,
+          driveRoot: target.driveRoot,
+          overwrite: target.overwriting,
+        });
+        if (ok) {
+          syncLocalMetadataFromHost();
+          setEditingField(null);
+          setTempValue('');
+        }
+      } else {
+        const ok = await gaw.storage.saveAs(finalName);
+        if (ok) {
+          syncLocalMetadataFromHost();
+          setEditingField(null);
+          setTempValue('');
+        }
+      }
+    } catch (err) {
+      gaw.toast.error('Failed to save database: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsSavingDb(false);
+    }
+  };
+
+  // Save handler for Application Title and Organization / Company inline editors
+  const handleSaveMetadataEdit = () => {
+    const clean = tempValue.trim();
+    if (editingField === 'appTitle') {
       const titleVal = clean || 'New Application';
       if (gaw.workspace?.setSetting) {
         gaw.workspace.setSetting('app_title', titleVal);
@@ -4360,7 +4620,6 @@ export default function FileManagerPlugin({ gaw }) {
       setCompanyName(compVal);
       gaw.toast.success('Organization Name updated to "' + compVal + '"');
     }
-
     setEditingField(null);
     setTempValue('');
   };
@@ -4374,52 +4633,82 @@ export default function FileManagerPlugin({ gaw }) {
     setCompanyName('None');
     setStorageMeta(gaw.storage.getMetadata());
     gaw.workspace?.setSidebarOpen(true);
-    setSidebarOpen(true);
   };
 
-  const handleOpenLocal = async () => {
+  // Combined Open Database action (routes to Clockie H2 Cloud Picker or Local File Picker based on slider)
+  const handleOpenDatabase = async () => {
+    if (isOpeningDb) return;
+    setIsOpeningDb(true);
     try {
-      const ok = await gaw.storage.openFile();
-      if (ok) {
-        gaw.workspace?.setSidebarOpen(true);
-        setSidebarOpen(true);
-        setRecentFiles(gaw.workspace.getRecentFiles());
-        const meta = gaw.storage.getMetadata();
-        setStorageMeta(meta);
-        if (meta && meta.fileName) setDbName(meta.fileName);
-        if (gaw.workspace?.getSetting) {
-          setAppTitle(gaw.workspace.getSetting('app_title', 'New Application'));
-          setCompanyName(gaw.workspace.getSetting('company_name', 'None'));
+      if (effectiveUseH2 && gaw.bridge?.pickFile) {
+        const picked = await gaw.bridge.pickFile({
+          title: 'Open SQLite Database',
+          extensions: ['.db', '.sqlite', '.sqlite3'],
+          initialProvider: bridgeState?.activeFile?.provider,
+        });
+        if (!picked) return;
+
+        const ok = await gaw.bridge.openDatabase({
+          provider: picked.provider,
+          relativePath: picked.relativePath,
+          driveRoot: picked.driveRoot,
+          fileId: picked.fileId,
+          name: picked.name,
+        });
+        if (ok) {
+          gaw.workspace?.setSidebarOpen(true);
+          syncLocalMetadataFromHost();
         }
-        gaw.toast.success('Local database opened successfully.');
+      } else {
+        const ok = await gaw.storage.openFile();
+        if (ok) {
+          gaw.workspace?.setSidebarOpen(true);
+          syncLocalMetadataFromHost();
+          gaw.toast.success('Local database opened successfully.');
+        }
       }
     } catch (err) {
-      gaw.toast.error('Failed to open local file: ' + (err.message || 'Unknown error'));
+      gaw.toast.error('Failed to open database: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsOpeningDb(false);
     }
-  };
-
-  const handleOpenClockieH2 = () => {
-    gaw.navigation.openPlugin('plugin_clockie_h2');
   };
 
   const handleOpenNorthwindDemo = () => {
     gaw.workspace.loadNorthwindDemo();
     gaw.workspace?.setSidebarOpen(true);
-    setSidebarOpen(true);
   };
 
-  const handleCloseActiveDatabase = async () => {
-    if (storageMeta.syncStatus === 'dirty') {
+  // Close without saving (confirms if there are unsaved changes)
+  const handleCloseActiveDatabase = async (skipConfirm) => {
+    if (isClosingDb) return;
+    if (!skipConfirm && storageMeta.syncStatus === 'dirty') {
       const confirm = await gaw.dialog.confirm(
         'You have unsaved changes in the active database. Closing will discard unsaved modifications. Do you want to close?'
       );
       if (!confirm) return;
     }
-    await gaw.workspace.closeDatabase();
-    setStorageMeta(gaw.storage.getMetadata());
-    setDbName('new_database.sqlite');
-    setAppTitle('New Application');
-    setCompanyName('None');
+    setIsClosingDb(true);
+    try {
+      await gaw.workspace.closeDatabase();
+      setEditingField(null);
+      setTempValue('');
+      setStorageMeta(gaw.storage.getMetadata());
+      setDbName('new_database.sqlite');
+      setAppTitle('New Application');
+      setCompanyName('None');
+    } finally {
+      setIsClosingDb(false);
+    }
+  };
+
+  // Save and Close: saves first, and only closes if the save succeeds
+  const handleSaveAndCloseDatabase = async () => {
+    if (isSavingDb || isClosingDb) return;
+    const saved = await handleSaveDatabaseSmart();
+    if (saved) {
+      await handleCloseActiveDatabase(true);
+    }
   };
 
   const handleClearRecentFiles = () => {
@@ -4455,28 +4744,23 @@ export default function FileManagerPlugin({ gaw }) {
         });
         if (ok) {
           gaw.workspace?.setSidebarOpen(true);
-          setSidebarOpen(true);
-          setRecentFiles(gaw.workspace.getRecentFiles());
-          const meta = gaw.storage.getMetadata();
-          setStorageMeta(meta);
-          if (meta && meta.fileName) setDbName(meta.fileName);
-          if (gaw.workspace?.getSetting) {
-            setAppTitle(gaw.workspace.getSetting('app_title', 'New Application'));
-            setCompanyName(gaw.workspace.getSetting('company_name', 'None'));
-          }
-          gaw.toast.success('Opened ' + file.name + ' via Clockie H2 (' + formatProv(file.provider) + ').');
+          syncLocalMetadataFromHost();
         }
       } catch (err) {
         gaw.toast.error('Could not open Clockie H2 file: ' + (err?.message || 'File not found'));
       }
     } else {
-      await handleOpenLocal();
+      try {
+        const ok = await gaw.storage.openFile();
+        if (ok) {
+          gaw.workspace?.setSidebarOpen(true);
+          syncLocalMetadataFromHost();
+          gaw.toast.success('Local database opened successfully.');
+        }
+      } catch (err) {
+        gaw.toast.error('Failed to open local file: ' + (err?.message || 'Unknown error'));
+      }
     }
-  };
-
-  const handleToggleSidebar = () => {
-    gaw.workspace.toggleSidebar();
-    setSidebarOpen(!sidebarOpen);
   };
 
   function formatDate(iso) {
@@ -4490,7 +4774,7 @@ export default function FileManagerPlugin({ gaw }) {
       if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
       if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
       return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-    } catch (e) {
+    } catch {
       return iso;
     }
   }
@@ -4503,6 +4787,12 @@ export default function FileManagerPlugin({ gaw }) {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
   }
 
+  const targetSummaryLabel = hasBridgeFile
+    ? 'Clockie H2 (' + formatProv(bridgeState.activeFile?.provider) + ')'
+    : storageMeta.hasFileHandle
+    ? 'Local Disk Handle'
+    : 'In-Memory Database';
+
   return (
     <div className={'p-4 md:p-6 max-w-6xl mx-auto space-y-6 pb-28 select-text ' + (isDark ? 'text-slate-100' : 'text-slate-800')}>
       {/* Top Header */}
@@ -4511,7 +4801,7 @@ export default function FileManagerPlugin({ gaw }) {
       )}>
         <div className='flex items-center gap-3'>
           <div className={'w-10 h-10 rounded-xl flex items-center justify-center ' + (
-            isDark ? 'bg-sky-600/20 border border-sky-500/30 text-sky-400' : 'bg-sky-50 border border-sky-200 text-sky-600'
+            isDark ? 'bg-blue-600/20 border border-blue-500/30 text-blue-400' : 'bg-blue-50 border border-blue-200 text-blue-600'
           )}>
             <FolderOpen className='w-5 h-5' />
           </div>
@@ -4522,7 +4812,7 @@ export default function FileManagerPlugin({ gaw }) {
               File & Workspace Manager
             </h1>
             <p className={'text-xs mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-              Manage active SQLite databases, configure saving and cloud sync options, and review recent files.
+              Open, rename, save, and close SQLite databases across local storage and Clockie H2 drives.
             </p>
           </div>
         </div>
@@ -4534,26 +4824,28 @@ export default function FileManagerPlugin({ gaw }) {
               isDark ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300' : 'bg-emerald-100 border-emerald-400 text-emerald-900'
             )}>
               <CheckCircle2 className='w-3.5 h-3.5 text-emerald-500' />
-              <span>Clockie H2 v1.6 Connected</span>
+              <span>
+                Clockie H2 Connected ({connectedDrives.length} {connectedDrives.length === 1 ? 'drive' : 'drives'})
+              </span>
               <button
                 type="button"
                 onClick={() => gaw.navigation.openPlugin('plugin_clockie_h2')}
                 className={'ml-1 text-[11px] underline font-bold cursor-pointer ' + (isDark ? 'text-emerald-300 hover:text-white' : 'text-emerald-900 hover:text-black')}
               >
-                Browse Drives
+                Open Drives
               </button>
             </div>
           ) : (
             <div className={'flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs border-2 font-semibold shadow-sm ' + (
               isDark ? 'bg-slate-800/90 border-slate-700 text-slate-200' : 'bg-slate-200/90 border-slate-300 text-slate-800'
             )}>
-              <Cloud className='w-3.5 h-3.5 text-sky-400' />
+              <Cloud className='w-3.5 h-3.5 text-blue-400' />
               <span>Clockie H2 Offline</span>
               <button
                 type="button"
                 onClick={() => gaw.navigation.openPlugin('plugin_clockie_h2')}
                 className={'ml-1 text-[11px] underline font-bold cursor-pointer ' + (
-                  isDark ? 'text-sky-300 hover:text-white' : 'text-blue-700 hover:text-blue-950'
+                  isDark ? 'text-blue-300 hover:text-white' : 'text-blue-700 hover:text-blue-950'
                 )}
               >
                 Connect Bridge
@@ -4564,14 +4856,8 @@ export default function FileManagerPlugin({ gaw }) {
           <div className={'flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs border-2 font-semibold shadow-sm ' + (
             isDark ? 'bg-slate-800/90 border-slate-700 text-slate-200' : 'bg-slate-200/90 border-slate-300 text-slate-800'
           )}>
-            <HardDrive className={'w-3.5 h-3.5 ' + (isDark ? 'text-sky-400' : 'text-blue-600')} />
-            <span>
-              Target: {hasBridgeFile
-                ? 'Clockie H2 (' + formatProv(bridgeState.activeFile?.provider) + ')'
-                : storageMeta.hasFileHandle
-                ? 'Local Disk Handle'
-                : 'In-Memory DB'}
-            </span>
+            <HardDrive className={'w-3.5 h-3.5 ' + (isDark ? 'text-blue-400' : 'text-blue-600')} />
+            <span>Target: {targetSummaryLabel}</span>
           </div>
         </div>
       </div>
@@ -4586,7 +4872,7 @@ export default function FileManagerPlugin({ gaw }) {
             onClick={() => setSubTab('database')}
             className={'py-2 px-6 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer border-2 active:scale-95 ' + (
               subTab === 'database'
-                ? (isDark ? 'bg-sky-600 text-white border-sky-500 shadow-lg' : 'bg-sky-600 text-white border-sky-500 shadow-md')
+                ? 'bg-blue-600 text-white border-blue-500 shadow-md'
                 : (isDark ? 'bg-slate-800/90 text-slate-200 border-slate-700 hover:bg-slate-700 hover:border-slate-600 hover:text-white' : 'bg-slate-200/90 text-slate-800 border-slate-300/90 hover:bg-slate-300 hover:border-slate-400 hover:text-black')
             )}
           >
@@ -4599,7 +4885,7 @@ export default function FileManagerPlugin({ gaw }) {
             onClick={() => setSubTab('saving')}
             className={'py-2 px-6 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer border-2 active:scale-95 ' + (
               subTab === 'saving'
-                ? (isDark ? 'bg-sky-600 text-white border-sky-500 shadow-lg' : 'bg-sky-600 text-white border-sky-500 shadow-md')
+                ? 'bg-blue-600 text-white border-blue-500 shadow-md'
                 : (isDark ? 'bg-slate-800/90 text-slate-200 border-slate-700 hover:bg-slate-700 hover:border-slate-600 hover:text-white' : 'bg-slate-200/90 text-slate-800 border-slate-300/90 hover:bg-slate-300 hover:border-slate-400 hover:text-black')
             )}
           >
@@ -4621,15 +4907,28 @@ export default function FileManagerPlugin({ gaw }) {
             )}>
               <div className='flex items-center gap-3'>
                 <div className={'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ' + (
-                  isDark ? 'bg-blue-600/20 border border-blue-500/30 text-sky-400' : 'bg-blue-50 border border-blue-200 text-blue-700'
+                  isDark ? 'bg-blue-600/20 border border-blue-500/30 text-blue-400' : 'bg-blue-50 border border-blue-200 text-blue-700'
                 )}>
                   <Database className='w-5 h-5' />
                 </div>
                 <div>
                   <div className='flex items-center gap-2'>
-                    <span className={'text-[10px] font-bold uppercase tracking-wider ' + (isDark ? 'text-sky-300/80' : 'text-blue-700')}>
+                    <span className={'text-xs font-semibold ' + (isDark ? 'text-blue-300' : 'text-blue-700')}>
                       Active Database Information
                     </span>
+                    {isUnsaved ? (
+                      <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                        isDark ? 'bg-red-950/60 border-red-500/40 text-red-300' : 'bg-red-50 border-red-200 text-red-700'
+                      )}>
+                        Unsaved changes
+                      </span>
+                    ) : (
+                      <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                        isDark ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                      )}>
+                        Saved
+                      </span>
+                    )}
                   </div>
                   <h2 className={'text-base md:text-lg font-bold font-mono mt-0.5 ' + (isDark ? 'text-white' : 'text-slate-900')}>
                     {dbName}
@@ -4637,77 +4936,152 @@ export default function FileManagerPlugin({ gaw }) {
                 </div>
               </div>
 
-              {/* Requirement 7 & 5 & 6: Action buttons in Active Database Information */}
+              {/* Primary Save Database Button */}
               <div className='flex items-center gap-2 flex-wrap'>
                 <button
-                  onClick={() => gaw.storage.exportDownload()}
-                  className={'px-3 py-1.5 rounded-lg text-xs font-semibold border transition active:scale-95 flex items-center gap-1.5 cursor-pointer ' + (
-                    isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300 shadow-sm'
+                  type="button"
+                  disabled={isSavingDb}
+                  onClick={() => void handleSaveDatabaseSmart()}
+                  className={'px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-sm active:scale-95 ' + (
+                    isSavingDb
+                      ? 'bg-slate-600 text-slate-200 cursor-wait opacity-75'
+                      : isUnsaved
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                      : 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
                   )}
-                  title='Download raw SQLite .db file directly'
+                  title={
+                    hasBridgeFile || hasLocalFile
+                      ? 'Save active database to ' + targetSummaryLabel
+                      : 'Choose a name and location to save this database'
+                  }
                 >
-                  <Download className='w-3.5 h-3.5' />
-                  <span>Export .db</span>
-                </button>
-                <button
-                  onClick={handleCloseActiveDatabase}
-                  className={'px-3 py-1.5 rounded-lg border text-xs font-semibold transition flex items-center gap-1.5 active:scale-95 cursor-pointer ' + (
-                    isDark ? 'bg-red-950/40 hover:bg-red-900/60 border-red-800/40 text-red-300' : 'bg-red-50 hover:bg-red-100 border-red-200 text-red-700'
-                  )}
-                  title='Close active file and reset to blank database'
-                >
-                  <X className='w-3.5 h-3.5 text-red-500' />
-                  <span>Close Active Database</span>
+                  {isSavingDb ? <Loader2 className='w-3.5 h-3.5 animate-spin' /> : <Save className='w-3.5 h-3.5' />}
+                  <span>{isSavingDb ? 'Saving...' : 'Save Database'}</span>
                 </button>
               </div>
             </div>
 
             {/* Editable Details */}
             <div className='grid grid-cols-1 @[600px]:grid-cols-3 gap-3 py-2 border-b border-slate-800/40 cq-stack'>
-              {/* 1. Database File Name */}
-              <div className={'p-3 rounded-xl border transition ' + (
-                isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
-              )}>
+              {/* 1. Database File Name (Unified Rename & Save As Card) */}
+              <div
+                ref={dbNameCardRef}
+                className={'p-3.5 rounded-xl border transition-all duration-300 ' + (
+                  highlightedCard === 'rename' || highlightedCard === 'saveAs'
+                    ? (isDark ? 'bg-blue-950/30 border-blue-500 ring-2 ring-blue-500/50 shadow-lg' : 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/40 shadow-md')
+                    : (isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200')
+                )}
+              >
                 <div className='flex items-center justify-between mb-1.5'>
-                  <span className='flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-400'>
+                  <span className={'flex items-center gap-1.5 text-xs font-semibold ' + (isDark ? 'text-blue-400' : 'text-blue-700')}>
                     <Database className='w-3.5 h-3.5' />
-                    <span>Database File Name</span>
+                    <span>
+                      {editingField === 'dbName'
+                        ? (dbNameIntent === 'saveAs' ? 'Save Database As' : 'Database File Name')
+                        : 'Database File Name'}
+                    </span>
                   </span>
                   {editingField !== 'dbName' && (
                     <button
+                      type="button"
                       onClick={() => handleStartEdit('dbName')}
-                      className='p-1 rounded hover:bg-sky-500/10 text-sky-400 transition cursor-pointer'
-                      title='Change database file name'
+                      className={'p-1 rounded transition cursor-pointer ' + (isDark ? 'hover:bg-blue-500/15 text-blue-400' : 'hover:bg-blue-100 text-blue-700')}
+                      title='Rename or save database under a new name'
                     >
-                      <Edit2 className='w-3 h-3' />
+                      <Edit2 className='w-3.5 h-3.5' />
                     </button>
                   )}
                 </div>
 
                 {editingField === 'dbName' ? (
-                  <div className='space-y-2'>
+                  <div className='space-y-2.5'>
                     <input
+                      ref={dbNameInputRef}
                       type='text'
                       value={tempValue}
                       onChange={(e) => setTempValue(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleSaveEdit()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          if (dbNameIntent === 'saveAs') void handleSaveDatabaseAs();
+                          else void handleRenameDatabase();
+                        } else if (e.key === 'Escape') {
+                          handleCancelEdit();
+                        }
+                      }}
                       placeholder='database_name.sqlite'
-                      className={'w-full px-2.5 py-1 rounded text-xs border font-mono font-semibold focus:outline-none focus:border-sky-500 ' + (
+                      className={'w-full px-2.5 py-1.5 rounded-lg text-xs border font-mono font-semibold focus:outline-none focus:border-blue-500 ' + (
                         isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                       )}
                       autoFocus
                     />
-                    <div className='flex items-center gap-1.5'>
+
+                    {/* Use H2 Bridge toggle for Save As destination */}
+                    <div className={'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] ' + (
+                      isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200'
+                    )}>
+                      <span className={'font-medium ' + (
+                        !hasActiveH2Drives
+                          ? (isDark ? 'text-slate-500' : 'text-slate-400')
+                          : (isDark ? 'text-slate-200' : 'text-slate-700')
+                      )}>
+                        Use H2 Bridge for Save
+                      </span>
                       <button
-                        onClick={handleSaveEdit}
-                        className='px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer'
+                        type="button"
+                        role="switch"
+                        aria-checked={effectiveUseH2}
+                        disabled={!hasActiveH2Drives}
+                        onClick={toggleUseH2}
+                        className={'relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors ' + (
+                          !hasActiveH2Drives
+                            ? (isDark ? 'bg-slate-800 cursor-not-allowed opacity-50' : 'bg-slate-200 cursor-not-allowed opacity-60')
+                            : effectiveUseH2
+                            ? 'bg-blue-600 cursor-pointer'
+                            : (isDark ? 'bg-slate-700 cursor-pointer' : 'bg-slate-300 cursor-pointer')
+                        )}
+                        title={
+                          hasActiveH2Drives
+                            ? (effectiveUseH2 ? 'Save copy to a Clockie H2 cloud drive' : 'Save copy to your local computer')
+                            : 'Clockie H2 Bridge is offline or has no connected drives'
+                        }
                       >
-                        <Check className='w-3 h-3' />
-                        <span>Save Name</span>
+                        <span
+                          className={'inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ' + (
+                            effectiveUseH2 ? 'translate-x-5' : 'translate-x-0.5'
+                          )}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Unified Rename, Save, and Cancel buttons */}
+                    <div className='flex items-center gap-1.5 flex-wrap'>
+                      <button
+                        type="button"
+                        disabled={isRenamingDb || isSavingDb}
+                        onClick={() => void handleRenameDatabase()}
+                        className={'px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer disabled:opacity-50'}
+                        title={hasBridgeFile ? 'Rename this database file in place on Clockie H2' : 'Update the active database name'}
+                      >
+                        {isRenamingDb ? <Loader2 className='w-3 h-3 animate-spin' /> : <Edit2 className='w-3 h-3' />}
+                        <span>Rename</span>
                       </button>
                       <button
+                        type="button"
+                        disabled={isRenamingDb || isSavingDb}
+                        onClick={() => void handleSaveDatabaseAs()}
+                        className={'px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer disabled:opacity-50'}
+                        title={effectiveUseH2 ? 'Save database copy to a Clockie H2 drive' : 'Save database copy to a local file'}
+                      >
+                        {isSavingDb ? <Loader2 className='w-3 h-3 animate-spin' /> : <Save className='w-3 h-3' />}
+                        <span>Save</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isRenamingDb || isSavingDb}
                         onClick={handleCancelEdit}
-                        className='px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-[11px] cursor-pointer'
+                        className={'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ' + (
+                          isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                        )}
                       >
                         Cancel
                       </button>
@@ -4718,37 +5092,45 @@ export default function FileManagerPlugin({ gaw }) {
                     <p className={'font-mono font-bold text-xs md:text-sm truncate ' + (isDark ? 'text-white' : 'text-slate-900')}>
                       {dbName}
                     </p>
-                    <p className={'text-[10px] font-mono mt-1 flex items-center gap-1.5 truncate ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                      <HardDrive className="w-3 h-3 text-emerald-500 flex-shrink-0" />
-                      <span className="text-emerald-400 font-semibold truncate">{storageMeta.filePath || dbName}</span>
+                    <p className={'text-[11px] font-mono mt-1 flex items-center gap-1.5 truncate ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                      {hasBridgeFile ? (
+                        <Cloud className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
+                      ) : (
+                        <HardDrive className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+                      )}
+                      <span className={(hasBridgeFile ? 'text-blue-400' : 'text-emerald-500') + ' font-semibold truncate'}>
+                        {hasBridgeFile ? (bridgeState.activeFile?.relativePath || dbName) : (storageMeta.filePath || dbName)}
+                      </span>
                     </p>
                   </div>
                 )}
 
-                {/* Requirement 6: Note on Database File Name card */}
-                <div className={'mt-2.5 p-2 rounded-lg text-[10px] leading-relaxed border ' + (
-                  isDark ? 'bg-amber-950/20 border-amber-800/40 text-amber-300' : 'bg-amber-50 border-amber-200 text-amber-900'
+                <div className={'mt-2.5 p-2 rounded-lg text-[11px] leading-relaxed border ' + (
+                  isDark ? 'bg-blue-950/25 border-blue-800/40 text-blue-200' : 'bg-blue-50 border-blue-200 text-blue-900'
                 )}>
-                  <strong>Note:</strong> Renaming the database file marks the database as unsaved/unsynced. You will need to click 'Save' in the Saving tab for your storage mediums.
+                  {hasBridgeFile
+                    ? 'Rename updates the file in place on ' + formatProv(bridgeState.activeFile?.provider) + '. Use Save to write a copy under a new name or location.'
+                    : 'Rename updates the workspace file name (marking it unsaved). Use Save to write a copy to disk or Clockie H2.'}
                 </div>
               </div>
 
               {/* 2. Application Title */}
-              <div className={'p-3 rounded-xl border transition ' + (
+              <div className={'p-3.5 rounded-xl border transition ' + (
                 isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
               )}>
                 <div className='flex items-center justify-between mb-1.5'>
-                  <span className='flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-400'>
+                  <span className={'flex items-center gap-1.5 text-xs font-semibold ' + (isDark ? 'text-blue-400' : 'text-blue-700')}>
                     <Tag className='w-3.5 h-3.5' />
                     <span>Application Title</span>
                   </span>
                   {editingField !== 'appTitle' && (
                     <button
+                      type="button"
                       onClick={() => handleStartEdit('appTitle')}
-                      className='p-1 rounded hover:bg-sky-500/10 text-sky-400 transition cursor-pointer'
+                      className={'p-1 rounded transition cursor-pointer ' + (isDark ? 'hover:bg-blue-500/15 text-blue-400' : 'hover:bg-blue-100 text-blue-700')}
                       title='Change application title'
                     >
-                      <Edit2 className='w-3 h-3' />
+                      <Edit2 className='w-3.5 h-3.5' />
                     </button>
                   )}
                 </div>
@@ -4759,24 +5141,31 @@ export default function FileManagerPlugin({ gaw }) {
                       type='text'
                       value={tempValue}
                       onChange={(e) => setTempValue(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleSaveEdit()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSaveMetadataEdit();
+                        else if (e.key === 'Escape') handleCancelEdit();
+                      }}
                       placeholder='Application Title'
-                      className={'w-full px-2.5 py-1 rounded text-xs border font-semibold focus:outline-none focus:border-sky-500 ' + (
+                      className={'w-full px-2.5 py-1.5 rounded-lg text-xs border font-semibold focus:outline-none focus:border-blue-500 ' + (
                         isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                       )}
                       autoFocus
                     />
                     <div className='flex items-center gap-1.5'>
                       <button
-                        onClick={handleSaveEdit}
-                        className='px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer'
+                        type="button"
+                        onClick={handleSaveMetadataEdit}
+                        className='px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer'
                       >
                         <Check className='w-3 h-3' />
                         <span>Save</span>
                       </button>
                       <button
+                        type="button"
                         onClick={handleCancelEdit}
-                        className='px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-[11px] cursor-pointer'
+                        className={'px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ' + (
+                          isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-200' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                        )}
                       >
                         Cancel
                       </button>
@@ -4787,7 +5176,7 @@ export default function FileManagerPlugin({ gaw }) {
                     <p className={'font-semibold text-xs md:text-sm truncate ' + (isDark ? 'text-white' : 'text-slate-900')}>
                       {appTitle}
                     </p>
-                    <p className={'text-[10px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                    <p className={'text-[11px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
                       Saved in database settings (app_title).
                     </p>
                   </div>
@@ -4795,21 +5184,22 @@ export default function FileManagerPlugin({ gaw }) {
               </div>
 
               {/* 3. Organization / Company */}
-              <div className={'p-3 rounded-xl border transition ' + (
+              <div className={'p-3.5 rounded-xl border transition ' + (
                 isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
               )}>
                 <div className='flex items-center justify-between mb-1.5'>
-                  <span className='flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-400'>
+                  <span className={'flex items-center gap-1.5 text-xs font-semibold ' + (isDark ? 'text-blue-400' : 'text-blue-700')}>
                     <Building2 className='w-3.5 h-3.5' />
                     <span>Organization / Company</span>
                   </span>
                   {editingField !== 'companyName' && (
                     <button
+                      type="button"
                       onClick={() => handleStartEdit('companyName')}
-                      className='p-1 rounded hover:bg-sky-500/10 text-sky-400 transition cursor-pointer'
+                      className={'p-1 rounded transition cursor-pointer ' + (isDark ? 'hover:bg-blue-500/15 text-blue-400' : 'hover:bg-blue-100 text-blue-700')}
                       title='Change organization name'
                     >
-                      <Edit2 className='w-3 h-3' />
+                      <Edit2 className='w-3.5 h-3.5' />
                     </button>
                   )}
                 </div>
@@ -4820,24 +5210,31 @@ export default function FileManagerPlugin({ gaw }) {
                       type='text'
                       value={tempValue}
                       onChange={(e) => setTempValue(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleSaveEdit()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSaveMetadataEdit();
+                        else if (e.key === 'Escape') handleCancelEdit();
+                      }}
                       placeholder='Organization Name'
-                      className={'w-full px-2.5 py-1 rounded text-xs border font-semibold focus:outline-none focus:border-sky-500 ' + (
+                      className={'w-full px-2.5 py-1.5 rounded-lg text-xs border font-semibold focus:outline-none focus:border-blue-500 ' + (
                         isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                       )}
                       autoFocus
                     />
                     <div className='flex items-center gap-1.5'>
                       <button
-                        onClick={handleSaveEdit}
-                        className='px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer'
+                        type="button"
+                        onClick={handleSaveMetadataEdit}
+                        className='px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer'
                       >
                         <Check className='w-3 h-3' />
                         <span>Save</span>
                       </button>
                       <button
+                        type="button"
                         onClick={handleCancelEdit}
-                        className='px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-[11px] cursor-pointer'
+                        className={'px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ' + (
+                          isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-200' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                        )}
                       >
                         Cancel
                       </button>
@@ -4848,7 +5245,7 @@ export default function FileManagerPlugin({ gaw }) {
                     <p className={'font-semibold text-xs md:text-sm truncate ' + (isDark ? 'text-white' : 'text-slate-900')}>
                       {companyName}
                     </p>
-                    <p className={'text-[10px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                    <p className={'text-[11px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
                       Saved in database settings (company_name).
                     </p>
                   </div>
@@ -4859,9 +5256,12 @@ export default function FileManagerPlugin({ gaw }) {
             {/* Bottom Row: Stats Grid */}
             <div className='grid grid-cols-1 @[400px]:grid-cols-2 @[650px]:grid-cols-4 gap-3 text-xs pt-1 cq-stack'>
               <div className={'p-3 rounded-xl border ' + (isDark ? 'bg-slate-950/60 border-slate-800/60' : 'bg-slate-50 border-slate-200')}>
-                <span className={'block text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Local File Path</span>
-                <span className={'font-mono font-semibold text-xs mt-0.5 block truncate text-emerald-400'} title={storageMeta.filePath || dbName}>
-                  {storageMeta.filePath || dbName}
+                <span className={'block text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>File Path</span>
+                <span
+                  className={'font-mono font-semibold text-xs mt-0.5 block truncate ' + (hasBridgeFile ? 'text-blue-400' : 'text-emerald-500')}
+                  title={hasBridgeFile ? (bridgeState.activeFile?.relativePath || dbName) : (storageMeta.filePath || dbName)}
+                >
+                  {hasBridgeFile ? (bridgeState.activeFile?.relativePath || dbName) : (storageMeta.filePath || dbName)}
                 </span>
               </div>
               <div className={'p-3 rounded-xl border ' + (isDark ? 'bg-slate-950/60 border-slate-800/60' : 'bg-slate-50 border-slate-200')}>
@@ -4873,11 +5273,7 @@ export default function FileManagerPlugin({ gaw }) {
               <div className={'p-3 rounded-xl border ' + (isDark ? 'bg-slate-950/60 border-slate-800/60' : 'bg-slate-50 border-slate-200')}>
                 <span className={'block text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Storage Target</span>
                 <span className={'font-semibold mt-0.5 block ' + (isDark ? 'text-white' : 'text-slate-900')}>
-                  {hasBridgeFile
-                    ? 'Clockie H2 (' + formatProv(bridgeState.activeFile?.provider) + ')'
-                    : storageMeta.hasFileHandle
-                    ? 'Local Disk Handle'
-                    : 'In-Memory DB'}
+                  {targetSummaryLabel}
                 </span>
               </div>
               <div className={'p-3 rounded-xl border ' + (isDark ? 'bg-slate-950/60 border-slate-800/60' : 'bg-slate-50 border-slate-200')}>
@@ -4889,19 +5285,108 @@ export default function FileManagerPlugin({ gaw }) {
             </div>
           </div>
 
-          {/* Launch & Open Database Options */}
+          {/* Dedicated Close Database Card (activated by File -> Database -> Close) */}
+          <div
+            ref={closeCardRef}
+            className={'rounded-2xl p-4 md:p-5 shadow-lg border transition-all duration-300 ' + (
+              highlightedCard === 'close'
+                ? (isDark ? 'bg-red-950/20 border-red-500 ring-2 ring-red-500/50' : 'bg-red-50/60 border-red-500 ring-2 ring-red-500/35')
+                : (isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200 shadow-sm')
+            )}
+          >
+            <div className='flex flex-col lg:flex-row lg:items-center justify-between gap-4'>
+              <div className='flex items-start gap-3'>
+                <div className={'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ' + (
+                  isUnsaved
+                    ? (isDark ? 'bg-red-600/20 border border-red-500/30 text-red-400' : 'bg-red-50 border border-red-200 text-red-600')
+                    : (isDark ? 'bg-emerald-600/20 border border-emerald-500/30 text-emerald-400' : 'bg-emerald-50 border border-emerald-200 text-emerald-600')
+                )}>
+                  {isUnsaved ? <AlertCircle className='w-5 h-5' /> : <CheckCircle2 className='w-5 h-5' />}
+                </div>
+                <div>
+                  <div className='flex items-center gap-2 flex-wrap'>
+                    <h3 className={'text-sm font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>
+                      Close Database
+                    </h3>
+                    <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                      isUnsaved
+                        ? (isDark ? 'bg-red-950/60 border-red-500/40 text-red-300' : 'bg-red-50 border-red-200 text-red-700')
+                        : (isDark ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700')
+                    )}>
+                      {isUnsaved ? 'Needs saving before close' : 'All changes saved'}
+                    </span>
+                  </div>
+                  <p className={'text-xs mt-1 leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+                    {isUnsaved
+                      ? 'The active database "' + dbName + '" has unsaved modifications. Save your changes first, or use Save and Close to save before closing.'
+                      : 'The active database "' + dbName + '" has no unsaved changes and can be closed safely.'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Save, Save and Close, and Close buttons */}
+              <div className='flex items-center gap-2 flex-wrap flex-shrink-0'>
+                <button
+                  type="button"
+                  disabled={!isUnsaved || isSavingDb || isClosingDb}
+                  onClick={() => void handleSaveDatabaseSmart()}
+                  className={'px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 ' + (
+                    !isUnsaved || isSavingDb || isClosingDb
+                      ? (isDark ? 'bg-slate-800 text-slate-500 border border-slate-700/60 cursor-not-allowed opacity-50' : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-60')
+                      : 'bg-blue-600 hover:bg-blue-500 text-white shadow-sm active:scale-95 cursor-pointer'
+                  )}
+                  title={isUnsaved ? 'Save changes and keep the database open' : 'No unsaved changes to save'}
+                >
+                  {isSavingDb ? <Loader2 className='w-3.5 h-3.5 animate-spin' /> : <Save className='w-3.5 h-3.5' />}
+                  <span>Save</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!isUnsaved || isSavingDb || isClosingDb}
+                  onClick={() => void handleSaveAndCloseDatabase()}
+                  className={'px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 ' + (
+                    !isUnsaved || isSavingDb || isClosingDb
+                      ? (isDark ? 'bg-slate-800 text-slate-500 border border-slate-700/60 cursor-not-allowed opacity-50' : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-60')
+                      : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm active:scale-95 cursor-pointer'
+                  )}
+                  title={isUnsaved ? 'Save changes first, then close the database' : 'No unsaved changes — use Close directly'}
+                >
+                  {isSavingDb ? <Loader2 className='w-3.5 h-3.5 animate-spin' /> : <Check className='w-3.5 h-3.5' />}
+                  <span>Save and Close</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSavingDb || isClosingDb}
+                  onClick={() => void handleCloseActiveDatabase(false)}
+                  className={'px-3.5 py-2 rounded-xl border text-xs font-semibold transition flex items-center gap-1.5 active:scale-95 cursor-pointer disabled:opacity-50 ' + (
+                    isDark
+                      ? 'bg-red-950/50 hover:bg-red-900/70 border-red-700/60 text-red-200'
+                      : 'bg-red-50 hover:bg-red-100 border-red-300 text-red-700'
+                  )}
+                  title='Close the active database and reset to a blank workspace'
+                >
+                  {isClosingDb ? <Loader2 className='w-3.5 h-3.5 animate-spin' /> : <X className='w-3.5 h-3.5 text-red-500' />}
+                  <span>Close</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Launch & Open Database Options (3-card row with combined Open Database card) */}
           <div>
-            <h2 className={'text-xs font-bold uppercase tracking-wider mb-3 ' + (isDark ? 'text-sky-300/90' : 'text-blue-700')}>
+            <h2 className={'text-sm font-bold mb-3 ' + (isDark ? 'text-blue-300' : 'text-blue-700')}>
               Launch & Open Databases
             </h2>
-            <div className='grid grid-cols-1 @[550px]:grid-cols-2 @[900px]:grid-cols-4 gap-4 cq-stack'>
+            <div className='grid grid-cols-1 @[640px]:grid-cols-3 gap-4 cq-stack'>
               {/* Card 1: Create New Database */}
               <div className={'rounded-2xl p-5 shadow-lg flex flex-col justify-between transition group border ' + (
-                isDark ? 'bg-slate-900 border-slate-800 hover:border-sky-500/50' : 'bg-white border-slate-200 hover:border-sky-300 shadow-sm'
+                isDark ? 'bg-slate-900 border-slate-800 hover:border-blue-500/50' : 'bg-white border-slate-200 hover:border-blue-300 shadow-sm'
               )}>
                 <div className='space-y-3'>
                   <div className={'w-12 h-12 rounded-xl flex items-center justify-center group-hover:scale-105 transition ' + (
-                    isDark ? 'bg-sky-600/20 border border-sky-500/30 text-sky-400' : 'bg-sky-50 border border-sky-200 text-sky-600'
+                    isDark ? 'bg-blue-600/20 border border-blue-500/30 text-blue-400' : 'bg-blue-50 border border-blue-200 text-blue-600'
                   )}>
                     <PlusCircle className='w-6 h-6' />
                   </div>
@@ -4914,8 +5399,9 @@ export default function FileManagerPlugin({ gaw }) {
                 </div>
                 <div className='pt-5'>
                   <button
+                    type="button"
                     onClick={handleNewDatabase}
-                    className='w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow-md transition flex items-center justify-center gap-2 active:scale-95 cursor-pointer'
+                    className='w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-md transition flex items-center justify-center gap-2 active:scale-95 cursor-pointer'
                   >
                     <PlusCircle className='w-4 h-4' />
                     <span>Create New Database</span>
@@ -4923,76 +5409,145 @@ export default function FileManagerPlugin({ gaw }) {
                 </div>
               </div>
 
-              {/* Card 2: Open Local File */}
-              <div className={'rounded-2xl p-5 shadow-lg flex flex-col justify-between transition group border ' + (
-                isDark ? 'bg-slate-900 border-slate-800 hover:border-blue-500/50' : 'bg-white border-slate-200 hover:border-blue-300 shadow-sm'
-              )}>
+              {/* Card 2: Combined Open Database Card with "Use H2 Bridge" slider */}
+              <div
+                ref={openCardRef}
+                className={'rounded-2xl p-5 shadow-lg flex flex-col justify-between transition-all duration-300 group border ' + (
+                  highlightedCard === 'open'
+                    ? (isDark ? 'bg-blue-950/30 border-blue-500 ring-2 ring-blue-500/50' : 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/40 shadow-md')
+                    : (isDark ? 'bg-slate-900 border-slate-800 hover:border-blue-500/50' : 'bg-white border-slate-200 hover:border-blue-300 shadow-sm')
+                )}
+              >
                 <div className='space-y-3'>
-                  <div className={'w-12 h-12 rounded-xl flex items-center justify-center group-hover:scale-105 transition ' + (
-                    isDark ? 'bg-blue-600/20 border border-blue-500/30 text-sky-400' : 'bg-blue-50 border border-blue-200 text-blue-600'
-                  )}>
-                    <HardDrive className='w-6 h-6' />
+                  <div className='flex items-center justify-between gap-2'>
+                    <div className={'w-12 h-12 rounded-xl flex items-center justify-center group-hover:scale-105 transition ' + (
+                      isDark ? 'bg-blue-600/20 border border-blue-500/30 text-blue-400' : 'bg-blue-50 border border-blue-200 text-blue-600'
+                    )}>
+                      {effectiveUseH2 ? <Cloud className='w-6 h-6' /> : <HardDrive className='w-6 h-6' />}
+                    </div>
+                    {hasActiveH2Drives ? (
+                      <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                        isDark ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      )}>
+                        H2 Ready
+                      </span>
+                    ) : (
+                      <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                        isDark ? 'bg-slate-800 text-slate-400 border-slate-700' : 'bg-slate-100 text-slate-600 border-slate-200'
+                      )}>
+                        Local Only
+                      </span>
+                    )}
                   </div>
+
                   <div>
-                    <h3 className={'text-base font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>Open Local File</h3>
+                    <h3 className={'text-base font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>Open Database</h3>
                     <p className={'text-xs mt-1 leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                      Open any SQLite database file (.db, .sqlite, .sqlite3) stored directly on your computer.
+                      {effectiveUseH2
+                        ? 'Open a SQLite database (.db, .sqlite, .sqlite3) from any connected Clockie H2 drive with live watching.'
+                        : 'Open a SQLite database (.db, .sqlite, .sqlite3) stored directly on your computer.'}
                     </p>
                   </div>
+
+                  {/* Use H2 Bridge Yes/No Slider */}
+                  <div className={'p-2.5 rounded-xl border space-y-1.5 ' + (
+                    isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
+                  )}>
+                    <div className='flex items-center justify-between gap-2'>
+                      <span className={'text-xs font-semibold ' + (
+                        !hasActiveH2Drives
+                          ? (isDark ? 'text-slate-500' : 'text-slate-400')
+                          : (isDark ? 'text-slate-200' : 'text-slate-800')
+                      )}>
+                        Use H2 Bridge
+                      </span>
+                      <div className='flex items-center gap-2'>
+                        <span className={'text-[11px] font-semibold ' + (
+                          effectiveUseH2
+                            ? (isDark ? 'text-emerald-400' : 'text-emerald-700')
+                            : (isDark ? 'text-slate-400' : 'text-slate-500')
+                        )}>
+                          {effectiveUseH2 ? 'Yes' : 'No'}
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={effectiveUseH2}
+                          disabled={!hasActiveH2Drives}
+                          onClick={toggleUseH2}
+                          className={'relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors ' + (
+                            !hasActiveH2Drives
+                              ? (isDark ? 'bg-slate-800 cursor-not-allowed opacity-50' : 'bg-slate-200 cursor-not-allowed opacity-60')
+                              : effectiveUseH2
+                              ? 'bg-emerald-600 cursor-pointer'
+                              : (isDark ? 'bg-slate-700 cursor-pointer' : 'bg-slate-300 cursor-pointer')
+                          )}
+                          title={
+                            hasActiveH2Drives
+                              ? 'Toggle between Clockie H2 cloud drives and local disk'
+                              : 'Inactive because Clockie H2 Bridge is offline or has no active drives'
+                          }
+                        >
+                          <span
+                            className={'inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ' + (
+                              effectiveUseH2 ? 'translate-x-5' : 'translate-x-0.5'
+                            )}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
+                    {!hasActiveH2Drives && (
+                      <p className={'text-[11px] leading-snug ' + (isDark ? 'text-slate-500' : 'text-slate-500')}>
+                        {!isBridgeConnected
+                          ? 'Clockie H2 Bridge is inactive. '
+                          : 'No cloud or bridge drives are currently connected. '}
+                        <button
+                          type="button"
+                          onClick={() => gaw.navigation.openPlugin('plugin_clockie_h2')}
+                          className={'underline font-semibold cursor-pointer ' + (isDark ? 'text-blue-400 hover:text-blue-300' : 'text-blue-700 hover:text-blue-900')}
+                        >
+                          Manage drives
+                        </button>
+                      </p>
+                    )}
+                  </div>
                 </div>
+
                 <div className='pt-5'>
                   <button
-                    onClick={handleOpenLocal}
-                    className='w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-md transition flex items-center justify-center gap-2 active:scale-98 cursor-pointer'
+                    type="button"
+                    disabled={isOpeningDb}
+                    onClick={() => void handleOpenDatabase()}
+                    className={'w-full py-2.5 rounded-xl text-white text-xs font-semibold shadow-md transition flex items-center justify-center gap-2 active:scale-95 cursor-pointer disabled:opacity-60 ' + (
+                      effectiveUseH2
+                        ? 'bg-blue-600 hover:bg-blue-500'
+                        : 'bg-emerald-600 hover:bg-emerald-500'
+                    )}
                   >
-                    <FolderOpen className='w-4 h-4' />
-                    <span>Choose Local File...</span>
+                    {isOpeningDb ? (
+                      <Loader2 className='w-4 h-4 animate-spin' />
+                    ) : effectiveUseH2 ? (
+                      <Cloud className='w-4 h-4' />
+                    ) : (
+                      <FolderOpen className='w-4 h-4' />
+                    )}
+                    <span>
+                      {isOpeningDb
+                        ? 'Opening...'
+                        : effectiveUseH2
+                        ? 'Open Cloud Drive...'
+                        : 'Open Local File...'}
+                    </span>
                   </button>
                 </div>
               </div>
 
-              {/* Card 3: Clockie H2 Drives */}
-              <div className={'rounded-2xl p-5 shadow-lg flex flex-col justify-between transition group border ' + (
-                isDark ? 'bg-slate-900 border-slate-800 hover:border-sky-500/50' : 'bg-white border-slate-200 hover:border-sky-300 shadow-sm'
-              )}>
-                <div className='space-y-3'>
-                  <div className={'w-12 h-12 rounded-xl flex items-center justify-center group-hover:scale-105 transition ' + (
-                    isDark ? 'bg-sky-600/20 border border-sky-500/30 text-sky-400' : 'bg-sky-50 border border-sky-200 text-sky-600'
-                  )}>
-                    <Cloud className='w-6 h-6' />
-                  </div>
-                  <div>
-                    <div className='flex items-center gap-2'>
-                      <h3 className={'text-base font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>Clockie H2 Drives</h3>
-                      {isBridgeConnected && (
-                        <span className={'px-1.5 py-0.5 rounded text-[10px] font-semibold ' + (
-                          isDark ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                        )}>
-                          Connected
-                        </span>
-                      )}
-                    </div>
-                    <p className={'text-xs mt-1 leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                      Browse pCloud, Google Drive, Dropbox, and Local Drive with live file watching and clash-free saving.
-                    </p>
-                  </div>
-                </div>
-                <div className='pt-5 space-y-2'>
-                  <button
-                    onClick={handleOpenClockieH2}
-                    className='w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow-md transition flex items-center justify-center gap-2 active:scale-98 cursor-pointer'
-                  >
-                    <Cloud className='w-4 h-4' />
-                    <span>{isBridgeConnected ? 'Browse Clockie H2 Drives...' : 'Open Clockie H2 Bridge'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Card 4: Northwind Demo */}
+              {/* Card 3: Northwind Demo */}
               <div className={'rounded-2xl p-5 shadow-lg flex flex-col justify-between transition group border ' + (
                 isDark
-                  ? 'bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/30 border-indigo-900/40 hover:border-indigo-600/50'
-                  : 'bg-gradient-to-br from-white via-white to-indigo-50/50 border-indigo-200 hover:border-indigo-300 shadow-sm'
+                  ? 'bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/30 border-emerald-900/40 hover:border-emerald-600/50'
+                  : 'bg-gradient-to-br from-white via-white to-emerald-50/50 border-emerald-200 hover:border-emerald-300 shadow-sm'
               )}>
                 <div className='space-y-3'>
                   <div className={'w-12 h-12 rounded-xl flex items-center justify-center group-hover:scale-105 transition ' + (
@@ -5001,9 +5556,9 @@ export default function FileManagerPlugin({ gaw }) {
                     <Sparkles className='w-6 h-6' />
                   </div>
                   <div>
-                    <div className='flex items-center gap-2'>
+                    <div className='flex items-center gap-2 flex-wrap'>
                       <h3 className={'text-base font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>Open Northwind Demo</h3>
-                      <span className={'px-1.5 py-0.5 rounded text-[10px] font-semibold ' + (
+                      <span className={'px-1.5 py-0.5 rounded text-[11px] font-semibold ' + (
                         isDark ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                       )}>
                         Demo Template
@@ -5016,8 +5571,9 @@ export default function FileManagerPlugin({ gaw }) {
                 </div>
                 <div className='pt-5'>
                   <button
+                    type="button"
                     onClick={handleOpenNorthwindDemo}
-                    className='w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold shadow-md transition flex items-center justify-center gap-2 active:scale-98 cursor-pointer'
+                    className='w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-md transition flex items-center justify-center gap-2 active:scale-95 cursor-pointer'
                   >
                     <Sparkles className='w-4 h-4' />
                     <span>Open Northwind Demo</span>
@@ -5037,10 +5593,10 @@ export default function FileManagerPlugin({ gaw }) {
               <div>
                 <div className='flex items-center gap-2'>
                   <h2 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-white' : 'text-slate-900')}>
-                    <Clock className='w-4 h-4 text-sky-500' />
+                    <Clock className='w-4 h-4 text-blue-500' />
                     <span>Recent Files Log</span>
                   </h2>
-                  <span className={'px-2 py-0.5 rounded-full text-[10px] font-semibold border ' + (
+                  <span className={'px-2 py-0.5 rounded-full text-[11px] font-semibold border ' + (
                     isDark ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-slate-100 text-slate-700 border-slate-200'
                   )}>
                     {recentFiles.length + ' recorded'}
@@ -5053,6 +5609,7 @@ export default function FileManagerPlugin({ gaw }) {
 
               {recentFiles.length > 0 && (
                 <button
+                  type="button"
                   onClick={() => setShowClearConfirm(true)}
                   className={'px-3 py-1.5 rounded-lg border text-xs font-semibold transition flex items-center gap-1.5 self-start sm:self-auto cursor-pointer ' + (
                     isDark ? 'bg-slate-800 hover:bg-red-950/40 text-slate-300 hover:text-red-300 border-slate-700 hover:border-red-800/40' : 'bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-600 border-slate-300 hover:border-red-200'
@@ -5077,7 +5634,7 @@ export default function FileManagerPlugin({ gaw }) {
                 <div className='max-w-sm'>
                   <h4 className={'text-sm font-semibold ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>No Recent Files Recorded</h4>
                   <p className={'text-xs mt-1 leading-relaxed ' + (isDark ? 'text-slate-500' : 'text-slate-400')}>
-                    Open a database from Clockie H2 Drives, choose a local file, or launch the Northwind Demo above to track files here.
+                    Open a database from Clockie H2 or local disk, or launch the Northwind Demo above to track files here.
                   </p>
                 </div>
               </div>
@@ -5103,7 +5660,7 @@ export default function FileManagerPlugin({ gaw }) {
                         <tr
                           key={file.id}
                           className={'transition group cursor-pointer ' + (isDark ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50')}
-                          onClick={() => handleOpenRecent(file)}
+                          onClick={() => void handleOpenRecent(file)}
                         >
                           <td className='py-3 px-3'>
                             <div className='flex items-center gap-2.5'>
@@ -5111,8 +5668,8 @@ export default function FileManagerPlugin({ gaw }) {
                                 isDemo
                                   ? isDark ? 'bg-emerald-600/20 text-emerald-400' : 'bg-emerald-100 text-emerald-600'
                                   : isH2
-                                  ? isDark ? 'bg-sky-600/20 text-sky-400' : 'bg-sky-100 text-sky-600'
-                                  : isDark ? 'bg-blue-600/20 text-blue-400' : 'bg-blue-100 text-blue-600'
+                                  ? isDark ? 'bg-blue-600/20 text-blue-400' : 'bg-blue-100 text-blue-600'
+                                  : isDark ? 'bg-emerald-600/20 text-emerald-400' : 'bg-emerald-100 text-emerald-600'
                               )}>
                                 {isDemo ? (
                                   <Sparkles className='w-3.5 h-3.5' />
@@ -5124,11 +5681,11 @@ export default function FileManagerPlugin({ gaw }) {
                               </div>
                               <div>
                                 <span className={'font-semibold block transition ' + (
-                                  isDark ? 'text-white group-hover:text-sky-300' : 'text-slate-900 group-hover:text-blue-600'
+                                  isDark ? 'text-white group-hover:text-blue-300' : 'text-slate-900 group-hover:text-blue-600'
                                 )}>
                                   {file.name}
                                 </span>
-                                <span className={'text-[10px] font-mono ' + (isDark ? 'text-slate-500' : 'text-slate-400')}>
+                                <span className={'text-[11px] font-mono ' + (isDark ? 'text-slate-500' : 'text-slate-400')}>
                                   {file.path || (isH2 ? formatProv(file.provider) : 'Local Disk')}
                                 </span>
                               </div>
@@ -5136,12 +5693,12 @@ export default function FileManagerPlugin({ gaw }) {
                           </td>
 
                           <td className='py-3 px-3'>
-                            <span className={'inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium ' + (
+                            <span className={'inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium ' + (
                               isDemo
                                 ? isDark ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                                 : isH2
-                                ? isDark ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-sky-100 text-sky-800 border border-sky-200'
-                                : isDark ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30' : 'bg-blue-100 text-blue-800 border border-blue-200'
+                                ? isDark ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30' : 'bg-blue-100 text-blue-800 border border-blue-200'
+                                : isDark ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                             )}>
                               {isDemo ? 'Demo Template' : isH2 ? 'Clockie H2 • ' + formatProv(file.provider) : 'Local Disk'}
                             </span>
@@ -5158,15 +5715,17 @@ export default function FileManagerPlugin({ gaw }) {
                           <td className='py-3 px-3 text-right'>
                             <div className='flex items-center justify-end gap-1.5'>
                               <button
+                                type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleOpenRecent(file);
+                                  void handleOpenRecent(file);
                                 }}
                                 className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium text-[11px] transition shadow cursor-pointer"
                               >
                                 Open
                               </button>
                               <button
+                                type="button"
                                 onClick={(e) => handleRemoveRecentFile(file.id, e)}
                                 className={'p-1 rounded transition cursor-pointer ' + (
                                   isDark ? 'text-slate-500 hover:text-red-400 hover:bg-slate-800' : 'text-slate-400 hover:text-red-600 hover:bg-slate-100'
@@ -5200,7 +5759,7 @@ export default function FileManagerPlugin({ gaw }) {
                 <h3 className="font-bold text-xs text-emerald-500">
                   Storage & Sync Configuration
                 </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <p className={'text-[11px] mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
                   Save active databases via Clockie H2 Bridge v1.6 (with live observation & auto-recovery) or standalone local file storage.
                 </p>
               </div>
@@ -5218,7 +5777,7 @@ export default function FileManagerPlugin({ gaw }) {
                 <div className="flex items-center justify-between border-b pb-3 border-slate-800/60">
                   <div className="flex items-center gap-3">
                     <div className={'w-10 h-10 rounded-xl flex items-center justify-center ' + (
-                      isDark ? 'bg-sky-600/20 text-sky-400 border border-sky-500/30' : 'bg-sky-50 text-sky-700 border border-sky-200'
+                      isDark ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30' : 'bg-blue-50 text-blue-700 border border-blue-200'
                     )}>
                       <Cloud className="w-5 h-5" />
                     </div>
@@ -5233,19 +5792,19 @@ export default function FileManagerPlugin({ gaw }) {
                   </div>
 
                   {!isDbActive ? (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
                       No Database Loaded
                     </span>
                   ) : !hasBridgeFile ? (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
                       Not Bound
                     </span>
                   ) : storageMeta.syncStatus === 'dirty' ? (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-red-500/20 text-red-300 border border-red-500/30">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-red-500/20 text-red-300 border border-red-500/30">
                       Unsaved
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                       Synchronized
                     </span>
                   )}
@@ -5261,7 +5820,7 @@ export default function FileManagerPlugin({ gaw }) {
                       <span className={'block font-semibold text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
                         Bridge Status:
                       </span>
-                      <span className={'font-semibold block mt-0.5 ' + (isBridgeConnected ? 'text-emerald-400' : (isDark ? 'text-slate-500' : 'text-slate-400'))}>
+                      <span className={'font-semibold block mt-0.5 ' + (isBridgeConnected ? 'text-emerald-500' : (isDark ? 'text-slate-500' : 'text-slate-400'))}>
                         {isBridgeConnected ? 'Connected (v1.6)' : 'Disconnected'}
                       </span>
                     </div>
@@ -5270,7 +5829,7 @@ export default function FileManagerPlugin({ gaw }) {
                       <span className={'block font-semibold text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
                         Bound Drive & File Path:
                       </span>
-                      <span className={'font-mono font-semibold block truncate mt-0.5 ' + (hasBridgeFile ? 'text-sky-400' : (isDark ? 'text-slate-500' : 'text-slate-400'))}>
+                      <span className={'font-mono font-semibold block truncate mt-0.5 ' + (hasBridgeFile ? 'text-blue-400' : (isDark ? 'text-slate-500' : 'text-slate-400'))}>
                         {hasBridgeFile
                           ? formatProv(bridgeState.activeFile?.provider) + ': ' + bridgeState.activeFile?.relativePath
                           : 'No Clockie H2 file bound yet'}
@@ -5282,7 +5841,7 @@ export default function FileManagerPlugin({ gaw }) {
                         Auto-Save on Edit:
                       </span>
                       <span className={'font-semibold block mt-0.5 ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>
-                        {bridgeState.autoSaveEnabled ? 'Enabled (2.5s debounce)' : 'Disabled (Manual Ctrl+S)'}
+                        {bridgeState.autoSaveEnabled ? 'Enabled (2.5s debounce)' : 'Disabled (Manual Save)'}
                       </span>
                     </div>
                   </div>
@@ -5291,12 +5850,13 @@ export default function FileManagerPlugin({ gaw }) {
 
               <div className="pt-6 border-t border-slate-800/60 flex items-center gap-2">
                 <button
+                  type="button"
                   disabled={!isDbActive || !hasBridgeFile}
-                  onClick={() => gaw.bridge.saveDatabase()}
+                  onClick={() => void gaw.bridge.saveDatabase()}
                   className={'flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition ' + (
                     !isDbActive || !hasBridgeFile
                       ? (isDark ? 'bg-slate-800 text-slate-500 border border-slate-700/50 cursor-not-allowed opacity-50' : 'bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed opacity-50')
-                      : 'bg-sky-600 hover:bg-sky-500 text-white shadow-md active:scale-95 cursor-pointer'
+                      : 'bg-blue-600 hover:bg-blue-500 text-white shadow-md active:scale-95 cursor-pointer'
                   )}
                 >
                   <Save className="w-3.5 h-3.5" />
@@ -5304,9 +5864,10 @@ export default function FileManagerPlugin({ gaw }) {
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => gaw.navigation.openPlugin('plugin_clockie_h2')}
                   className={'py-2 px-3 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 cursor-pointer ' + (
-                    isDark ? 'bg-slate-800 hover:bg-slate-700 text-sky-400 border-slate-700' : 'bg-slate-100 hover:bg-slate-200 text-blue-700 border-slate-300'
+                    isDark ? 'bg-slate-800 hover:bg-slate-700 text-blue-400 border-slate-700' : 'bg-slate-100 hover:bg-slate-200 text-blue-700 border-slate-300'
                   )}
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -5334,25 +5895,25 @@ export default function FileManagerPlugin({ gaw }) {
                         Local Disk Storage
                       </h3>
                       <p className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                        Standalone manual Open, Save & direct .db export
+                        Standalone manual Open & Save on your computer
                       </p>
                     </div>
                   </div>
 
                   {!isDbActive ? (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
                       No Database Loaded
                     </span>
                   ) : !hasLocalFile ? (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
                       Not Bound
                     </span>
                   ) : storageMeta.syncStatus === 'dirty' ? (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-red-500/20 text-red-300 border border-red-500/30">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-red-500/20 text-red-300 border border-red-500/30">
                       Unsaved
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                       Saved
                     </span>
                   )}
@@ -5368,7 +5929,7 @@ export default function FileManagerPlugin({ gaw }) {
                       <span className={'block font-semibold text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
                         Local File Handle:
                       </span>
-                      <span className={'font-mono font-semibold block truncate mt-0.5 ' + (hasLocalFile ? 'text-emerald-400' : (isDark ? 'text-slate-500' : 'text-slate-400'))}>
+                      <span className={'font-mono font-semibold block truncate mt-0.5 ' + (hasLocalFile ? 'text-emerald-500' : (isDark ? 'text-slate-500' : 'text-slate-400'))}>
                         {hasLocalFile ? (storageMeta.filePath || dbName) : 'No local disk handle bound'}
                       </span>
                     </div>
@@ -5387,8 +5948,9 @@ export default function FileManagerPlugin({ gaw }) {
 
               <div className="pt-6 border-t border-slate-800/60 flex items-center gap-2">
                 <button
+                  type="button"
                   disabled={!isDbActive || !hasLocalFile}
-                  onClick={() => gaw.storage.save()}
+                  onClick={() => void gaw.storage.save()}
                   className={'flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition ' + (
                     !isDbActive || !hasLocalFile
                       ? (isDark ? 'bg-slate-800 text-slate-500 border border-slate-700/50 cursor-not-allowed opacity-50' : 'bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed opacity-50')
@@ -5400,6 +5962,7 @@ export default function FileManagerPlugin({ gaw }) {
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => gaw.navigation.openPlugin('plugin_local_storage')}
                   className={'py-2 px-3 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 cursor-pointer ' + (
                     isDark ? 'bg-slate-800 hover:bg-slate-700 text-emerald-400 border-slate-700' : 'bg-slate-100 hover:bg-slate-200 text-emerald-700 border-slate-300'
@@ -5443,6 +6006,7 @@ export default function FileManagerPlugin({ gaw }) {
 
             <div className='flex items-center justify-end gap-2 pt-2'>
               <button
+                type="button"
                 onClick={() => setShowClearConfirm(false)}
                 className={'px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ' + (
                   isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300'
@@ -5451,6 +6015,7 @@ export default function FileManagerPlugin({ gaw }) {
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleClearRecentFiles}
                 className='px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold shadow transition active:scale-95 cursor-pointer'
               >
@@ -9673,7 +10238,7 @@ import { Copy, Check, Database, Sparkles, FileCode, Package, Search, X } from 'l
 
 const FALLBACK_RUNTIME_INFO = {
   name: 'gawkyy-studio-app',
-  version: '1.5.1',
+  version: '1.5.2',
   description:
     'Gawkyy Studio in-browser SQLite and React TSX runtime environment for dynamic components.',
   runtimeStack: [
@@ -9687,7 +10252,7 @@ const FALLBACK_RUNTIME_INFO = {
   ],
   packageJson: {
     name: 'gawkyy-studio-app',
-    version: '1.5.1',
+    version: '1.5.2',
     private: true,
     type: 'module',
     dependencies: {
@@ -9866,7 +10431,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
       '### Objective',
       customGoal || 'Build a high-performance React component for Gawkyy.',
       '',
-      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.5.1') + ', API v' + apiVersion + ')',
+      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.5.2') + ', API v' + apiVersion + ')',
       stackSummary,
       '- Components are compiled in-browser at runtime using Sucrase (no server restart required).',
       '- Standard React hooks (useState, useEffect, useMemo, useCallback, useRef) and Lucide icons (from lucide-react) are available.',
@@ -10011,7 +10576,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
               ? 'bg-blue-500/20 text-sky-300 border-blue-500/30'
               : 'bg-blue-100 text-blue-800 border-blue-300'
           )}>
-            Runtime v{runtimeInfo.version || '1.5.1'}
+            Runtime v{runtimeInfo.version || '1.5.2'}
           </span>
         </div>
       </div>
@@ -10310,7 +10875,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
                   Runtime Manifest (package.json)
                 </h2>
                 <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.5.1'}).
+                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.5.2'}).
                 </p>
               </div>
               <button

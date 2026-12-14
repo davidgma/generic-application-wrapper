@@ -1632,6 +1632,15 @@ export default function App() {
           }
           return ok;
         },
+        renameDatabase: async (newFileName: string) => {
+          const ok = await h2Engine.renameDatabase(newFileName);
+          if (ok) {
+            refreshDatabaseState();
+            eventBusApi.emit('storage_changed');
+            eventBusApi.emit('db_changed');
+          }
+          return ok;
+        },
         requestTree: (opts) => h2Engine.getClient().requestTree(opts),
         switchDriveRoot: (provider, maxDepth) => h2Engine.getClient().switchDriveRoot(provider, maxDepth),
         listFolder: (opts) => h2Engine.getClient().listFolder(opts),
@@ -1856,8 +1865,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.51', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.51', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.52', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.52', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -1902,7 +1911,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.51', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.52', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -1980,7 +1989,7 @@ export default function App() {
 
           const packageJson = {
             name: 'gawkyy-studio-app',
-            version: '1.5.1',
+            version: '1.5.2',
             private: true,
             type: 'module',
             description:

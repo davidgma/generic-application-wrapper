@@ -182,6 +182,7 @@ export interface GAWBridgeApi {
     driveRoot?: boolean;
     overwrite?: boolean;
   }) => Promise<boolean>;
+  renameDatabase?: (newFileName: string) => Promise<boolean>;
 
   // General File & Folder Operations for user-built Gawkyy apps
   requestTree: (opts?: {

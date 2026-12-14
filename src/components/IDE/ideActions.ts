@@ -44,6 +44,10 @@ export type IDEActionId =
   | 'file.closeAllTabs'
   | 'file.undoCloseTab'
   | 'file.open'
+  | 'file.database.save'
+  | 'file.database.saveAs'
+  | 'file.database.rename'
+  | 'file.database.close'
   | 'file.openDrive.pcloud'
   | 'file.openDrive.gdrive'
   | 'file.openDrive.dropbox'
@@ -319,13 +323,53 @@ export const IDE_ACTIONS_CATALOGUE: IDEActionDefinition[] = [
   },
   {
     id: 'file.open',
-    label: 'Open File / Workspace',
-    menuPath: 'File → Open',
+    label: 'Open Database',
+    menuPath: 'File → Database → Open',
     category: 'File',
     defaultIcon: 'FolderOpen',
     defaultColor: 'blue',
     shortcutActionId: 'file.open',
-    description: 'Open File & Workspace Manager to load or switch SQLite databases.',
+    description: 'Open File & Workspace Manager and activate the Open Database card.',
+  },
+  {
+    id: 'file.database.save',
+    label: 'Save Database',
+    menuPath: 'File → Database → Save',
+    category: 'File',
+    defaultIcon: 'Save',
+    defaultColor: 'green',
+    shortcutActionId: 'file.database.save',
+    description: 'Save the active SQLite database to its bound Clockie H2 or Local Disk target.',
+  },
+  {
+    id: 'file.database.saveAs',
+    label: 'Save Database As…',
+    menuPath: 'File → Database → Save As…',
+    category: 'File',
+    defaultIcon: 'FilePlus2',
+    defaultColor: 'blue',
+    shortcutActionId: 'file.database.saveAs',
+    description: 'Open File & Workspace Manager to save the active database under a new name or drive location.',
+  },
+  {
+    id: 'file.database.rename',
+    label: 'Rename Database…',
+    menuPath: 'File → Database → Rename…',
+    category: 'File',
+    defaultIcon: 'Pencil',
+    defaultColor: 'blue',
+    shortcutActionId: 'file.database.rename',
+    description: 'Open File & Workspace Manager and activate the Database File Name rename editor.',
+  },
+  {
+    id: 'file.database.close',
+    label: 'Close Database',
+    menuPath: 'File → Database → Close',
+    category: 'File',
+    defaultIcon: 'XCircle',
+    defaultColor: 'red',
+    shortcutActionId: 'file.database.close',
+    description: 'Open File & Workspace Manager and activate the Close Database card.',
   },
   {
     id: 'file.openDrive.pcloud',

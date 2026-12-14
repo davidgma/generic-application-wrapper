@@ -18,6 +18,10 @@ export type ShortcutActionId =
   | 'file.closeAllTabs'
   | 'file.undoCloseTab'
   | 'file.open'
+  | 'file.database.save'
+  | 'file.database.saveAs'
+  | 'file.database.rename'
+  | 'file.database.close'
   | 'file.openDrive.pcloud'
   | 'file.openDrive.gdrive'
   | 'file.openDrive.dropbox'
@@ -148,10 +152,42 @@ export const SYSTEM_SHORTCUTS: ShortcutDefinition[] = [
   },
   {
     id: 'file.open',
-    label: 'File: Open',
+    label: 'File: Database — Open',
     category: 'File',
     defaultBindings: ['Alt+O O'],
-    description: 'Open the File & Workspace Manager to load or manage databases.',
+    description: 'Open File & Workspace Manager and activate the Open Database card.',
+    customizable: true,
+  },
+  {
+    id: 'file.database.save',
+    label: 'File: Database — Save',
+    category: 'File',
+    defaultBindings: [],
+    description: 'Save the active SQLite database to its bound Clockie H2 or Local Disk target (or open Save As if unbound).',
+    customizable: true,
+  },
+  {
+    id: 'file.database.saveAs',
+    label: 'File: Database — Save As…',
+    category: 'File',
+    defaultBindings: [],
+    description: 'Open File & Workspace Manager and activate the Save As workflow for the active database.',
+    customizable: true,
+  },
+  {
+    id: 'file.database.rename',
+    label: 'File: Database — Rename…',
+    category: 'File',
+    defaultBindings: [],
+    description: 'Open File & Workspace Manager and activate the Database File Name rename editor.',
+    customizable: true,
+  },
+  {
+    id: 'file.database.close',
+    label: 'File: Database — Close',
+    category: 'File',
+    defaultBindings: [],
+    description: 'Open File & Workspace Manager and activate the Close Database card.',
     customizable: true,
   },
   {

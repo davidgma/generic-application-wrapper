@@ -1464,6 +1464,103 @@ export class H2BridgeEngine {
   }
 
   /**
+   * Renames the active Clockie H2 SQLite database file in place inside its current folder
+   * using Clockie H2's moveFile protocol, updates active metadata, and restarts live observation.
+   */
+  public renameDatabase(newFileName: string): Promise<boolean> {
+    return this.enqueue(async () => {
+      const active = this.state.activeFile;
+      if (!active) {
+        throw new Error('No active Clockie H2 database file is bound to rename.');
+      }
+      if (!this.isConnected()) {
+        const ok = await this.connect(6000);
+        if (!ok) throw new Error('Clockie H2 extension is not connected.');
+      }
+      if (this.state.accessMode === 'readonly') {
+        throw new Error('Clockie H2 session is read-only.');
+      }
+
+      const trimmed = newFileName.trim().replace(/^\/+/, '').split('/').pop() || '';
+      if (!trimmed) {
+        throw new Error('Database file name cannot be empty.');
+      }
+      const cleanName = /\.(db|sqlite|sqlite3)$/i.test(trimmed)
+        ? trimmed
+        : `${trimmed}.sqlite`;
+
+      if (cleanName === active.name) {
+        return true;
+      }
+
+      // Preserve the existing parent directory path when renaming in place
+      const pathParts = (active.relativePath || active.name).replace(/^\/+/, '').split('/').filter(Boolean);
+      pathParts.pop();
+      const parentPath = pathParts.join('/');
+      const targetRelativePath = parentPath ? `${parentPath}/${cleanName}` : cleanName;
+
+      // Stop observing the old path before moving so we do not receive a spurious delete/move conflict
+      await this.unobserveActiveFile();
+
+      try {
+        const res = await this.client.moveFile({
+          provider: active.provider,
+          driveRoot: active.driveRoot,
+          relativePath: active.relativePath,
+          fileId: active.fileId,
+          targetRelativePath,
+          targetParentPath: parentPath || undefined,
+          newName: cleanName,
+          overwrite: false,
+        });
+
+        const sqlite = SQLiteEngine.getInstance();
+        sqlite.activeDbName = cleanName;
+
+        const nextRelativePath = res?.relativePath || res?.targetRelativePath || targetRelativePath;
+        const nextActive: H2ActiveFile = {
+          ...active,
+          name: cleanName,
+          relativePath: nextRelativePath,
+          fileId: res?.fileId ?? active.fileId,
+          revision: res?.revision ?? active.revision,
+          modifiedMs: res?.modifiedMs ?? Date.now(),
+          observationId: null,
+          watchQuality: null,
+        };
+
+        this.updateState({
+          activeFile: nextActive,
+          lastSyncTime: new Date(),
+          error: null,
+        });
+
+        RecentFilesManager.addRecentFile({
+          name: cleanName,
+          source: 'h2',
+          provider: nextActive.provider,
+          driveRoot: nextActive.driveRoot,
+          fileId: nextActive.fileId,
+          path: nextActive.relativePath,
+          size: nextActive.sizeBytes ?? undefined,
+        });
+
+        await this.startObservingActiveFile();
+        sqlite.notifyChange(false);
+        this.emitNotify(
+          'success',
+          `Renamed database to "${cleanName}" on ${formatProviderLabel(nextActive.provider)}.`
+        );
+        return true;
+      } catch (err) {
+        // Restore observation on the original file if rename failed
+        await this.startObservingActiveFile().catch(() => {});
+        throw err;
+      }
+    });
+  }
+
+  /**
    * Attempts automatic reconciliation when a save returns CONFLICT, falling back to ConflictDialog.
    */
   private async handleSaveConflict(
