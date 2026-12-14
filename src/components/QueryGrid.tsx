@@ -1,4 +1,13 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+/**
+ * Official Documentation:
+ * - React Hooks (useState, useMemo, useRef, useEffect, useCallback): https://react.dev/reference/react
+ * - MDN Web Storage API (localStorage): https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage
+ * - MDN MouseEvent API (column drag resizing): https://developer.mozilla.org/en-US/docs/Web/API/MouseEvent
+ * - MDN CanvasRenderingContext2D.measureText (auto-fit column widths): https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D/measureText
+ * - CSS Table Layout (table-layout: fixed): https://developer.mozilla.org/en-US/docs/Web/CSS/table-layout
+ * - Tailwind CSS v4: https://tailwindcss.com/docs
+ */
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
   ArrowDownAZ,
   ArrowUpAZ,
@@ -11,12 +20,112 @@ import {
   Filter,
   Pin,
   PinOff,
+  RotateCcw,
   Search,
   Table as TableIcon,
   X,
   FileSpreadsheet,
 } from 'lucide-react';
 import { QueryResult } from '../types/sqlite';
+
+// Width bounds (in pixels) used when initializing, dragging, or auto-fitting columns
+const ROW_INDEX_COL_WIDTH = 44;
+const MIN_COL_WIDTH = 56;
+const DEFAULT_MIN_COL_WIDTH = 76;
+const DEFAULT_MAX_COL_WIDTH = 320;
+const AUTOFIT_MAX_COL_WIDTH = 900;
+const MANUAL_MAX_COL_WIDTH = 1400;
+const COL_WIDTH_STORAGE_PREFIX = 'gaw_grid_col_widths_v1::';
+
+// Shared offscreen canvas context used to accurately measure pixel width of header and cell text
+let sharedMeasureCtx: CanvasRenderingContext2D | null = null;
+const measureTextPx = (text: string, font: string): number => {
+  if (typeof document === 'undefined') return text.length * 7.5;
+  try {
+    if (!sharedMeasureCtx) {
+      const canvas = document.createElement('canvas');
+      sharedMeasureCtx = canvas.getContext('2d');
+    }
+    if (sharedMeasureCtx) {
+      sharedMeasureCtx.font = font;
+      return sharedMeasureCtx.measureText(text).width;
+    }
+  } catch {
+    // Fallback to approximate character width if canvas is unavailable
+  }
+  return text.length * 7.5;
+};
+
+/**
+ * Compute an appropriate pixel width for a single column by measuring its header text
+ * (including room for sort/filter controls) and a sample of its cell values.
+ */
+const computeOptimalColumnWidth = (
+  colName: string,
+  colIdx: number,
+  rows: any[][],
+  minWidth: number,
+  maxWidth: number,
+  maxSampleRows: number
+): number => {
+  // Header uses 12px semibold sans-serif plus ~56px for padding, sort icon, and filter button
+  const headerWidth = measureTextPx(colName, '600 12px ui-sans-serif, system-ui, sans-serif') + 58;
+  let widest = headerWidth;
+
+  if (colIdx >= 0) {
+    const sampleLimit = Math.min(rows.length, maxSampleRows);
+    for (let i = 0; i < sampleLimit; i++) {
+      const raw = rows[i]?.[colIdx];
+      if (raw === null || raw === undefined) continue;
+      const text = String(raw);
+      // Cap measured slice to avoid unnecessary work on huge multi-kilobyte blobs
+      const clipped = text.length > 220 ? text.slice(0, 220) : text;
+      const font =
+        typeof raw === 'number'
+          ? '12px ui-monospace, SFMono-Regular, Menlo, monospace'
+          : '12px ui-sans-serif, system-ui, sans-serif';
+      const cellWidth = measureTextPx(clipped, font) + 28;
+      if (cellWidth > widest) {
+        widest = cellWidth;
+        if (widest >= maxWidth) break;
+      }
+    }
+  }
+
+  return Math.max(minWidth, Math.min(maxWidth, Math.ceil(widest)));
+};
+
+const loadStoredColumnWidths = (storageKey: string): Record<string, number> => {
+  if (typeof window === 'undefined' || !storageKey) return {};
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const sanitized: Record<string, number> = {};
+    for (const [col, val] of Object.entries(parsed)) {
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        sanitized[col] = Math.max(MIN_COL_WIDTH, Math.min(MANUAL_MAX_COL_WIDTH, Math.round(val)));
+      }
+    }
+    return sanitized;
+  } catch {
+    return {};
+  }
+};
+
+const saveStoredColumnWidths = (storageKey: string, widths: Record<string, number>): void => {
+  if (typeof window === 'undefined' || !storageKey) return;
+  try {
+    if (Object.keys(widths).length === 0) {
+      window.localStorage.removeItem(storageKey);
+    } else {
+      window.localStorage.setItem(storageKey, JSON.stringify(widths));
+    }
+  } catch {
+    // Ignore storage quota or private-browsing errors
+  }
+};
 
 interface QueryGridProps {
   result: QueryResult;
@@ -47,10 +156,144 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
   const [sortCol, setSortCol] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
-  // Column visibility & freezing
+  // Column visibility, freezing & resizable column widths
   const [hiddenCols, setHiddenCols] = useState<Set<string>>(new Set());
   const [frozenColCount, setFrozenColCount] = useState<number>(0);
   const [showColMenu, setShowColMenu] = useState(false);
+  const colMenuRef = useRef<HTMLDivElement>(null);
+
+  // Scope persisted column widths by table/view/query identifier so each data view remembers its own layout
+  const widthStorageKey = useMemo(() => {
+    const scope = (tableName || title || 'query_results').trim();
+    return `${COL_WIDTH_STORAGE_PREFIX}${scope}`;
+  }, [tableName, title]);
+
+  // User-customized column widths loaded from localStorage for the active data view
+  const [customColWidths, setCustomColWidths] = useState<Record<string, number>>(() =>
+    loadStoredColumnWidths(widthStorageKey)
+  );
+  // Tracks which column divider is currently being dragged (used for active blue highlight)
+  const [resizingCol, setResizingCol] = useState<string | null>(null);
+  // Holds live drag state across window mousemove/mouseup events without triggering unnecessary re-subscriptions
+  const resizeDragRef = useRef<{
+    col: string;
+    startX: number;
+    startWidth: number;
+    latestWidth: number;
+  } | null>(null);
+
+  // Reload saved column widths whenever the user switches to a different table, view, or query
+  useEffect(() => {
+    setCustomColWidths(loadStoredColumnWidths(widthStorageKey));
+  }, [widthStorageKey]);
+
+  // Compute sensible initial column widths from headers and the first 100 rows
+  const defaultColWidths = useMemo(() => {
+    const map: Record<string, number> = {};
+    columns.forEach((col, idx) => {
+      map[col] = computeOptimalColumnWidth(
+        col,
+        idx,
+        values,
+        DEFAULT_MIN_COL_WIDTH,
+        DEFAULT_MAX_COL_WIDTH,
+        100
+      );
+    });
+    return map;
+  }, [columns, values]);
+
+  // Effective width for a given column: user override first, otherwise smart auto-computed default
+  const getColWidth = useCallback(
+    (col: string): number => {
+      const custom = customColWidths[col];
+      if (typeof custom === 'number' && Number.isFinite(custom)) {
+        return custom;
+      }
+      return defaultColWidths[col] ?? 140;
+    },
+    [customColWidths, defaultColWidths]
+  );
+
+  // Start dragging a column divider; binds window mousemove/mouseup listeners until release
+  const handleResizeMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>, col: string) => {
+      // Prevent text-drag selection during mouse drag without setting user-select: none in CSS
+      e.preventDefault();
+      e.stopPropagation();
+
+      const startWidth = getColWidth(col);
+      resizeDragRef.current = {
+        col,
+        startX: e.clientX,
+        startWidth,
+        latestWidth: startWidth,
+      };
+      setResizingCol(col);
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const drag = resizeDragRef.current;
+        if (!drag) return;
+        const delta = moveEvent.clientX - drag.startX;
+        const nextWidth = Math.max(
+          MIN_COL_WIDTH,
+          Math.min(MANUAL_MAX_COL_WIDTH, Math.round(drag.startWidth + delta))
+        );
+        drag.latestWidth = nextWidth;
+        setCustomColWidths((prev) => {
+          if (prev[drag.col] === nextWidth) return prev;
+          return { ...prev, [drag.col]: nextWidth };
+        });
+      };
+
+      const handleMouseUp = () => {
+        const drag = resizeDragRef.current;
+        resizeDragRef.current = null;
+        setResizingCol(null);
+        window.removeEventListener('mousemove', handleMouseMove);
+        window.removeEventListener('mouseup', handleMouseUp);
+
+        if (drag) {
+          setCustomColWidths((prev) => {
+            const next = { ...prev, [drag.col]: drag.latestWidth };
+            saveStoredColumnWidths(widthStorageKey, next);
+            return next;
+          });
+        }
+      };
+
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleMouseUp);
+    },
+    [getColWidth, widthStorageKey]
+  );
+
+  // Double-clicking a column divider auto-fits that column to its widest header or cell value
+  const handleAutoFitColumn = useCallback(
+    (col: string) => {
+      const colIdx = columns.indexOf(col);
+      const fitted = computeOptimalColumnWidth(
+        col,
+        colIdx,
+        values,
+        MIN_COL_WIDTH,
+        AUTOFIT_MAX_COL_WIDTH,
+        2000
+      );
+      setCustomColWidths((prev) => {
+        const next = { ...prev, [col]: fitted };
+        saveStoredColumnWidths(widthStorageKey, next);
+        return next;
+      });
+    },
+    [columns, values, widthStorageKey]
+  );
+
+  // Clear all custom column widths for this data view and restore smart auto-calculated defaults
+  const handleResetColumnWidths = useCallback(() => {
+    setCustomColWidths({});
+    saveStoredColumnWidths(widthStorageKey, {});
+  }, [widthStorageKey]);
 
   // Column Filters
   const [filters, setFilters] = useState<Record<string, ColumnFilterState>>({});
@@ -64,11 +307,14 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
   // Copy notification
   const [copied, setCopied] = useState<boolean>(false);
 
-  // Close filter menu on click outside
+  // Close filter and columns menus on click outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (filterMenuRef.current && !filterMenuRef.current.contains(e.target as Node)) {
         setOpenFilterMenuCol(null);
+      }
+      if (colMenuRef.current && !colMenuRef.current.contains(e.target as Node)) {
+        setShowColMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -288,13 +534,23 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
 
   const isDark = theme === 'vs-dark';
 
+  // Total fixed table width equals row-number gutter plus all currently visible column widths
+  const totalTableWidth = useMemo(() => {
+    return (
+      ROW_INDEX_COL_WIDTH +
+      visibleColumns.reduce((sum, col) => sum + getColWidth(col), 0)
+    );
+  }, [visibleColumns, getColWidth]);
+
+  const hasCustomWidths = Object.keys(customColWidths).length > 0;
+
   return (
     <div className={`flex flex-col max-h-full min-h-0 border rounded-lg shadow-2xs ${isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'} overflow-hidden select-text`}>
       {/* Top Toolbar */}
       <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b flex-shrink-0 ${isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-slate-50 border-slate-200'} text-xs`}>
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 font-semibold">
-            <TableIcon className="w-3.5 h-3.5 text-indigo-400" />
+            <TableIcon className="w-3.5 h-3.5 text-blue-400" />
             <span>{tableName || title || 'Query Results'}</span>
           </div>
           <span className={`px-2 py-0.5 rounded text-[11px] font-mono ${isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-200 text-slate-700'}`}>
@@ -313,8 +569,8 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Columns Visibility Dropdown */}
-          <div className="relative">
+          {/* Columns Visibility & Width Reset Dropdown */}
+          <div className="relative" ref={colMenuRef}>
             <button
               onClick={() => setShowColMenu(!showColMenu)}
               className={`flex items-center gap-1 px-2.5 py-1 rounded border text-xs transition ${
@@ -326,12 +582,12 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
             </button>
 
             {showColMenu && (
-              <div className={`absolute right-0 top-full mt-1 w-52 rounded-lg border shadow-xl z-50 p-2 ${isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
+              <div className={`absolute right-0 top-full mt-1 w-56 rounded-lg border shadow-xl z-50 p-2 ${isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
                 <div className="text-[11px] font-bold pb-1.5 mb-1.5 border-b border-slate-700/50 flex justify-between items-center">
                   <span>Toggle Columns</span>
                   <button
                     onClick={() => setHiddenCols(new Set())}
-                    className="text-indigo-400 hover:underline text-[10px]"
+                    className="text-blue-400 hover:underline text-[10px]"
                   >
                     Show All
                   </button>
@@ -340,7 +596,7 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                   {columns.map((c) => {
                     const isVisible = !hiddenCols.has(c);
                     return (
-                      <label key={c} className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-slate-800/40 cursor-pointer text-xs">
+                      <label key={c} className={`flex items-center gap-2 px-1 py-0.5 rounded cursor-pointer text-xs ${isDark ? 'hover:bg-slate-800/60' : 'hover:bg-slate-100'}`}>
                         <input
                           type="checkbox"
                           checked={isVisible}
@@ -352,12 +608,33 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                               return next;
                             });
                           }}
-                          className="rounded text-indigo-600 focus:ring-0"
+                          className="rounded text-blue-600 focus:ring-0"
                         />
                         <span className="truncate">{c}</span>
                       </label>
                     );
                   })}
+                </div>
+                <div className={`mt-2 pt-2 border-t ${isDark ? 'border-slate-700/60' : 'border-slate-200'}`}>
+                  <button
+                    type="button"
+                    disabled={!hasCustomWidths}
+                    onClick={() => {
+                      handleResetColumnWidths();
+                      setShowColMenu(false);
+                    }}
+                    className={`w-full flex items-center justify-center gap-1.5 px-2 py-1 rounded text-xs transition ${
+                      hasCustomWidths
+                        ? isDark
+                          ? 'bg-slate-800 hover:bg-blue-600 text-slate-200 hover:text-white cursor-pointer'
+                          : 'bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white cursor-pointer'
+                        : 'opacity-45 cursor-not-allowed text-slate-500'
+                    }`}
+                    title="Reset all column widths in this view to their automatic defaults"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset column widths</span>
+                  </button>
                 </div>
               </div>
             )}
@@ -406,7 +683,11 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
           {activeFilters.map(([col, state]) => (
             <span
               key={col}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+                isDark
+                  ? 'bg-blue-500/20 text-blue-300 border-blue-500/30'
+                  : 'bg-blue-100 text-blue-800 border-blue-300'
+              }`}
             >
               <strong>{col}:</strong>
               {state.searchTerm && <span>"{state.searchTerm}"</span>}
@@ -428,36 +709,47 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
         </div>
       )}
 
-      {/* Data Table with MS Access Grid Styling */}
+      {/* Data Table with MS Access Grid Styling & Resizable Columns */}
       <div className={`overflow-auto relative min-h-0 ${paginatedRows.length <= 15 ? 'flex-shrink flex-grow-0 max-h-full' : 'flex-1'}`}>
-        <table className="w-full border-collapse text-xs">
+        {/* table-fixed + explicit colgroup widths ensure dragging one column never shifts adjacent column widths */}
+        <table
+          className="border-collapse text-xs table-fixed"
+          style={{ width: `${totalTableWidth}px` }}
+        >
+          <colgroup>
+            <col style={{ width: `${ROW_INDEX_COL_WIDTH}px` }} />
+            {visibleColumns.map((col) => (
+              <col key={col} style={{ width: `${getColWidth(col)}px` }} />
+            ))}
+          </colgroup>
           <thead className={`sticky top-0 z-20 ${isDark ? 'bg-slate-800 text-slate-200 border-b border-slate-700' : 'bg-slate-100 text-slate-800 border-b border-slate-300'}`}>
             <tr>
               {/* Row index header */}
-              <th className={`w-10 px-2 py-1.5 text-center font-mono text-[10px] border-r ${isDark ? 'border-slate-700 bg-slate-800/80 text-slate-500' : 'border-slate-200 bg-slate-200/60 text-slate-400'}`}>
+              <th className={`px-2 py-1.5 text-center font-mono text-[10px] border-r ${isDark ? 'border-slate-700 bg-slate-800/80 text-slate-500' : 'border-slate-200 bg-slate-200/60 text-slate-400'}`}>
                 #
               </th>
               {visibleColumns.map((col, idx) => {
                 const hasFilter = !!filters[col];
                 const isSorted = sortCol === col;
                 const isFrozen = idx < frozenColCount;
+                const isResizing = resizingCol === col;
 
                 return (
                   <th
                     key={col}
-                    className={`relative py-1.5 px-3 text-left font-semibold border-r transition ${
+                    className={`relative py-1.5 pl-3 pr-2 text-left font-semibold border-r transition ${
                       isDark ? 'border-slate-700 hover:bg-slate-700/80' : 'border-slate-200 hover:bg-slate-200'
                     } ${isFrozen ? 'sticky z-30 left-0 bg-slate-800' : ''}`}
                   >
-                    <div className="flex items-center justify-between gap-1 group">
+                    <div className="flex items-center justify-between gap-1 group min-w-0">
                       <div
                         onClick={() => toggleSort(col)}
-                        className="flex items-center gap-1.5 cursor-pointer flex-1 truncate"
-                        title="Click to sort column"
+                        className="flex items-center gap-1.5 cursor-pointer flex-1 min-w-0 truncate"
+                        title={`${col} — Click to sort column`}
                       >
                         <span className="truncate">{col}</span>
                         {isSorted && (
-                          sortDir === 'asc' ? <ArrowUpAZ className="w-3.5 h-3.5 text-indigo-400 flex-shrink-0" /> : <ArrowDownAZ className="w-3.5 h-3.5 text-indigo-400 flex-shrink-0" />
+                          sortDir === 'asc' ? <ArrowUpAZ className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" /> : <ArrowDownAZ className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" />
                         )}
                       </div>
 
@@ -467,13 +759,36 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                           e.stopPropagation();
                           setOpenFilterMenuCol(openFilterMenuCol === col ? null : col);
                         }}
-                        className={`p-1 rounded hover:bg-slate-600/50 transition ${
-                          hasFilter ? 'text-indigo-400' : 'text-slate-400 group-hover:text-slate-200'
+                        className={`p-1 rounded hover:bg-slate-600/50 transition flex-shrink-0 ${
+                          hasFilter ? 'text-blue-400' : 'text-slate-400 group-hover:text-slate-200'
                         }`}
                         title="Filter column values (Excel/Access style)"
                       >
-                        <Filter className={`w-3 h-3 ${hasFilter ? 'fill-indigo-400' : ''}`} />
+                        <Filter className={`w-3 h-3 ${hasFilter ? 'fill-blue-400' : ''}`} />
                       </button>
+                    </div>
+
+                    {/* Column Resize Handle: drag horizontally to resize, double-click to auto-fit */}
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={`Resize ${col} column`}
+                      title="Drag to resize column • Double-click to auto-fit"
+                      onMouseDown={(e) => handleResizeMouseDown(e, col)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        handleAutoFitColumn(col);
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute top-0 right-0 bottom-0 w-2 -mr-1 z-30 cursor-col-resize flex items-center justify-center group/resizer"
+                    >
+                      <span
+                        className={`w-[2px] h-full transition-colors ${
+                          isResizing
+                            ? 'bg-blue-500'
+                            : 'bg-transparent group-hover/resizer:bg-blue-400'
+                        }`}
+                      />
                     </div>
 
                     {/* MS Access Filter Dropdown Menu */}
@@ -493,7 +808,7 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                               setSortDir('asc');
                               setOpenFilterMenuCol(null);
                             }}
-                            className="w-full flex items-center gap-2 px-2 py-1 rounded hover:bg-indigo-600 hover:text-white transition"
+                            className="w-full flex items-center gap-2 px-2 py-1 rounded hover:bg-blue-600 hover:text-white transition"
                           >
                             <ArrowUpAZ className="w-3.5 h-3.5" />
                             <span>Sort Ascending (A to Z / 0 to 9)</span>
@@ -504,7 +819,7 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                               setSortDir('desc');
                               setOpenFilterMenuCol(null);
                             }}
-                            className="w-full flex items-center gap-2 px-2 py-1 rounded hover:bg-indigo-600 hover:text-white transition"
+                            className="w-full flex items-center gap-2 px-2 py-1 rounded hover:bg-blue-600 hover:text-white transition"
                           >
                             <ArrowDownAZ className="w-3.5 h-3.5" />
                             <span>Sort Descending (Z to A / 9 to 0)</span>
@@ -535,7 +850,7 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                                   },
                                 }));
                               }}
-                              className={`w-full pl-7 pr-2 py-1 rounded border text-xs focus:outline-none focus:border-indigo-500 ${
+                              className={`w-full pl-7 pr-2 py-1 rounded border text-xs focus:outline-none focus:border-blue-500 ${
                                 isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300'
                               }`}
                             />
@@ -557,7 +872,7 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                                     },
                                   }));
                                 }}
-                                className="text-indigo-400 hover:underline"
+                                className="text-blue-400 hover:underline"
                               >
                                 All
                               </button>
@@ -571,7 +886,7 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                                     },
                                   }));
                                 }}
-                                className="text-indigo-400 hover:underline"
+                                className="text-blue-400 hover:underline"
                               >
                                 Clear
                               </button>
@@ -613,7 +928,7 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                                         };
                                       });
                                     }}
-                                    className="rounded text-indigo-600 focus:ring-0"
+                                    className="rounded text-blue-600 focus:ring-0"
                                   />
                                   <span className="truncate">{val}</span>
                                 </label>
@@ -707,30 +1022,32 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
             </tr>
           </thead>
           <tbody className={`divide-y ${isDark ? 'divide-slate-800 text-slate-300' : 'divide-slate-200 text-slate-700'}`}>
-            {paginatedRows.map(({ row, originalIndex }) => (
+            {paginatedRows.map(({ row, originalIndex }, rowIdx) => (
               <tr
                 key={originalIndex}
                 className={`transition ${isDark ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50'}`}
               >
                 <td className={`px-2 py-1.5 text-center font-mono text-[10px] border-r ${isDark ? 'border-slate-800 text-slate-500 bg-slate-900/50' : 'border-slate-200 text-slate-400 bg-slate-50'}`}>
-                  {page * pageSize + paginatedRows.indexOf(paginatedRows.find((r) => r.originalIndex === originalIndex)!) + 1}
+                  {page * pageSize + rowIdx + 1}
                 </td>
                 {visibleColumns.map((col) => {
                   const val = row[columns.indexOf(col)];
                   const isNull = val === null || val === undefined;
                   const isNumber = typeof val === 'number';
+                  const displayText = isNull ? 'NULL' : String(val);
 
                   return (
                     <td
                       key={col}
-                      className={`px-3 py-1.5 border-r truncate max-w-xs ${isDark ? 'border-slate-800' : 'border-slate-200'} ${
+                      title={displayText}
+                      className={`px-3 py-1.5 border-r truncate ${isDark ? 'border-slate-800' : 'border-slate-200'} ${
                         isNumber ? 'text-right font-mono' : ''
                       }`}
                     >
                       {isNull ? (
                         <span className="italic text-slate-500 text-[11px]">NULL</span>
                       ) : (
-                        String(val)
+                        displayText
                       )}
                     </td>
                   );

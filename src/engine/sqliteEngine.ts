@@ -2558,10 +2558,25 @@ export class SQLiteEngine {
         .join('\n');
     };
 
-    const objectKind = isView ? 'VIEW' : 'TABLE';
+    // User views hold no stored data (only a saved SELECT definition), so open them
+    // directly editable without leading "-- " comments; Ctrl+S updates the view in place.
+    if (isView && !isSystem) {
+      const viewHeader = [
+        '-- ==============================================================================',
+        `-- View definition: "${tableName}"`,
+        '-- ==============================================================================',
+        '-- • Edit the CREATE VIEW SQL below and press Ctrl+S to update this view in SQLite.',
+        '-- • Press Ctrl+Shift+K to switch to the view data grid inside the IDE.',
+        '-- • Use File → Rename… or File → Save As… to rename or duplicate this view.',
+        '-- ==============================================================================',
+      ];
+      return `${viewHeader.join('\n')}\n\n${createSql}\n`;
+    }
+
+    const objectKind = isView ? 'View' : 'Table';
     const header = [
       '-- ==============================================================================',
-      `-- ${objectKind} SCHEMA DEFINITION: "${tableName}"`,
+      `-- ${objectKind} schema definition: "${tableName}"`,
       '-- ==============================================================================',
       '-- All SQL statements below are commented out by default with "-- " to prevent',
       '-- unintended modifications or execution.',
@@ -2576,7 +2591,7 @@ export class SQLiteEngine {
     if (isSystem) {
       header.push(
         '--',
-        `-- ⚠️ WARNING: "${tableName}" is an internal system ${isView ? 'view' : 'table'}!`,
+        `-- Warning: "${tableName}" is an internal system ${isView ? 'view' : 'table'}!`,
         `-- Changing, dropping, or altering this ${isView ? 'view' : 'table'} could cause the program to stop`,
         '-- working or behave erratically!'
       );
@@ -2598,6 +2613,91 @@ export class SQLiteEngine {
         ].join('\n');
 
     return `${header.join('\n')}\n\n${dropStatement}\n\n${createStatement}\n\n${alterStatement}\n`;
+  }
+
+  /**
+   * Atomically updates an existing SQLite view inside a transaction.
+   * If the edited SQL contains a syntax error or fails to create a view, the transaction
+   * is rolled back so the original view definition remains intact.
+   *
+   * Reference: https://www.sqlite.org/lang_createview.html
+   * Reference: https://www.sqlite.org/lang_transaction.html
+   */
+  public updateViewInPlace(
+    existingViewName: string,
+    sqlScript: string
+  ): { ok: boolean; viewName: string; error?: string } {
+    if (!this.db) {
+      return { ok: false, viewName: existingViewName, error: 'Database is not initialized.' };
+    }
+
+    // Strip SQL comments to verify the script contains an active CREATE VIEW statement
+    const strippedSql = sqlScript
+      .replace(/--.*$/gm, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .trim();
+
+    if (!/\bCREATE\s+(?:TEMP(?:ORARY)?\s+)?VIEW\b/i.test(strippedSql)) {
+      return {
+        ok: false,
+        viewName: existingViewName,
+        error: 'The view editor must contain an active CREATE VIEW statement.',
+      };
+    }
+
+    // Snapshot all existing view names so we can detect if the user renamed the view in SQL
+    const existingViewsRes = this.query(`SELECT name FROM sqlite_master WHERE type = 'view';`);
+    const existingViewNames = new Set(existingViewsRes.values.map((r) => String(r[0])));
+
+    const escapedOldName = existingViewName.replace(/"/g, '""');
+    const statements = this.splitSqlStatements(sqlScript)
+      .map((s) => s.trim())
+      .filter((s) => {
+        const clean = s.replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').trim();
+        return clean.length > 0;
+      });
+
+    try {
+      this.db.run('BEGIN TRANSACTION;');
+      this.db.run(`DROP VIEW IF EXISTS "${escapedOldName}";`);
+
+      for (const stmt of statements) {
+        this.db.run(stmt);
+      }
+
+      // Verify that either the original view name was recreated or a new view name was created
+      const afterViewsRes = this.query(`SELECT name FROM sqlite_master WHERE type = 'view';`);
+      const afterViewNames = afterViewsRes.values.map((r) => String(r[0]));
+      let resultViewName = existingViewName;
+
+      if (afterViewNames.some((n) => n.toLowerCase() === existingViewName.toLowerCase())) {
+        resultViewName =
+          afterViewNames.find((n) => n.toLowerCase() === existingViewName.toLowerCase()) ||
+          existingViewName;
+      } else {
+        const newlyCreated = afterViewNames.find((n) => !existingViewNames.has(n));
+        if (newlyCreated) {
+          resultViewName = newlyCreated;
+        } else {
+          throw new Error('The executed SQL did not create a view.');
+        }
+      }
+
+      this.db.run('COMMIT;');
+      this.notifyChange(true);
+      return { ok: true, viewName: resultViewName };
+    } catch (err: any) {
+      try {
+        this.db.run('ROLLBACK;');
+      } catch {
+        // Ignore rollback error if transaction was already closed by SQLite
+      }
+      return {
+        ok: false,
+        viewName: existingViewName,
+        error: err?.message || 'Failed to update view definition.',
+      };
+    }
   }
 
   public getTableDropScript(tableName: string): string {

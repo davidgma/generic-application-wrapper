@@ -63,10 +63,11 @@ import { SQLiteEngine } from '../../engine/sqliteEngine';
 import { PluginEngine } from '../../engine/pluginEngine';
 import { FileStorageEngine } from '../../engine/fileStorage';
 import { H2BridgeEngine, formatProviderLabel } from '../../engine/h2Bridge';
+import { RecentFilesManager } from '../../engine/recentFiles';
 import { QueryResult, SavedQuery, TableSchema } from '../../types/sqlite';
 import { PluginRecord, SYSTEM_PLUGIN_IDS, isSystemPlugin } from '../../types/plugin';
 import { SavedReport } from '../../types/report';
-import { H2Provider, StorageMetadata } from '../../types/storage';
+import { H2Provider, RecentFileItem, StorageMetadata } from '../../types/storage';
 import { safeStorage } from '../../utils/storage';
 import { QueryGrid } from '../QueryGrid';
 import { PluginHost } from '../PluginHost';
@@ -160,6 +161,7 @@ interface MenuItemDef {
   label: string;
   shortcut?: string;
   mnemonic?: string;
+  title?: string;
   action?: () => void;
   divider?: boolean;
   disabled?: boolean;
@@ -285,6 +287,108 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     };
   }, [storageEngine]);
 
+  // Live-synced list of recently opened databases for File -> Database -> Open Recent...
+  const [recentFiles, setRecentFiles] = useState<RecentFileItem[]>(() =>
+    gawContext?.workspace?.getRecentFiles?.() || RecentFilesManager.getRecentFiles()
+  );
+
+  useEffect(() => {
+    const refreshRecent = () => {
+      const list = gawContext?.workspace?.getRecentFiles?.() || RecentFilesManager.getRecentFiles();
+      setRecentFiles(Array.isArray(list) ? list : []);
+    };
+    refreshRecent();
+    const unsubRecent = gawContext?.eventBus?.on('recent_files_changed', refreshRecent);
+    const unsubStorage = gawContext?.eventBus?.on('storage_changed', refreshRecent);
+    const unsubDb = gawContext?.eventBus?.on('db_changed', refreshRecent);
+    return () => {
+      unsubRecent?.();
+      unsubStorage?.();
+      unsubDb?.();
+    };
+  }, [gawContext?.eventBus, gawContext?.workspace]);
+
+  // Open a database selected from File -> Database -> Open Recent...
+  const handleOpenRecentDatabase = useCallback(
+    async (file: RecentFileItem) => {
+      if (storageEngine.getMetadata().syncStatus === 'dirty') {
+        const proceed = gawContext?.dialog?.confirm
+          ? await gawContext.dialog.confirm({
+              title: 'Discard Unsaved Database Changes?',
+              message:
+                'You have unsaved changes in the currently open database. Opening a recent database will discard them. Continue?',
+              confirmLabel: 'Open Recent Database',
+              cancelLabel: 'Cancel',
+            })
+          : true;
+        if (!proceed) return;
+      }
+
+      if (file.source === 'demo') {
+        gawContext?.workspace?.loadNorthwindDemo?.();
+        return;
+      }
+
+      if (file.source === 'h2') {
+        const bridgeState = h2BridgeEngine.getState();
+        if (bridgeState.status !== 'connected') {
+          gawContext?.toast?.warning?.(
+            'Clockie H2 Bridge is not connected. Opening Clockie H2 Drives…'
+          );
+          gawContext?.navigation?.openPlugin?.('plugin_clockie_h2');
+          return;
+        }
+        try {
+          await gawContext?.bridge?.openDatabase?.({
+            provider: file.provider || 'dropbox',
+            relativePath: file.path || file.name,
+            driveRoot: file.driveRoot ?? true,
+            fileId: file.fileId,
+            name: file.name,
+          });
+        } catch (err: any) {
+          gawContext?.toast?.error?.(
+            `Could not open Clockie H2 database: ${err?.message || 'File not found'}`
+          );
+        }
+        return;
+      }
+
+      // Local files cannot be silently reopened from a stored path due to browser sandbox security;
+      // invoke the native file picker so the user can re-select the local .db file.
+      try {
+        await gawContext?.storage?.openFile?.();
+      } catch (err: any) {
+        gawContext?.toast?.error?.(
+          `Failed to open local database: ${err?.message || 'Unknown error'}`
+        );
+      }
+    },
+    [storageEngine, h2BridgeEngine, gawContext]
+  );
+
+  // Clear all entries from the recent databases history after confirmation
+  const handleClearRecentDatabases = useCallback(async () => {
+    const confirmed = gawContext?.dialog?.confirm
+      ? await gawContext.dialog.confirm({
+          title: 'Clear Recent Databases?',
+          message:
+            'This will remove all entries from the recent databases list. Your actual database files will not be affected.',
+          confirmLabel: 'Clear List',
+          cancelLabel: 'Cancel',
+        })
+      : true;
+    if (!confirmed) return;
+
+    if (gawContext?.workspace?.clearRecentFiles) {
+      gawContext.workspace.clearRecentFiles();
+    } else {
+      RecentFilesManager.clearRecentFiles();
+    }
+    setRecentFiles([]);
+    gawContext?.toast?.info?.('Cleared recent databases list.');
+  }, [gawContext]);
+
   // Monaco IDE Layout state
   const [activeActivity, setActiveActivity] = useState<ActivityBarTab>('explorer');
   const [isPrimarySidebarOpen, setIsPrimarySidebarOpen] = useState(true);
@@ -302,18 +406,24 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const [paletteSelectedIndex, setPaletteSelectedIndex] = useState(0);
   const [activeMenu, setActiveMenu] = useState<MenuKey | null>(null);
   const [openSubmenuKey, setOpenSubmenuKey] = useState<string | null>(null);
+  const [openNestedSubmenuKey, setOpenNestedSubmenuKey] = useState<string | null>(null);
   const [focusedMenuIndex, setFocusedMenuIndex] = useState<number>(-1);
   const [focusedSubmenuIndex, setFocusedSubmenuIndex] = useState<number>(-1);
+  const [focusedNestedSubmenuIndex, setFocusedNestedSubmenuIndex] = useState<number>(-1);
   const [showAboutModal, setShowAboutModal] = useState(false);
 
   // Refs synced on every render so the capture-phase keydown handler always sees current menu state
   const menuDefinitionsRef = useRef<Record<MenuKey, MenuItemDef[]>>({} as Record<MenuKey, MenuItemDef[]>);
   const openSubmenuKeyRef = useRef<string | null>(null);
+  const openNestedSubmenuKeyRef = useRef<string | null>(null);
   const focusedMenuIndexRef = useRef<number>(-1);
   const focusedSubmenuIndexRef = useRef<number>(-1);
+  const focusedNestedSubmenuIndexRef = useRef<number>(-1);
   openSubmenuKeyRef.current = openSubmenuKey;
+  openNestedSubmenuKeyRef.current = openNestedSubmenuKey;
   focusedMenuIndexRef.current = focusedMenuIndex;
   focusedSubmenuIndexRef.current = focusedSubmenuIndex;
+  focusedNestedSubmenuIndexRef.current = focusedNestedSubmenuIndex;
 
   // Standardized IDE shortcuts, chord state, and Bridge Interactions Log modal
   const [customShortcuts, setCustomShortcuts] = useState<CustomShortcutOverrides>(() =>
@@ -345,15 +455,19 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     const items = menuDefinitionsRef.current[mKey] || [];
     setActiveMenu(mKey);
     setOpenSubmenuKey(null);
+    setOpenNestedSubmenuKey(null);
     setFocusedSubmenuIndex(-1);
+    setFocusedNestedSubmenuIndex(-1);
     setFocusedMenuIndex(findFirstEnabledIndex(items));
   }, []);
 
   const closeAllMenus = useCallback((refocusEditor = false) => {
     setActiveMenu(null);
     setOpenSubmenuKey(null);
+    setOpenNestedSubmenuKey(null);
     setFocusedMenuIndex(-1);
     setFocusedSubmenuIndex(-1);
+    setFocusedNestedSubmenuIndex(-1);
     if (refocusEditor) {
       setTimeout(() => editorRef.current?.focus(), 10);
     }
@@ -1455,7 +1569,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         if (activeMenu) {
           e.preventDefault();
           e.stopPropagation();
-          if (openSubmenuKeyRef.current) {
+          if (openNestedSubmenuKeyRef.current) {
+            setOpenNestedSubmenuKey(null);
+            setFocusedNestedSubmenuIndex(-1);
+          } else if (openSubmenuKeyRef.current) {
             setOpenSubmenuKey(null);
             setFocusedSubmenuIndex(-1);
           } else {
@@ -1496,6 +1613,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       }
 
       // 0. Full desktop-style keyboard navigation & indefinite follow-on keys when a top-level menu is open
+      // Supports top-level dropdown -> 1st-level flyout (e.g. Database) -> 2nd-level flyout (e.g. Open Recent...)
       if (activeMenu) {
         const items = menuDefinitionsRef.current[activeMenu] || [];
         const curIdx = focusedMenuIndexRef.current;
@@ -1508,17 +1626,39 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             ? curItem.children
             : null;
         const curSubIdx = focusedSubmenuIndexRef.current;
+        const curSubItem = subChildren && curSubIdx >= 0 ? subChildren[curSubIdx] : undefined;
+        const curNestedKey = openNestedSubmenuKeyRef.current;
+        const nestedChildren =
+          subChildren &&
+          curNestedKey &&
+          curSubItem?.children &&
+          curNestedKey === `${curSubKey}:${curSubIdx}`
+            ? curSubItem.children
+            : null;
+        const curNestedIdx = focusedNestedSubmenuIndexRef.current;
 
         if (e.key === 'ArrowDown') {
           e.preventDefault();
           e.stopPropagation();
-          if (subChildren) {
+          if (nestedChildren) {
+            setFocusedNestedSubmenuIndex(
+              findNextEnabledIndex(
+                nestedChildren,
+                curNestedIdx < 0 ? nestedChildren.length - 1 : curNestedIdx,
+                1
+              )
+            );
+          } else if (subChildren) {
+            setOpenNestedSubmenuKey(null);
+            setFocusedNestedSubmenuIndex(-1);
             setFocusedSubmenuIndex(
               findNextEnabledIndex(subChildren, curSubIdx < 0 ? subChildren.length - 1 : curSubIdx, 1)
             );
           } else {
             setOpenSubmenuKey(null);
+            setOpenNestedSubmenuKey(null);
             setFocusedSubmenuIndex(-1);
+            setFocusedNestedSubmenuIndex(-1);
             setFocusedMenuIndex(
               findNextEnabledIndex(items, curIdx < 0 ? items.length - 1 : curIdx, 1)
             );
@@ -1529,13 +1669,21 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         if (e.key === 'ArrowUp') {
           e.preventDefault();
           e.stopPropagation();
-          if (subChildren) {
+          if (nestedChildren) {
+            setFocusedNestedSubmenuIndex(
+              findNextEnabledIndex(nestedChildren, curNestedIdx < 0 ? 0 : curNestedIdx, -1)
+            );
+          } else if (subChildren) {
+            setOpenNestedSubmenuKey(null);
+            setFocusedNestedSubmenuIndex(-1);
             setFocusedSubmenuIndex(
               findNextEnabledIndex(subChildren, curSubIdx < 0 ? 0 : curSubIdx, -1)
             );
           } else {
             setOpenSubmenuKey(null);
+            setOpenNestedSubmenuKey(null);
             setFocusedSubmenuIndex(-1);
+            setFocusedNestedSubmenuIndex(-1);
             setFocusedMenuIndex(
               findNextEnabledIndex(items, curIdx < 0 ? 0 : curIdx, -1)
             );
@@ -1546,11 +1694,17 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         if (e.key === 'Home') {
           e.preventDefault();
           e.stopPropagation();
-          if (subChildren) {
+          if (nestedChildren) {
+            setFocusedNestedSubmenuIndex(findFirstEnabledIndex(nestedChildren));
+          } else if (subChildren) {
+            setOpenNestedSubmenuKey(null);
+            setFocusedNestedSubmenuIndex(-1);
             setFocusedSubmenuIndex(findFirstEnabledIndex(subChildren));
           } else {
             setOpenSubmenuKey(null);
+            setOpenNestedSubmenuKey(null);
             setFocusedSubmenuIndex(-1);
+            setFocusedNestedSubmenuIndex(-1);
             setFocusedMenuIndex(findFirstEnabledIndex(items));
           }
           return;
@@ -1559,11 +1713,17 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         if (e.key === 'End') {
           e.preventDefault();
           e.stopPropagation();
-          if (subChildren) {
+          if (nestedChildren) {
+            setFocusedNestedSubmenuIndex(findLastEnabledIndex(nestedChildren));
+          } else if (subChildren) {
+            setOpenNestedSubmenuKey(null);
+            setFocusedNestedSubmenuIndex(-1);
             setFocusedSubmenuIndex(findLastEnabledIndex(subChildren));
           } else {
             setOpenSubmenuKey(null);
+            setOpenNestedSubmenuKey(null);
             setFocusedSubmenuIndex(-1);
+            setFocusedNestedSubmenuIndex(-1);
             setFocusedMenuIndex(findLastEnabledIndex(items));
           }
           return;
@@ -1573,6 +1733,16 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           e.preventDefault();
           e.stopPropagation();
           if (
+            subChildren &&
+            !nestedChildren &&
+            curSubItem &&
+            !curSubItem.disabled &&
+            curSubItem.children &&
+            curSubItem.children.length > 0
+          ) {
+            setOpenNestedSubmenuKey(`${curSubKey}:${curSubIdx}`);
+            setFocusedNestedSubmenuIndex(findFirstEnabledIndex(curSubItem.children));
+          } else if (
             !subChildren &&
             curItem &&
             !curItem.disabled &&
@@ -1580,7 +1750,9 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             curItem.children.length > 0
           ) {
             setOpenSubmenuKey(`${activeMenu}:${curIdx}`);
+            setOpenNestedSubmenuKey(null);
             setFocusedSubmenuIndex(findFirstEnabledIndex(curItem.children));
+            setFocusedNestedSubmenuIndex(-1);
           } else {
             const nextMenu =
               MENU_ORDER[(MENU_ORDER.indexOf(activeMenu) + 1) % MENU_ORDER.length];
@@ -1592,7 +1764,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
           e.stopPropagation();
-          if (subChildren) {
+          if (nestedChildren) {
+            setOpenNestedSubmenuKey(null);
+            setFocusedNestedSubmenuIndex(-1);
+          } else if (subChildren) {
             setOpenSubmenuKey(null);
             setFocusedSubmenuIndex(-1);
           } else {
@@ -1606,14 +1781,35 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           e.stopPropagation();
-          if (subChildren && curSubIdx >= 0 && subChildren[curSubIdx] && !subChildren[curSubIdx].disabled) {
-            const chosenChild = subChildren[curSubIdx];
+          if (
+            nestedChildren &&
+            curNestedIdx >= 0 &&
+            nestedChildren[curNestedIdx] &&
+            !nestedChildren[curNestedIdx].disabled
+          ) {
+            const chosenNested = nestedChildren[curNestedIdx];
             closeAllMenus();
-            chosenChild.action?.();
+            chosenNested.action?.();
+          } else if (
+            subChildren &&
+            curSubIdx >= 0 &&
+            subChildren[curSubIdx] &&
+            !subChildren[curSubIdx].disabled
+          ) {
+            const chosenChild = subChildren[curSubIdx];
+            if (chosenChild.children && chosenChild.children.length > 0) {
+              setOpenNestedSubmenuKey(`${curSubKey}:${curSubIdx}`);
+              setFocusedNestedSubmenuIndex(findFirstEnabledIndex(chosenChild.children));
+            } else {
+              closeAllMenus();
+              chosenChild.action?.();
+            }
           } else if (curItem && !curItem.disabled) {
             if (curItem.children && curItem.children.length > 0) {
               setOpenSubmenuKey(`${activeMenu}:${curIdx}`);
+              setOpenNestedSubmenuKey(null);
               setFocusedSubmenuIndex(findFirstEnabledIndex(curItem.children));
+              setFocusedNestedSubmenuIndex(-1);
             } else {
               closeAllMenus();
               curItem.action?.();
@@ -1643,24 +1839,48 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
           const bareToken = keyboardEventToKeyToken(e);
           if (bareToken) {
-            // 1) If a flyout submenu is open, match submenu child mnemonic first
-            if (subChildren) {
-              const matchedChild = subChildren.find(
+            // 1) If a 2nd-level nested flyout submenu is open, match its mnemonics first
+            if (nestedChildren) {
+              const matchedNested = nestedChildren.find(
                 (child) =>
                   !child.disabled &&
                   child.mnemonic &&
                   child.mnemonic.toUpperCase() === bareToken.toUpperCase()
               );
-              if (matchedChild) {
+              if (matchedNested) {
                 e.preventDefault();
                 e.stopPropagation();
                 closeAllMenus();
-                matchedChild.action?.();
+                matchedNested.action?.();
                 return;
               }
             }
 
-            // 2) Match standardized two-step chords anchored on this menu's Alt+<key>
+            // 2) If a 1st-level flyout submenu is open, match submenu child mnemonic next
+            if (subChildren) {
+              const matchedChildIdx = subChildren.findIndex(
+                (child) =>
+                  !child.disabled &&
+                  child.mnemonic &&
+                  child.mnemonic.toUpperCase() === bareToken.toUpperCase()
+              );
+              if (matchedChildIdx !== -1) {
+                e.preventDefault();
+                e.stopPropagation();
+                const matchedChild = subChildren[matchedChildIdx];
+                if (matchedChild.children && matchedChild.children.length > 0) {
+                  setFocusedSubmenuIndex(matchedChildIdx);
+                  setOpenNestedSubmenuKey(`${curSubKey}:${matchedChildIdx}`);
+                  setFocusedNestedSubmenuIndex(findFirstEnabledIndex(matchedChild.children));
+                } else {
+                  closeAllMenus();
+                  matchedChild.action?.();
+                }
+                return;
+              }
+            }
+
+            // 3) Match standardized two-step chords anchored on this menu's Alt+<key>
             // (e.g. Alt+E -> P for Preferences, Alt+E -> I for Invert Selection,
             //  Alt+B -> I for Interactions Log, Alt+V -> R/S/C, Alt+H -> A)
             const menuChordPrefix = MENU_SHORTCUTS[activeMenu];
@@ -1673,7 +1893,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
               return;
             }
 
-            // 3) Match explicit mnemonic letter on items inside the active dropdown
+            // 4) Match explicit mnemonic letter on items inside the active dropdown
             const matchIdx = items.findIndex(
               (item) =>
                 !item.disabled &&
@@ -1687,7 +1907,9 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
               if (matchedItem.children && matchedItem.children.length > 0) {
                 setFocusedMenuIndex(matchIdx);
                 setOpenSubmenuKey(`${activeMenu}:${matchIdx}`);
+                setOpenNestedSubmenuKey(null);
                 setFocusedSubmenuIndex(findFirstEnabledIndex(matchedItem.children));
+                setFocusedNestedSubmenuIndex(-1);
               } else {
                 closeAllMenus();
                 matchedItem.action?.();
@@ -2260,6 +2482,67 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       }
     } else if (currentTab.type === 'table') {
       const cleanTitle = (currentTab.tableName || currentTab.title).replace(/\.sql$/i, '');
+      const schemaEntry = engine
+        .getSchema()
+        .find((s) => s.name.toLowerCase() === cleanTitle.toLowerCase());
+      const isViewInDb = schemaEntry?.type === 'view';
+
+      // Strip SQL comments to check whether the editor contains an active CREATE VIEW definition.
+      // Views update in place atomically inside SQLite; tables (and uncommented DROP scripts)
+      // continue to save as a new query so table data is never modified accidentally.
+      const uncommentedSql = contentToSave
+        .replace(/--.*$/gm, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .trim();
+
+      if (isViewInDb && /\bCREATE\s+(?:TEMP(?:ORARY)?\s+)?VIEW\b/i.test(uncommentedSql)) {
+        if (engine.isSystemTable(cleanTitle)) {
+          if (!silent) {
+            gawContext?.toast?.warning?.(
+              `System view "${cleanTitle}" is protected and cannot be modified directly.`
+            );
+          }
+          return;
+        }
+
+        const updateRes = engine.updateViewInPlace(cleanTitle, contentToSave);
+        if (!updateRes.ok) {
+          if (!silent) {
+            gawContext?.toast?.error?.(`Could not update view "${cleanTitle}": ${updateRes.error}`);
+          }
+          return;
+        }
+
+        const nextViewName = updateRes.viewName;
+        const nextTabId =
+          nextViewName !== cleanTitle ? `tab_table_${nextViewName}` : currentTab.id;
+
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === currentTab.id
+              ? {
+                  ...t,
+                  id: nextTabId,
+                  title: nextViewName,
+                  tableName: nextViewName,
+                  content: contentToSave,
+                  savedContent: contentToSave,
+                  isDirty: false,
+                }
+              : t
+          )
+        );
+        if (nextTabId !== currentTab.id) {
+          setActiveTabId(nextTabId);
+        }
+        setDbVersion((v) => v + 1);
+        gawContext?.eventBus?.emit?.('db_changed');
+        if (!silent) {
+          gawContext?.toast?.success?.(`Updated view "${nextViewName}" in SQLite.`);
+        }
+        return;
+      }
+
       const existingQueries = engine.getSavedQueries().map((q) => q.name);
       let baseQueryName = `${cleanTitle}_query`;
       let counter = 1;
@@ -2273,7 +2556,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       engine.saveQuery({
         id: newQueryId,
         name: baseQueryName,
-        description: `Saved query for table "${cleanTitle}"`,
+        description: `Saved query for ${isViewInDb ? 'view' : 'table'} "${cleanTitle}"`,
         query: contentToSave,
         params: '{}',
         layout: '{}',
@@ -2405,6 +2688,32 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         updatedContents.set(tab.id, latestContent);
         anyUserMutation = true;
         savedCount++;
+      } else if (tab.type === 'table') {
+        const cleanViewName = (tab.tableName || tab.title).replace(/\.sql$/i, '');
+        const schemaObj = engine
+          .getSchema()
+          .find((s) => s.name.toLowerCase() === cleanViewName.toLowerCase());
+        const uncommentedSql = latestContent
+          .replace(/--.*$/gm, '')
+          .replace(/\/\*[\s\S]*?\*\//g, '')
+          .trim();
+
+        if (
+          schemaObj?.type === 'view' &&
+          !engine.isSystemTable(cleanViewName) &&
+          /\bCREATE\s+(?:TEMP(?:ORARY)?\s+)?VIEW\b/i.test(uncommentedSql)
+        ) {
+          const updateRes = engine.updateViewInPlace(cleanViewName, latestContent);
+          if (updateRes.ok) {
+            updatedContents.set(tab.id, latestContent);
+            anyUserMutation = true;
+            savedCount++;
+          } else {
+            gawContext?.toast?.warning?.(
+              `Skipped auto-saving view "${cleanViewName}": ${updateRes.error}`
+            );
+          }
+        }
       } else if (tab.type === 'report' && tab.reportId) {
         try {
           const parsed = JSON.parse(latestContent);
@@ -3177,6 +3486,36 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           )
         );
         gawContext?.toast?.success?.(`Saved query "${cleanName}"`);
+      } else if (targetTab.type === 'table') {
+        const cleanViewName = (targetTab.tableName || targetTab.title).replace(/\.sql$/i, '');
+        const schemaObj = engine
+          .getSchema()
+          .find((s) => s.name.toLowerCase() === cleanViewName.toLowerCase());
+        if (schemaObj?.type === 'view' && !engine.isSystemTable(cleanViewName)) {
+          const updateRes = engine.updateViewInPlace(cleanViewName, targetTab.content);
+          if (!updateRes.ok) {
+            gawContext?.toast?.error?.(
+              `Could not update view "${cleanViewName}": ${updateRes.error}`
+            );
+            return;
+          }
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === tabId
+                ? {
+                    ...t,
+                    title: updateRes.viewName,
+                    tableName: updateRes.viewName,
+                    savedContent: t.content,
+                    isDirty: false,
+                  }
+                : t
+            )
+          );
+          setDbVersion((v) => v + 1);
+          gawContext?.eventBus?.emit?.('db_changed');
+          gawContext?.toast?.success?.(`Updated view "${updateRes.viewName}" in SQLite.`);
+        }
       } else if (targetTab.type === 'report' && targetTab.reportId) {
         try {
           const parsed = JSON.parse(targetTab.content);
@@ -3317,38 +3656,55 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     gawContext?.toast?.info?.(`Opened table creation query "${queryName}". Review and press Ctrl+Enter to execute or Ctrl+Shift+K to view results.`);
   }, [engine, gawContext, openOrActivateItem]);
 
-  // Handler: Add New View via pro-forma SQL query
+  // Handler: Add New View directly in SQLite under Explorer -> Views
   const handleAddNewView = useCallback(() => {
-    const existingSchema = engine.getSchema().map((s) => s.name);
+    const schema = engine.getSchema();
+    const existingLower = new Set(schema.map((s) => s.name.toLowerCase()));
     let baseName = 'new_view';
     let counter = 1;
-    while (existingSchema.includes(baseName)) {
+    while (existingLower.has(baseName.toLowerCase())) {
       counter++;
       baseName = `new_view_${counter}`;
     }
-    const firstTable = engine.getSchema().find((t) => t.type !== 'view' && !t.isSystem && !engine.isSystemTable(t.name))?.name || 'customers';
-    const proFormaSql = `-- Pro-forma statement to create a new database view\nDROP VIEW IF EXISTS "${baseName}";\n\nCREATE VIEW "${baseName}" AS\n  SELECT * FROM "${firstTable}";\n`;
 
-    const newId = `q_create_view_${baseName}_${Date.now()}`;
-    const queryName = `Create ${baseName} View`;
-    const now = new Date().toISOString();
+    // Prefer the first user table as a sensible starting SELECT source; fall back to a
+    // self-contained constant SELECT so creating a view succeeds even in an empty database.
+    const firstUserTable = schema.find(
+      (t) => t.type !== 'view' && !t.isSystem && !engine.isSystemTable(t.name)
+    )?.name;
+    const escapedViewName = baseName.replace(/"/g, '""');
+    const createViewSql = firstUserTable
+      ? `CREATE VIEW "${escapedViewName}" AS\nSELECT *\nFROM "${firstUserTable.replace(/"/g, '""')}";`
+      : `CREATE VIEW "${escapedViewName}" AS\nSELECT 1 AS id, 'Sample row' AS label;`;
 
-    engine.saveQuery({
-      id: newId,
-      name: queryName,
-      description: `Pro-forma query to create view "${baseName}"`,
-      query: proFormaSql,
-      params: '{}',
-      layout: '{}',
-      created_at: now,
-    });
-    setExpandedFolders((prev) => {
-      const next = { ...prev, queries: true };
-      safeStorage.setItem('gaw_ide_expanded_folders', JSON.stringify(next));
-      return next;
-    });
-    openOrActivateItem({ type: 'query', id: newId, name: queryName, code: proFormaSql });
-    gawContext?.toast?.info?.(`Opened view creation query "${queryName}". Review and press Ctrl+Enter to execute or Ctrl+Shift+K to view results.`);
+    try {
+      const results = engine.exec(createViewSql);
+      const firstError = results.find((r) => r.error)?.error;
+      if (firstError) {
+        gawContext?.toast?.error?.(`Could not create view "${baseName}": ${firstError}`);
+        return;
+      }
+
+      engine.notifyChange(true);
+      setDbVersion((v) => v + 1);
+      gawContext?.eventBus?.emit?.('db_changed');
+
+      // Expand Views -> User in Explorer (not Queries) so the new view is immediately visible
+      setExpandedFolders((prev) => {
+        const next = { ...prev, views: true, viewsUser: true };
+        safeStorage.setItem('gaw_ide_expanded_folders', JSON.stringify(next));
+        return next;
+      });
+
+      openOrActivateItem({ type: 'table', name: baseName }, { source: 'forceCode' });
+      gawContext?.toast?.success?.(
+        `Created view "${baseName}" under Views. Edit the SQL and press Ctrl+S to save changes, or Ctrl+Shift+K to view results.`
+      );
+    } catch (err: any) {
+      gawContext?.toast?.error?.(
+        `Could not create view "${baseName}": ${err?.message || 'Unknown SQL error'}`
+      );
+    }
   }, [engine, gawContext, openOrActivateItem]);
 
   // Handler: Add New Query
@@ -4852,6 +5208,52 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             action: () => actionRuntimeMap['file.open'].run(),
           },
           {
+            label: 'Open Recent…',
+            mnemonic: 'E',
+            children: [
+              ...(recentFiles.length > 0
+                ? recentFiles.slice(0, 10).map((file, rIdx, arr) => {
+                    const sourceLabel =
+                      file.source === 'demo'
+                        ? 'Demo'
+                        : file.source === 'h2'
+                        ? formatProviderLabel(file.provider || 'dropbox')
+                        : 'Local';
+                    const tooltip =
+                      file.source === 'h2'
+                        ? `${sourceLabel}: ${file.path || file.name}`
+                        : file.source === 'demo'
+                        ? `Northwind Modern Commerce Demo (${file.path || 'northwind_commerce.db'})`
+                        : `${file.name} — Opens local file picker`;
+                    return {
+                      label: file.name,
+                      shortcut: sourceLabel,
+                      title: tooltip,
+                      action: () => {
+                        void handleOpenRecentDatabase(file);
+                      },
+                      divider: rIdx === arr.length - 1,
+                    };
+                  })
+                : [
+                    {
+                      label: '(No recent databases)',
+                      disabled: true,
+                      divider: true,
+                    },
+                  ]),
+              {
+                label: 'Clear Recent List',
+                mnemonic: 'L',
+                disabled: recentFiles.length === 0,
+                action: () => {
+                  void handleClearRecentDatabases();
+                },
+              },
+            ],
+            divider: true,
+          },
+          {
             label: 'Save',
             mnemonic: 'S',
             shortcut: getMenuShortcut('file.database.save'),
@@ -5303,21 +5705,26 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     setFocusedMenuIndex(idx);
                   }
                   setOpenSubmenuKey(hasChildren && !item.disabled ? subKey : null);
+                  setOpenNestedSubmenuKey(null);
                   setFocusedSubmenuIndex(-1);
+                  setFocusedNestedSubmenuIndex(-1);
                 }}
               >
                 <button
                   type="button"
                   role="menuitem"
                   disabled={item.disabled}
+                  title={item.title}
                   onClick={() => {
                     if (item.disabled) return;
                     if (hasChildren) {
                       setFocusedMenuIndex(idx);
                       setOpenSubmenuKey((prev) => (prev === subKey ? null : subKey));
+                      setOpenNestedSubmenuKey(null);
                       setFocusedSubmenuIndex(
                         item.children ? findFirstEnabledIndex(item.children) : -1
                       );
+                      setFocusedNestedSubmenuIndex(-1);
                       return;
                     }
                     closeAllMenus();
@@ -5359,7 +5766,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                   )}
                 </button>
 
-                {/* Flyout Submenu (e.g. File -> New, File -> Open Drive, View -> Shortcuts) */}
+                {/* 1st-Level Flyout Submenu (e.g. File -> New, File -> Database, View -> Shortcuts) */}
                 {hasChildren && isSubOpen && item.children && (
                   <div
                     role="menu"
@@ -5370,52 +5777,157 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     }`}
                   >
                     {item.children.map((child, cIdx) => {
-                      const isChildFocused = !child.disabled && focusedSubmenuIndex === cIdx;
+                      const nestedKey = `${subKey}:${cIdx}`;
+                      const childHasChildren = Boolean(child.children && child.children.length > 0);
+                      const isNestedOpen = openNestedSubmenuKey === nestedKey;
+                      const isChildFocused =
+                        !child.disabled && (focusedSubmenuIndex === cIdx || isNestedOpen);
+
                       return (
-                        <React.Fragment key={`${subKey}:${cIdx}`}>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            disabled={child.disabled}
+                        <React.Fragment key={nestedKey}>
+                          <div
+                            className="relative"
                             onMouseEnter={() => {
                               if (!child.disabled) setFocusedSubmenuIndex(cIdx);
+                              setOpenNestedSubmenuKey(
+                                childHasChildren && !child.disabled ? nestedKey : null
+                              );
+                              setFocusedNestedSubmenuIndex(-1);
                             }}
-                            onClick={() => {
-                              if (child.disabled) return;
-                              closeAllMenus();
-                              child.action?.();
-                            }}
-                            className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition ${
-                              child.disabled
-                                ? 'opacity-40 cursor-not-allowed'
-                                : isDark
-                                ? isChildFocused
-                                  ? 'bg-[#094771] text-white cursor-pointer'
-                                  : 'hover:bg-[#094771] hover:text-white cursor-pointer'
-                                : isChildFocused
-                                ? 'bg-[#e8f0fe] text-blue-900 cursor-pointer'
-                                : 'hover:bg-[#e8f0fe] hover:text-blue-900 cursor-pointer'
-                            }`}
                           >
-                            <span className="truncate">
-                              {renderMnemonicLabel(child.label, child.mnemonic)}
-                            </span>
-                            {child.shortcut && (
-                              <span
-                                className={`text-[10px] font-mono ml-5 whitespace-nowrap flex-shrink-0 ${
-                                  isChildFocused
-                                    ? isDark
-                                      ? 'text-blue-100'
-                                      : 'text-blue-700'
-                                    : isDark
-                                    ? 'text-slate-400'
-                                    : 'text-slate-500'
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={child.disabled}
+                              title={child.title}
+                              onClick={() => {
+                                if (child.disabled) return;
+                                if (childHasChildren) {
+                                  setFocusedSubmenuIndex(cIdx);
+                                  setOpenNestedSubmenuKey((prev) =>
+                                    prev === nestedKey ? null : nestedKey
+                                  );
+                                  setFocusedNestedSubmenuIndex(
+                                    child.children ? findFirstEnabledIndex(child.children) : -1
+                                  );
+                                  return;
+                                }
+                                closeAllMenus();
+                                child.action?.();
+                              }}
+                              className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition ${
+                                child.disabled
+                                  ? 'opacity-40 cursor-not-allowed'
+                                  : isDark
+                                  ? isChildFocused
+                                    ? 'bg-[#094771] text-white cursor-pointer'
+                                    : 'hover:bg-[#094771] hover:text-white cursor-pointer'
+                                  : isChildFocused
+                                  ? 'bg-[#e8f0fe] text-blue-900 cursor-pointer'
+                                  : 'hover:bg-[#e8f0fe] hover:text-blue-900 cursor-pointer'
+                              }`}
+                            >
+                              <span className="truncate">
+                                {renderMnemonicLabel(child.label, child.mnemonic)}
+                              </span>
+                              {childHasChildren ? (
+                                <ChevronRight className="w-3.5 h-3.5 ml-4 opacity-75 flex-shrink-0" />
+                              ) : (
+                                child.shortcut && (
+                                  <span
+                                    className={`text-[10px] font-mono ml-5 whitespace-nowrap flex-shrink-0 ${
+                                      isChildFocused
+                                        ? isDark
+                                          ? 'text-blue-100'
+                                          : 'text-blue-700'
+                                        : isDark
+                                        ? 'text-slate-400'
+                                        : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {child.shortcut}
+                                  </span>
+                                )
+                              )}
+                            </button>
+
+                            {/* 2nd-Level Nested Flyout Submenu (e.g. File -> Database -> Open Recent...) */}
+                            {childHasChildren && isNestedOpen && child.children && (
+                              <div
+                                role="menu"
+                                className={`absolute left-full top-0 ml-0.5 min-w-[260px] max-w-[360px] rounded-lg shadow-2xl py-1.5 z-50 select-text border backdrop-blur-md ${
+                                  isDark
+                                    ? 'bg-[#252526] border-[#454545] text-slate-200'
+                                    : 'bg-white border-[#d4d4d4] text-slate-800'
                                 }`}
                               >
-                                {child.shortcut}
-                              </span>
+                                {child.children.map((grandChild, gIdx) => {
+                                  const isGrandFocused =
+                                    !grandChild.disabled && focusedNestedSubmenuIndex === gIdx;
+                                  return (
+                                    <React.Fragment key={`${nestedKey}:${gIdx}`}>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        disabled={grandChild.disabled}
+                                        title={grandChild.title}
+                                        onMouseEnter={() => {
+                                          if (!grandChild.disabled) {
+                                            setFocusedNestedSubmenuIndex(gIdx);
+                                          }
+                                        }}
+                                        onClick={() => {
+                                          if (grandChild.disabled) return;
+                                          closeAllMenus();
+                                          grandChild.action?.();
+                                        }}
+                                        className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition ${
+                                          grandChild.disabled
+                                            ? 'opacity-40 cursor-not-allowed'
+                                            : isDark
+                                            ? isGrandFocused
+                                              ? 'bg-[#094771] text-white cursor-pointer'
+                                              : 'hover:bg-[#094771] hover:text-white cursor-pointer'
+                                            : isGrandFocused
+                                            ? 'bg-[#e8f0fe] text-blue-900 cursor-pointer'
+                                            : 'hover:bg-[#e8f0fe] hover:text-blue-900 cursor-pointer'
+                                        }`}
+                                      >
+                                        <span className="truncate">
+                                          {renderMnemonicLabel(
+                                            grandChild.label,
+                                            grandChild.mnemonic
+                                          )}
+                                        </span>
+                                        {grandChild.shortcut && (
+                                          <span
+                                            className={`text-[10px] font-mono ml-4 whitespace-nowrap flex-shrink-0 ${
+                                              isGrandFocused
+                                                ? isDark
+                                                  ? 'text-blue-100'
+                                                  : 'text-blue-700'
+                                                : isDark
+                                                ? 'text-slate-400'
+                                                : 'text-slate-500'
+                                            }`}
+                                          >
+                                            {grandChild.shortcut}
+                                          </span>
+                                        )}
+                                      </button>
+                                      {grandChild.divider && (
+                                        <div
+                                          className={`my-1 border-t ${
+                                            isDark ? 'border-[#3c3c3c]' : 'border-[#e5e5e5]'
+                                          }`}
+                                        />
+                                      )}
+                                    </React.Fragment>
+                                  );
+                                })}
+                              </div>
                             )}
-                          </button>
+                          </div>
                           {child.divider && (
                             <div
                               className={`my-1 border-t ${
@@ -7644,7 +8156,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.52 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.53 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.1'}
