@@ -2541,7 +2541,7 @@ export default function HelpPlugin({ gaw }) {
     "    try {",
     "      setLoading(true);",
     "      // Query SQLite database objects",
-    "      const result = gaw.db.queryObjects('SELECT * FROM t_gaw_settings LIMIT 20;');",
+    "      const result = gaw.db.queryObjects('SELECT * FROM t_gaw_ext_settings LIMIT 20;');",
     "      setRows(result || []);",
     "      gaw.toast.success('Loaded ' + (result?.length || 0) + ' records from SQLite!');",
     "    } catch (err) {",
@@ -2616,7 +2616,7 @@ export default function HelpPlugin({ gaw }) {
     '  menu_category,',
     '  route,',
     '  created_at',
-    'FROM t_gaw_plugins',
+    'FROM t_gaw_ext_plugins',
     'ORDER BY menu_category, name;'
   ].join(String.fromCharCode(10));
 
@@ -2924,7 +2924,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.54
+                      v1.55
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -7114,17 +7114,39 @@ export default function SettingsPlugin({ gaw }) {
 
   const isDark = currentTheme === 'vs-dark';
 
+  const resolveSettingsTable = () => {
+    try {
+      const tables = gaw.db?.getTables ? gaw.db.getTables() : [];
+      if (tables.includes('t_gaw_ext_settings')) return 't_gaw_ext_settings';
+      if (tables.includes('t_gaw_settings')) return 't_gaw_settings';
+    } catch {
+      // fallback below
+    }
+    return 't_gaw_ext_settings';
+  };
+
   const loadAppSettings = () => {
     try {
-      const res = gaw.db?.queryObjects('SELECT key, value FROM t_gaw_settings;');
-      if (Array.isArray(res)) {
-        const map = {};
-        res.forEach((row) => {
-          map[row.key] = row.value;
-        });
-        setAppName(map['app_name'] || 'New App');
-        setAppDescription(map['app_description'] || map['app_descripton'] || '');
-        setInitialPlugin(map['initial_plugin'] || 'main');
+      if (gaw.workspace?.getSetting) {
+        setAppName(gaw.workspace.getSetting('app_name', 'New App') || 'New App');
+        setAppDescription(
+          gaw.workspace.getSetting('app_description', '') ||
+            gaw.workspace.getSetting('app_descripton', '') ||
+            ''
+        );
+        setInitialPlugin(gaw.workspace.getSetting('initial_plugin', 'main') || 'main');
+      } else {
+        const tbl = resolveSettingsTable();
+        const res = gaw.db?.queryObjects('SELECT key, value FROM ' + tbl + ';');
+        if (Array.isArray(res)) {
+          const map = {};
+          res.forEach((row) => {
+            map[row.key] = row.value;
+          });
+          setAppName(map['app_name'] || 'New App');
+          setAppDescription(map['app_description'] || map['app_descripton'] || '');
+          setInitialPlugin(map['initial_plugin'] || 'main');
+        }
       }
       if (gaw.preferences?.getAppLayoutDimensions) {
         setAppLayoutDims(gaw.preferences.getAppLayoutDimensions());
@@ -7146,19 +7168,27 @@ export default function SettingsPlugin({ gaw }) {
   const handleSaveAppSettings = (e) => {
     if (e) e.preventDefault();
     try {
-      const now = new Date().toISOString();
       const nameVal = appName.trim() || 'New App';
       const descVal = appDescription.trim();
       const initVal = initialPlugin.trim() || 'main';
 
-      gaw.db.run("INSERT OR REPLACE INTO t_gaw_settings (key, value, updated_at) VALUES ('app_name', ?, ?);", [nameVal, now]);
-      gaw.db.run("INSERT OR REPLACE INTO t_gaw_settings (key, value, updated_at) VALUES ('app_description', ?, ?);", [descVal, now]);
-      gaw.db.run("INSERT OR REPLACE INTO t_gaw_settings (key, value, updated_at) VALUES ('app_descripton', ?, ?);", [descVal, now]);
-      gaw.db.run("INSERT OR REPLACE INTO t_gaw_settings (key, value, updated_at) VALUES ('initial_plugin', ?, ?);", [initVal, now]);
+      if (gaw.workspace?.setSetting) {
+        gaw.workspace.setSetting('app_name', nameVal);
+        gaw.workspace.setSetting('app_description', descVal);
+        gaw.workspace.setSetting('app_descripton', descVal);
+        gaw.workspace.setSetting('initial_plugin', initVal);
+      } else {
+        const now = new Date().toISOString();
+        const tbl = resolveSettingsTable();
+        gaw.db.run("INSERT OR REPLACE INTO " + tbl + " (key, value, updated_at) VALUES ('app_name', ?, ?);", [nameVal, now]);
+        gaw.db.run("INSERT OR REPLACE INTO " + tbl + " (key, value, updated_at) VALUES ('app_description', ?, ?);", [descVal, now]);
+        gaw.db.run("INSERT OR REPLACE INTO " + tbl + " (key, value, updated_at) VALUES ('app_descripton', ?, ?);", [descVal, now]);
+        gaw.db.run("INSERT OR REPLACE INTO " + tbl + " (key, value, updated_at) VALUES ('initial_plugin', ?, ?);", [initVal, now]);
+        gaw.eventBus?.emit('db_changed');
+      }
 
       setSavedAppSuccess(true);
       gaw.toast?.success('Updated app preferences in SQLite.');
-      gaw.eventBus?.emit('db_changed');
       setTimeout(() => setSavedAppSuccess(false), 2500);
     } catch (err) {
       gaw.toast?.error('Failed to save app preferences: ' + err.message);
@@ -10293,7 +10323,7 @@ import { Copy, Check, Database, Sparkles, FileCode, Package, Search, X } from 'l
 
 const FALLBACK_RUNTIME_INFO = {
   name: 'gawkyy-studio-app',
-  version: '1.5.4',
+  version: '1.5.5',
   description:
     'Gawkyy Studio in-browser SQLite and React TSX runtime environment for dynamic components.',
   runtimeStack: [
@@ -10307,7 +10337,7 @@ const FALLBACK_RUNTIME_INFO = {
   ],
   packageJson: {
     name: 'gawkyy-studio-app',
-    version: '1.5.4',
+    version: '1.5.5',
     private: true,
     type: 'module',
     dependencies: {
@@ -10490,7 +10520,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
       '### Objective',
       customGoal || 'Build a high-performance React component for Gawkyy.',
       '',
-      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.5.4') + ', API v' + apiVersion + ')',
+      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.5.5') + ', API v' + apiVersion + ')',
       stackSummary,
       '- Components are compiled in-browser at runtime using Sucrase (no server restart required).',
       '- Standard React hooks (useState, useEffect, useMemo, useCallback, useRef) and Lucide icons (from lucide-react) are available.',
@@ -10635,7 +10665,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
               ? 'bg-blue-500/20 text-sky-300 border-blue-500/30'
               : 'bg-blue-100 text-blue-800 border-blue-300'
           )}>
-            Runtime v{runtimeInfo.version || '1.5.4'}
+            Runtime v{runtimeInfo.version || '1.5.5'}
           </span>
         </div>
       </div>
@@ -10934,7 +10964,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
                   Runtime Manifest (package.json)
                 </h2>
                 <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.5.4'}).
+                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.5.5'}).
                 </p>
               </div>
               <button

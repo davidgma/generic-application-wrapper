@@ -2,6 +2,7 @@
  * Official Documentation:
  * - sql.js (SQLite compiled to WebAssembly): https://sql.js.org/
  * - SQLite SQL Syntax & PRAGMA Statements: https://www.sqlite.org/lang.html
+ * - IndexedDB API (MDN): https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API
  */
 import rawInitSqlJs, { Database, SqlJsStatic } from 'sql.js';
 
@@ -15,6 +16,7 @@ import { ColumnInfo, QueryResult, TableSchema, SavedQuery } from '../types/sqlit
 import { PluginRecord, SYSTEM_PLUGIN_IDS, DEPRECATED_SYSTEM_PLUGIN_IDS } from '../types/plugin';
 import { SavedReport } from '../types/report';
 import { logDebugStage } from '../utils/debugLogger';
+import { PluginEngine } from './pluginEngine';
 import {
   DEFAULT_CRM_PLUGIN_CODE,
   DEFAULT_INVENTORY_PLUGIN_CODE,
@@ -42,39 +44,84 @@ const WASM_IDB_NAME = 'gaw_sqlite_cache';
 const WASM_STORE_NAME = 'binaries';
 const WASM_KEY = 'sql_wasm_binary_v2';
 
+/**
+ * Reads the cached sql.js WebAssembly binary from IndexedDB and closes the
+ * database handle once the transaction finishes to prevent open-handle leaks.
+ */
 async function getCachedWasmBinary(): Promise<ArrayBuffer | null> {
   if (typeof window === 'undefined' || !window.indexedDB) return null;
   return new Promise((resolve) => {
     try {
       const req = indexedDB.open(WASM_IDB_NAME, 1);
       req.onupgradeneeded = () => {
-        req.result.createObjectStore(WASM_STORE_NAME);
+        if (!req.result.objectStoreNames.contains(WASM_STORE_NAME)) {
+          req.result.createObjectStore(WASM_STORE_NAME);
+        }
       };
       req.onsuccess = () => {
         const db = req.result;
-        const tx = db.transaction(WASM_STORE_NAME, 'readonly');
-        const getReq = tx.objectStore(WASM_STORE_NAME).get(WASM_KEY);
-        getReq.onsuccess = () => resolve(getReq.result || null);
-        getReq.onerror = () => resolve(null);
+        let settled = false;
+        const finish = (val: ArrayBuffer | null) => {
+          if (!settled) {
+            settled = true;
+            resolve(val);
+          }
+          try {
+            db.close();
+          } catch {
+            // Ignore close errors
+          }
+        };
+        try {
+          const tx = db.transaction(WASM_STORE_NAME, 'readonly');
+          const getReq = tx.objectStore(WASM_STORE_NAME).get(WASM_KEY);
+          getReq.onsuccess = () => finish(getReq.result || null);
+          getReq.onerror = () => finish(null);
+          tx.onerror = () => finish(null);
+          tx.onabort = () => finish(null);
+        } catch {
+          finish(null);
+        }
       };
       req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
     } catch {
       resolve(null);
     }
   });
 }
 
+/**
+ * Persists the fetched sql.js WebAssembly binary into IndexedDB and closes
+ * the database connection when the write transaction completes.
+ */
 async function setCachedWasmBinary(buffer: ArrayBuffer): Promise<void> {
   if (typeof window === 'undefined' || !window.indexedDB) return;
   try {
     const req = indexedDB.open(WASM_IDB_NAME, 1);
     req.onupgradeneeded = () => {
-      req.result.createObjectStore(WASM_STORE_NAME);
+      if (!req.result.objectStoreNames.contains(WASM_STORE_NAME)) {
+        req.result.createObjectStore(WASM_STORE_NAME);
+      }
     };
     req.onsuccess = () => {
       const db = req.result;
-      const tx = db.transaction(WASM_STORE_NAME, 'readwrite');
-      tx.objectStore(WASM_STORE_NAME).put(buffer, WASM_KEY);
+      const closeDb = () => {
+        try {
+          db.close();
+        } catch {
+          // Ignore close errors
+        }
+      };
+      try {
+        const tx = db.transaction(WASM_STORE_NAME, 'readwrite');
+        tx.objectStore(WASM_STORE_NAME).put(buffer, WASM_KEY);
+        tx.oncomplete = closeDb;
+        tx.onerror = closeDb;
+        tx.onabort = closeDb;
+      } catch {
+        closeDb();
+      }
     };
   } catch {
     // Ignore cache persistence errors
@@ -540,7 +587,12 @@ export class SQLiteEngine {
 
       const dbInitEndMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
       logDebugStage('SQLite Engine Initialization & System Schema', dbInitStartMs, dbInitEndMs, 'database', `Active DB: "${this.activeDbName}"`);
-    })();
+    })().catch((err) => {
+      // Clear cached initialization promises on failure so subsequent retries can succeed cleanly
+      this.isInitializing = null;
+      SQLiteEngine.sqlJsPromise = null;
+      throw err;
+    });
 
     await this.isInitializing;
   }
@@ -566,6 +618,10 @@ export class SQLiteEngine {
   private isNotifying: boolean = false;
 
   public notifyChange(isUserMutation: boolean = false): void {
+    // Invalidate cached export byte size whenever database contents mutate
+    if (isUserMutation) {
+      this.cachedByteSize = 0;
+    }
     if (this.isNotifying) return;
     this.isNotifying = true;
     try {
@@ -581,6 +637,57 @@ export class SQLiteEngine {
     }
   }
 
+  /**
+   * Creates the standardized t_gaw_ext_* system tables on a freshly allocated database.
+   * All new databases (Empty, Minimal, and Northwind Demo) use this single schema so
+   * opened and newly created databases behave identically without migration discrepancies.
+   */
+  private createStandardSystemTables(): void {
+    if (!this.db) return;
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS t_gaw_ext_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT,
+        updated_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS t_gaw_ext_plugins (
+        id TEXT PRIMARY KEY,
+        name TEXT,
+        version TEXT,
+        enabled INTEGER,
+        icon TEXT,
+        menu_category TEXT,
+        route TEXT,
+        description TEXT,
+        code TEXT,
+        target_area TEXT DEFAULT 'middle',
+        created_at TEXT,
+        updated_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS t_gaw_ext_sql_queries (
+        id TEXT PRIMARY KEY,
+        name TEXT,
+        description TEXT,
+        query TEXT,
+        params TEXT,
+        layout TEXT,
+        created_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS t_gaw_ext_reports (
+        id TEXT PRIMARY KEY,
+        name TEXT,
+        description TEXT,
+        query_id TEXT,
+        custom_sql TEXT,
+        config TEXT,
+        created_at TEXT
+      );
+    `);
+  }
+
   public createEmptyDatabase(dbName: string = 'untitled.db'): void {
     if (!this.sqlJs) throw new Error('SQL.js not initialized');
     if (this.db) {
@@ -591,52 +698,12 @@ export class SQLiteEngine {
       }
     }
 
+    PluginEngine.clearCache();
+    this.cachedByteSize = 0;
     this.db = new this.sqlJs.Database();
     this.activeDbName = dbName;
 
-    // Create System Tables
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS t_gaw_settings (
-        key TEXT PRIMARY KEY,
-        value TEXT,
-        updated_at TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS t_gaw_plugins (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        version TEXT,
-        enabled INTEGER,
-        icon TEXT,
-        menu_category TEXT,
-        route TEXT,
-        description TEXT,
-        code TEXT,
-        created_at TEXT,
-        updated_at TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS t_gaw_sql_queries (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        description TEXT,
-        query TEXT,
-        params TEXT,
-        layout TEXT,
-        created_at TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS t_gaw_reports (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        description TEXT,
-        query_id TEXT,
-        custom_sql TEXT,
-        config TEXT,
-        created_at TEXT
-      );
-    `);
-
+    this.createStandardSystemTables();
     this.ensureSystemTables();
     this.notifyDatabaseReset(dbName);
     this.notifyChange(false);
@@ -656,51 +723,13 @@ export class SQLiteEngine {
       }
     }
 
+    PluginEngine.clearCache();
+    this.cachedByteSize = 0;
     this.db = new this.sqlJs.Database();
     this.activeDbName = dbName;
 
-    // 1. Create System Tables Only
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS t_gaw_settings (
-        key TEXT PRIMARY KEY,
-        value TEXT,
-        updated_at TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS t_gaw_plugins (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        version TEXT,
-        enabled INTEGER,
-        icon TEXT,
-        menu_category TEXT,
-        route TEXT,
-        description TEXT,
-        code TEXT,
-        created_at TEXT,
-        updated_at TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS t_gaw_sql_queries (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        description TEXT,
-        query TEXT,
-        params TEXT,
-        layout TEXT,
-        created_at TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS t_gaw_reports (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        description TEXT,
-        query_id TEXT,
-        custom_sql TEXT,
-        config TEXT,
-        created_at TEXT
-      );
-    `);
+    // 1. Create standardized system tables
+    this.createStandardSystemTables();
 
     // 2. Insert Settings
     const now = new Date().toISOString();
@@ -717,16 +746,16 @@ export class SQLiteEngine {
     ];
 
     for (const [k, v, u] of settings) {
-      this.db.run('INSERT INTO t_gaw_settings (key, value, updated_at) VALUES (?, ?, ?)', [k, v, u]);
+      this.db.run('INSERT INTO t_gaw_ext_settings (key, value, updated_at) VALUES (?, ?, ?)', [k, v, u]);
     }
 
-    // 3. Seed only the 5 minimal plugins
+    // 3. Seed minimal starter plugin
     this.seedMinimalPlugins();
 
-    // 4. Seed 1 example query on t_plugins
+    // 4. Seed 1 example query on t_gaw_ext_plugins
     this.seedMinimalQueries();
 
-    // 5. Seed 1 sample report on t_plugins
+    // 5. Seed 1 sample report on t_gaw_ext_plugins
     this.seedMinimalReports(companyName);
 
     this.notifyDatabaseReset(dbName);
@@ -743,51 +772,13 @@ export class SQLiteEngine {
       }
     }
 
+    PluginEngine.clearCache();
+    this.cachedByteSize = 0;
     this.db = new this.sqlJs.Database();
     this.activeDbName = 'northwind_commerce.db';
 
-    // 1. Create System Tables
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS t_gaw_settings (
-        key TEXT PRIMARY KEY,
-        value TEXT,
-        updated_at TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS t_gaw_plugins (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        version TEXT,
-        enabled INTEGER,
-        icon TEXT,
-        menu_category TEXT,
-        route TEXT,
-        description TEXT,
-        code TEXT,
-        created_at TEXT,
-        updated_at TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS t_gaw_sql_queries (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        description TEXT,
-        query TEXT,
-        params TEXT,
-        layout TEXT,
-        created_at TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS t_gaw_reports (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        description TEXT,
-        query_id TEXT,
-        custom_sql TEXT,
-        config TEXT,
-        created_at TEXT
-      );
-    `);
+    // 1. Create standardized system tables
+    this.createStandardSystemTables();
 
     // 2. Insert Settings
     const now = new Date().toISOString();
@@ -804,7 +795,7 @@ export class SQLiteEngine {
     ];
 
     for (const [k, v, u] of settings) {
-      this.db.run('INSERT INTO t_gaw_settings (key, value, updated_at) VALUES (?, ?, ?)', [k, v, u]);
+      this.db.run('INSERT INTO t_gaw_ext_settings (key, value, updated_at) VALUES (?, ?, ?)', [k, v, u]);
     }
 
     // 3. Create Sample Business Schema & Populate Data
@@ -847,7 +838,7 @@ export class SQLiteEngine {
 
     for (const p of plugins) {
       this.db.run(
-        'INSERT INTO t_gaw_plugins (id, name, version, enabled, icon, menu_category, route, description, code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        "INSERT INTO t_gaw_ext_plugins (id, name, version, enabled, icon, menu_category, route, description, code, target_area, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'middle', ?, ?)",
         [p.id, p.name, p.version, p.enabled, p.icon, p.menu_category, p.route, p.description, p.code, now, now]
       );
     }
@@ -857,12 +848,12 @@ export class SQLiteEngine {
     if (!this.db) return;
     const now = new Date().toISOString();
     this.db.run(
-      'INSERT INTO t_gaw_sql_queries (id, name, description, query, params, layout, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO t_gaw_ext_sql_queries (id, name, description, query, params, layout, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
         'q_plugins_overview',
         'Plugins Registry Summary',
-        'Example query extracting registered dynamic TSX plugins, system extensions, version numbers, and descriptions from the t_gaw_plugins table.',
-        'SELECT id, name, version, enabled, menu_category, description, updated_at FROM t_gaw_plugins ORDER BY name ASC;',
+        'Example query extracting registered dynamic TSX plugins, system extensions, version numbers, and descriptions from the t_gaw_ext_plugins table.',
+        'SELECT id, name, version, enabled, menu_category, description, updated_at FROM t_gaw_ext_plugins ORDER BY name ASC;',
         '[]',
         '{"density":"compact"}',
         now,
@@ -889,11 +880,11 @@ export class SQLiteEngine {
     };
 
     this.db.run(
-      'INSERT INTO t_gaw_reports (id, name, description, query_id, custom_sql, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO t_gaw_ext_reports (id, name, description, query_id, custom_sql, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
         'report_plugins_catalog',
         'Plugins Registry Report',
-        'Sample report displaying the details and registry information of the t_gaw_plugins table.',
+        'Sample report displaying the details and registry information of the t_gaw_ext_plugins table.',
         'q_plugins_overview',
         '',
         JSON.stringify(config),
@@ -1111,14 +1102,14 @@ export class SQLiteEngine {
         id: 'q_plugins_overview',
         name: 'Plugins Registry Summary',
         description: 'Summary of all registered dynamic TSX plugins, system extensions, version numbers, and active status.',
-        query: `SELECT id, name, version, enabled, menu_category, description, updated_at FROM t_gaw_plugins ORDER BY name ASC;`,
+        query: `SELECT id, name, version, enabled, menu_category, description, updated_at FROM t_gaw_ext_plugins ORDER BY name ASC;`,
       },
     ];
 
     const now = new Date().toISOString();
     for (const q of queries) {
       this.db.run(
-        'INSERT INTO t_gaw_sql_queries (id, name, description, query, params, layout, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO t_gaw_ext_sql_queries (id, name, description, query, params, layout, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [q.id, q.name, q.description, q.query, '{}', '{}', now]
       );
     }
@@ -1141,7 +1132,7 @@ export class SQLiteEngine {
         { id: 'kpi-3', title: 'Corporate Clients', queryIndex: 0, valueColumn: 'total_customers', format: 'number' },
       ],
       charts: [
-        { id: 'ch-1', title: 'Revenue Distribution by Order Status', chartType: 'bar', queryIndex: 1, labelColumn: 'status', valueColumn: 'status_revenue', color: '#6366f1' },
+        { id: 'ch-1', title: 'Revenue Distribution by Order Status', chartType: 'bar', queryIndex: 1, labelColumn: 'status', valueColumn: 'status_revenue', color: '#2563eb' },
       ],
       tables: [
         { id: 'tb-1', title: 'Order Status Breakdown', queryIndex: 1, showTotalRow: true },
@@ -1150,7 +1141,7 @@ export class SQLiteEngine {
     };
 
     this.db.run(
-      'INSERT INTO t_gaw_reports (id, name, description, query_id, custom_sql, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO t_gaw_ext_reports (id, name, description, query_id, custom_sql, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
         'report_exec_overview',
         'Executive Sales & Operations Report',
@@ -1173,7 +1164,7 @@ export class SQLiteEngine {
         { id: 'kpi-inv-1', title: 'Critical Line Items', queryIndex: 0, valueColumn: 'id', format: 'number', subtitle: 'SKUs at or below reorder mark' },
       ],
       charts: [
-        { id: 'ch-inv-1', title: 'Units in Stock by Critical SKU', chartType: 'bar', queryIndex: 0, labelColumn: 'name', valueColumn: 'units_in_stock', color: '#f59e0b' },
+        { id: 'ch-inv-1', title: 'Units in Stock by Critical SKU', chartType: 'bar', queryIndex: 0, labelColumn: 'name', valueColumn: 'units_in_stock', color: '#16a34a' },
       ],
       tables: [
         { id: 'tb-inv-1', title: 'Low Stock Item Master List', queryIndex: 0, showTotalRow: false },
@@ -1181,7 +1172,7 @@ export class SQLiteEngine {
     };
 
     this.db.run(
-      'INSERT INTO t_gaw_reports (id, name, description, query_id, custom_sql, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO t_gaw_ext_reports (id, name, description, query_id, custom_sql, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
         'report_inventory_reorder',
         'Inventory Valuation & Reorder Notice',
@@ -1209,7 +1200,7 @@ export class SQLiteEngine {
     };
 
     this.db.run(
-      'INSERT INTO t_gaw_reports (id, name, description, query_id, custom_sql, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO t_gaw_ext_reports (id, name, description, query_id, custom_sql, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
         'report_plugins_catalog',
         'Plugins Registry Report',
@@ -1275,7 +1266,7 @@ export class SQLiteEngine {
 
     for (const p of plugins) {
       this.db.run(
-        'INSERT INTO t_gaw_plugins (id, name, version, enabled, icon, menu_category, route, description, code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        "INSERT INTO t_gaw_ext_plugins (id, name, version, enabled, icon, menu_category, route, description, code, target_area, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'middle', ?, ?)",
         [p.id, p.name, p.version, p.enabled, p.icon, p.menu_category, p.route, p.description, p.code, now, now]
       );
     }
@@ -1319,13 +1310,13 @@ export class SQLiteEngine {
   }
 
   /**
-   * Split SQL statements by semicolon (ignoring semicolons inside strings or comments)
-   * and execute each statement, collecting statistics.
+   * Split SQL statements by semicolon (ignoring semicolons inside strings, quoted identifiers,
+   * comments, and CREATE TRIGGER ... BEGIN ... END blocks) and execute each statement,
+   * collecting result rows and mutation flags (including WITH/RETURNING statements).
    */
   public exec(sql: string): QueryResult[] {
     if (!this.db) throw new Error('Database not initialized');
 
-    // Split on semicolons that are not inside quotes
     const statements = this.splitSqlStatements(sql);
     const results: QueryResult[] = [];
 
@@ -1337,17 +1328,33 @@ export class SQLiteEngine {
 
       const startTime = performance.now();
       try {
-        // Test if this is a SELECT or PRAGMA that returns rows (strip SQL comments first)
+        // Strip SQL comments before classifying the statement
         const cleanForCheck = trimmed.replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').trim();
-        const isQuery = /^\s*(SELECT|PRAGMA|EXPLAIN|WITH)\b/i.test(cleanForCheck);
+        if (!cleanForCheck) continue;
 
-        if (isQuery) {
+        // Detect statements that return rows: SELECT, PRAGMA, EXPLAIN, WITH, or DML with RETURNING
+        const returnsRows =
+          /^\s*(SELECT|PRAGMA|EXPLAIN|WITH)\b/i.test(cleanForCheck) ||
+          /\bRETURNING\b/i.test(cleanForCheck);
+
+        // Detect whether a WITH / RETURNING / PRAGMA statement can also mutate database state
+        const mayMutate =
+          /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|VACUUM|REINDEX)\b/i.test(cleanForCheck) ||
+          (/^\s*WITH\b/i.test(cleanForCheck) && /\b(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(cleanForCheck)) ||
+          (/^\s*PRAGMA\b/i.test(cleanForCheck) && /=/.test(cleanForCheck));
+
+        if (returnsRows) {
           const { columns, values } = this.query(trimmed);
           const execTimeMs = Math.round((performance.now() - startTime) * 100) / 100;
+          const rowsAffected = mayMutate ? this.db.getRowsModified() : 0;
+          if (mayMutate || rowsAffected > 0) {
+            hasMutations = true;
+          }
           results.push({
             columns,
             values,
             execTimeMs,
+            rowsAffected: mayMutate ? rowsAffected : undefined,
             sqlQuery: trimmed,
           });
         } else {
@@ -1382,13 +1389,36 @@ export class SQLiteEngine {
     return results;
   }
 
+  /**
+   * Splits a multi-statement SQL script on top-level semicolons while respecting:
+   * - Single-quoted string literals with '' escapes
+   * - Double-quoted, backtick-quoted, and [bracketed] identifiers
+   * - Line comments (-- ...) and block comments (/* ... *\/)
+   * - CREATE TRIGGER ... BEGIN ...; END; blocks (including nested CASE ... END expressions)
+   */
   private splitSqlStatements(sql: string): string[] {
     const statements: string[] = [];
     let current = '';
     let inSingleQuote = false;
     let inDoubleQuote = false;
+    let inBacktick = false;
+    let inBracket = false;
     let inLineComment = false;
     let inBlockComment = false;
+    let triggerBlockDepth = 0;
+
+    const isWordBoundary = (ch: string | undefined): boolean => !ch || !/[A-Za-z0-9_]/.test(ch);
+    const readKeywordAt = (pos: number): string | null => {
+      if (!isWordBoundary(sql[pos - 1])) return null;
+      let end = pos;
+      while (end < sql.length && /[A-Za-z0-9_]/.test(sql[end])) end++;
+      if (end === pos) return null;
+      return sql.slice(pos, end).toUpperCase();
+    };
+    const isCurrentCreateTrigger = (): boolean => {
+      const stripped = current.replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').trim();
+      return /^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b/i.test(stripped);
+    };
 
     for (let i = 0; i < sql.length; i++) {
       const char = sql[i];
@@ -1411,33 +1441,96 @@ export class SQLiteEngine {
         continue;
       }
 
-      if (char === '-' && nextChar === '-' && !inSingleQuote && !inDoubleQuote) {
+      if (inSingleQuote) {
+        if (char === "'" && nextChar === "'") {
+          current += "''";
+          i++;
+          continue;
+        }
+        if (char === "'") inSingleQuote = false;
+        current += char;
+        continue;
+      }
+
+      if (inDoubleQuote) {
+        if (char === '"' && nextChar === '"') {
+          current += '""';
+          i++;
+          continue;
+        }
+        if (char === '"') inDoubleQuote = false;
+        current += char;
+        continue;
+      }
+
+      if (inBacktick) {
+        if (char === '`' && nextChar === '`') {
+          current += '``';
+          i++;
+          continue;
+        }
+        if (char === '`') inBacktick = false;
+        current += char;
+        continue;
+      }
+
+      if (inBracket) {
+        if (char === ']') inBracket = false;
+        current += char;
+        continue;
+      }
+
+      if (char === '-' && nextChar === '-') {
         inLineComment = true;
         current += '--';
         i++;
         continue;
       }
 
-      if (char === '/' && nextChar === '*' && !inSingleQuote && !inDoubleQuote) {
+      if (char === '/' && nextChar === '*') {
         inBlockComment = true;
         current += '/*';
         i++;
         continue;
       }
 
-      if (char === "'" && !inDoubleQuote) {
-        inSingleQuote = !inSingleQuote;
+      if (char === "'") {
+        inSingleQuote = true;
         current += char;
         continue;
       }
 
-      if (char === '"' && !inSingleQuote) {
-        inDoubleQuote = !inDoubleQuote;
+      if (char === '"') {
+        inDoubleQuote = true;
         current += char;
         continue;
       }
 
-      if (char === ';' && !inSingleQuote && !inDoubleQuote) {
+      if (char === '`') {
+        inBacktick = true;
+        current += char;
+        continue;
+      }
+
+      if (char === '[') {
+        inBracket = true;
+        current += char;
+        continue;
+      }
+
+      // Track CREATE TRIGGER ... BEGIN ... END blocks (and nested CASE ... END inside triggers)
+      if (/[A-Za-z]/.test(char)) {
+        const kw = readKeywordAt(i);
+        if (kw === 'BEGIN' && isCurrentCreateTrigger()) {
+          triggerBlockDepth++;
+        } else if (kw === 'CASE' && triggerBlockDepth > 0) {
+          triggerBlockDepth++;
+        } else if (kw === 'END' && triggerBlockDepth > 0) {
+          triggerBlockDepth--;
+        }
+      }
+
+      if (char === ';' && triggerBlockDepth === 0) {
         if (current.trim()) {
           statements.push(current.trim());
         }
@@ -1536,6 +1629,26 @@ export class SQLiteEngine {
     options?: { preserveExternalBinding?: boolean }
   ): void {
     if (!this.sqlJs) throw new Error('SQL.js not initialized');
+
+    // Validate the incoming SQLite binary BEFORE closing the active database so a corrupt
+    // or non-SQLite file never leaves the user with a closed/dead active database.
+    let nextDb: Database | null = null;
+    try {
+      nextDb = new this.sqlJs.Database(data);
+      nextDb.exec('SELECT count(*) FROM sqlite_master;');
+    } catch (err) {
+      if (nextDb) {
+        try {
+          nextDb.close();
+        } catch {
+          // ignore
+        }
+      }
+      throw new Error(
+        `Unable to open SQLite database${dbName ? ` "${dbName}"` : ''}: the file is not a valid SQLite database or is corrupted.`
+      );
+    }
+
     if (this.db) {
       try {
         this.db.close();
@@ -1543,8 +1656,10 @@ export class SQLiteEngine {
         // ignore
       }
     }
+
+    PluginEngine.clearCache();
     this.cachedByteSize = data.byteLength;
-    this.db = new this.sqlJs.Database(data);
+    this.db = nextDb;
     if (dbName) {
       this.activeDbName = dbName;
     }
@@ -1557,7 +1672,7 @@ export class SQLiteEngine {
     this.notifyChange(false);
   }
 
-  private getSysTableName(baseName: 'plugins' | 'reports' | 'settings' | 'sql_queries'): string {
+  public getSysTableName(baseName: 'plugins' | 'reports' | 'settings' | 'sql_queries'): string {
     const extName = `t_gaw_ext_${baseName}`;
     const mainName = `t_gaw_${baseName}`;
     if (this.tableExists(extName)) return extName;
@@ -1567,8 +1682,23 @@ export class SQLiteEngine {
   private tableExists(tableName: string): boolean {
     if (!this.db) return false;
     try {
-      const res = this.db.exec(`SELECT name FROM sqlite_master WHERE type='table' AND name='${tableName}';`);
-      return res.length > 0 && res[0].values.length > 0;
+      const res = this.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?;", [tableName]);
+      return res.values.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Checks whether a given table contains a specific column using PRAGMA table_info.
+   * Used during legacy table migrations so missing optional columns (like target_area)
+   * default safely instead of failing the migration.
+   */
+  private tableHasColumn(tableName: string, columnName: string): boolean {
+    if (!this.db) return false;
+    try {
+      const res = this.query(`PRAGMA table_info(${SQLiteEngine.quoteIdent(tableName)});`);
+      return res.values.some((row) => String(row[1]).toLowerCase() === columnName.toLowerCase());
     } catch {
       return false;
     }
@@ -1587,9 +1717,13 @@ export class SQLiteEngine {
         CREATE TABLE IF NOT EXISTS t_gaw_ext_reports (id TEXT PRIMARY KEY, name TEXT, description TEXT, query_id TEXT, custom_sql TEXT, config TEXT, created_at TEXT);
       `);
 
-      try {
-        this.db.run("ALTER TABLE t_gaw_ext_plugins ADD COLUMN target_area TEXT DEFAULT 'middle';");
-      } catch (e) {}
+      if (!this.tableHasColumn('t_gaw_ext_plugins', 'target_area')) {
+        try {
+          this.db.run("ALTER TABLE t_gaw_ext_plugins ADD COLUMN target_area TEXT DEFAULT 'middle';");
+        } catch (e) {
+          console.warn('Could not add target_area column to t_gaw_ext_plugins:', e);
+        }
+      }
 
       // 2. Migration: Copy any legacy t_gaw_* or t_* rows to t_gaw_ext_* tables and remove non-ext tables
       try {
@@ -1601,18 +1735,33 @@ export class SQLiteEngine {
           this.db.run('INSERT OR IGNORE INTO t_gaw_ext_settings SELECT * FROM t_settings;');
           this.db.run('DROP TABLE IF EXISTS t_settings;');
         }
-      } catch (e) {}
+      } catch (e) {
+        console.warn('Legacy settings table migration warning:', e);
+      }
 
       try {
         if (this.tableExists('t_gaw_plugins')) {
-          this.db.run("INSERT OR IGNORE INTO t_gaw_ext_plugins (id, name, version, enabled, icon, menu_category, route, description, code, target_area, created_at, updated_at) SELECT id, name, version, enabled, icon, menu_category, route, description, code, COALESCE(target_area, 'middle'), created_at, updated_at FROM t_gaw_plugins;");
+          // Older databases (including pre-v1.55 Northwind/Minimal templates) lack target_area on t_gaw_plugins
+          const targetAreaExpr = this.tableHasColumn('t_gaw_plugins', 'target_area')
+            ? "COALESCE(target_area, 'middle')"
+            : "'middle'";
+          this.db.run(
+            `INSERT OR IGNORE INTO t_gaw_ext_plugins (id, name, version, enabled, icon, menu_category, route, description, code, target_area, created_at, updated_at) SELECT id, name, version, enabled, icon, menu_category, route, description, code, ${targetAreaExpr}, created_at, updated_at FROM t_gaw_plugins;`
+          );
           this.db.run('DROP TABLE IF EXISTS t_gaw_plugins;');
         }
         if (this.tableExists('t_plugins')) {
-          this.db.run("INSERT OR IGNORE INTO t_gaw_ext_plugins (id, name, version, enabled, icon, menu_category, route, description, code, target_area, created_at, updated_at) SELECT id, name, version, enabled, icon, menu_category, route, description, code, 'middle', created_at, updated_at FROM t_plugins;");
+          const targetAreaExpr = this.tableHasColumn('t_plugins', 'target_area')
+            ? "COALESCE(target_area, 'middle')"
+            : "'middle'";
+          this.db.run(
+            `INSERT OR IGNORE INTO t_gaw_ext_plugins (id, name, version, enabled, icon, menu_category, route, description, code, target_area, created_at, updated_at) SELECT id, name, version, enabled, icon, menu_category, route, description, code, ${targetAreaExpr}, created_at, updated_at FROM t_plugins;`
+          );
           this.db.run('DROP TABLE IF EXISTS t_plugins;');
         }
-      } catch (e) {}
+      } catch (e) {
+        console.warn('Legacy plugins table migration warning:', e);
+      }
 
       try {
         if (this.tableExists('t_gaw_sql_queries')) {
@@ -1623,7 +1772,13 @@ export class SQLiteEngine {
           this.db.run('INSERT OR IGNORE INTO t_gaw_ext_sql_queries SELECT * FROM t_sql_queries;');
           this.db.run('DROP TABLE IF EXISTS t_sql_queries;');
         }
-      } catch (e) {}
+        // Keep bundled sample query working after migrating t_gaw_plugins -> t_gaw_ext_plugins
+        this.db.run(
+          "UPDATE t_gaw_ext_sql_queries SET query = REPLACE(query, 'FROM t_gaw_plugins', 'FROM t_gaw_ext_plugins') WHERE id = 'q_plugins_overview' AND query LIKE '%FROM t_gaw_plugins%';"
+        );
+      } catch (e) {
+        console.warn('Legacy queries table migration warning:', e);
+      }
 
       try {
         if (this.tableExists('t_gaw_reports')) {
@@ -1634,7 +1789,9 @@ export class SQLiteEngine {
           this.db.run('INSERT OR IGNORE INTO t_gaw_ext_reports SELECT * FROM t_reports;');
           this.db.run('DROP TABLE IF EXISTS t_reports;');
         }
-      } catch (e) {}
+      } catch (e) {
+        console.warn('Legacy reports table migration warning:', e);
+      }
 
       // Automatically purge any older/deprecated embedded system plugins from opened databases
       // so Gawkyy always serves the latest built-in system plugins fresh from memory
@@ -1734,7 +1891,6 @@ export class SQLiteEngine {
       new Date().toISOString(),
       pluginId,
     ]);
-    this.notifyChange(true);
   }
 
   public deletePlugin(pluginId: string): void {
@@ -1745,7 +1901,6 @@ export class SQLiteEngine {
     if (!this.db) return;
     const tbl = this.getSysTableName('plugins');
     this.run(`DELETE FROM ${tbl} WHERE id = ?;`, [pluginId]);
-    this.notifyChange(true);
   }
 
   public setPluginTargetArea(pluginId: string, area: string): void {
@@ -1761,15 +1916,16 @@ export class SQLiteEngine {
     }
     if (!this.db) return;
     const tbl = this.getSysTableName('plugins');
-    try {
-      this.db.run(`ALTER TABLE ${tbl} ADD COLUMN target_area TEXT DEFAULT 'middle';`);
-    } catch (e) {}
+    if (!this.tableHasColumn(tbl, 'target_area')) {
+      try {
+        this.db.run(`ALTER TABLE ${tbl} ADD COLUMN target_area TEXT DEFAULT 'middle';`);
+      } catch (e) {}
+    }
     this.run(`UPDATE ${tbl} SET target_area = ?, updated_at = ? WHERE id = ?;`, [
       validArea,
       new Date().toISOString(),
       pluginId,
     ]);
-    this.notifyChange(true);
   }
 
   public savePlugin(plugin: Partial<PluginRecord> & { id: string; name: string; code: string }): void {
@@ -1840,7 +1996,6 @@ export class SQLiteEngine {
         ]
       );
     }
-    this.notifyChange(true);
   }
 
   public getSavedQueries(): SavedQuery[] {
@@ -1876,7 +2031,8 @@ export class SQLiteEngine {
     try {
       const now = new Date().toISOString();
       const tbl = this.getSysTableName('settings');
-      this.db.run(`INSERT OR REPLACE INTO ${tbl} (key, value, updated_at) VALUES (?, ?, ?);`, [key, value, now]);
+      // Route through this.run() so dirty-state tracking and cachedByteSize invalidation stay in sync
+      this.run(`INSERT OR REPLACE INTO ${tbl} (key, value, updated_at) VALUES (?, ?, ?);`, [key, value, now]);
     } catch (e) {
       console.error('setSetting error:', e);
     }
@@ -2613,18 +2769,19 @@ export class SQLiteEngine {
     }
     header.push('-- ==============================================================================');
 
-    const dropStatement = `-- DROP ${isView ? 'VIEW' : 'TABLE'} IF EXISTS "${tableName}";`;
+    const qBackup = SQLiteEngine.quoteIdent(`${tableName}_backup`);
+    const dropStatement = `-- DROP ${isView ? 'VIEW' : 'TABLE'} IF EXISTS ${qTable};`;
     const createStatement = commentLines(createSql);
     const alterStatement = isView
       ? [
           `-- To modify or recreate this view:`,
-          `-- DROP VIEW IF EXISTS "${tableName}";`,
+          `-- DROP VIEW IF EXISTS ${qTable};`,
           `-- ${createSql}`,
         ].join('\n')
       : [
-          `-- ALTER TABLE "${tableName}" ADD COLUMN "new_column" TEXT;`,
+          `-- ALTER TABLE ${qTable} ADD COLUMN "new_column" TEXT;`,
           '--',
-          `-- ALTER TABLE "${tableName}" RENAME TO "${tableName}_backup";`,
+          `-- ALTER TABLE ${qTable} RENAME TO ${qBackup};`,
         ].join('\n');
 
     return `${header.join('\n')}\n\n${dropStatement}\n\n${createStatement}\n\n${alterStatement}\n`;
@@ -2725,10 +2882,11 @@ export class SQLiteEngine {
       }
     } catch (e) {}
 
-    const objectKind = isView ? 'VIEW' : 'TABLE';
+    const objectKindLabel = isView ? 'View' : 'Table';
+    const qTable = SQLiteEngine.quoteIdent(tableName);
     const header = [
       '-- ==============================================================================',
-      `-- ${objectKind} DELETION TEMPLATE: "${tableName}"`,
+      `-- ${objectKindLabel} Deletion Template: ${qTable}`,
       '-- ==============================================================================',
       `-- To permanently delete/drop this ${isView ? 'view' : 'table'} from the database:`,
       '-- 1. Highlight all text below (or press Ctrl+A to select all).',
@@ -2740,17 +2898,18 @@ export class SQLiteEngine {
     if (isSystem) {
       header.push(
         '--',
-        `-- ⚠️ WARNING: "${tableName}" is a protected system ${isView ? 'view' : 'table'}!`,
+        `-- Warning: ${qTable} is a protected system ${isView ? 'view' : 'table'}!`,
         `-- Dropping this ${isView ? 'view' : 'table'} could cause the program to stop working or behave erratically!`
       );
     }
     header.push('-- ==============================================================================');
 
-    const dropStatement = `-- DROP ${isView ? 'VIEW' : 'TABLE'} IF EXISTS "${tableName}";`;
+    const dropStatement = `-- DROP ${isView ? 'VIEW' : 'TABLE'} IF EXISTS ${qTable};`;
     return `${header.join('\n')}\n\n${dropStatement}\n`;
   }
 
   public deleteTable(tableName: string): void {
+    if (!this.db) throw new Error('Database not initialized');
     if (this.isSystemTable(tableName)) {
       throw new Error(`Cannot delete system table: ${tableName}`);
     }
@@ -2763,10 +2922,11 @@ export class SQLiteEngine {
     } catch (e) {}
 
     const qTable = SQLiteEngine.quoteIdent(tableName);
+    // Execute DDL directly and emit a single user-mutation notification (sqlite3_changes() is 0 for DROP DDL)
     if (isView) {
-      this.run(`DROP VIEW IF EXISTS ${qTable};`);
+      this.db.run(`DROP VIEW IF EXISTS ${qTable};`);
     } else {
-      this.run(`DROP TABLE IF EXISTS ${qTable};`);
+      this.db.run(`DROP TABLE IF EXISTS ${qTable};`);
     }
     this.notifyChange(true);
   }
@@ -2802,19 +2962,16 @@ export class SQLiteEngine {
         ]
       );
     }
-    this.notifyChange(true);
   }
 
   public deleteQuery(id: string): void {
     const tbl = this.getSysTableName('sql_queries');
     this.run(`DELETE FROM ${tbl} WHERE id = ?;`, [id]);
-    this.notifyChange(true);
   }
 
   public deleteReport(id: string): void {
     const tbl = this.getSysTableName('reports');
     this.run(`DELETE FROM ${tbl} WHERE id = ?;`, [id]);
-    this.notifyChange(true);
   }
 
   public saveReport(report: SavedReport): void {
@@ -2832,7 +2989,42 @@ export class SQLiteEngine {
         report.created_at || now,
       ]
     );
-    this.notifyChange(true);
+  }
+
+  /**
+   * Accurate type-aware equality helper for SQLite cell values (null, numbers, strings, Uint8Array blobs).
+   */
+  private static sqlValuesEqual(a: any, b: any): boolean {
+    if (a === b) return true;
+    if (a == null || b == null) return false;
+    if (a instanceof Uint8Array && b instanceof Uint8Array) {
+      if (a.byteLength !== b.byteLength) return false;
+      for (let i = 0; i < a.byteLength; i++) {
+        if (a[i] !== b[i]) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Builds a deterministic serialized key for a row so keyless/composite-key tables can be
+   * checked for exact equality without silently dropping concurrent differences.
+   */
+  private static serializeRowForComparison(row: any[]): string {
+    return JSON.stringify(
+      row.map((cell) => {
+        if (cell === null || cell === undefined) return { t: 'null' };
+        if (cell instanceof Uint8Array) {
+          let hex = '';
+          for (let i = 0; i < cell.byteLength; i++) {
+            hex += cell[i].toString(16).padStart(2, '0');
+          }
+          return { t: 'blob', v: hex };
+        }
+        return { t: typeof cell, v: cell };
+      })
+    );
   }
 
   public attemptReconcile(externalBinary: Uint8Array): { success: boolean; message?: string } {
@@ -2902,7 +3094,7 @@ export class SQLiteEngine {
           }
         }
 
-        // B. Reconcile shared tables (such as t_settings, t_plugins, t_queries, t_reports, or user tables)
+        // B. Reconcile shared tables (system config tables and user tables)
         for (const [tblName] of extTableMap.entries()) {
           if (intTableMap.has(tblName)) {
             const qTbl = SQLiteEngine.quoteIdent(tblName);
@@ -2916,22 +3108,22 @@ export class SQLiteEngine {
               if (extRows.length > 0 && extRows[0].values) {
                 const colNames = extRows[0].columns;
                 const pkIdx = colNames.indexOf(pkCol);
+                const selectCols = colNames.map((c) => SQLiteEngine.quoteIdent(c)).join(', ');
 
                 for (const extRow of extRows[0].values) {
                   const pkVal = extRow[pkIdx];
-                  const existing = this.db.exec(`SELECT * FROM ${qTbl} WHERE ${qPkCol} = ?;`, [pkVal]);
+                  const existing = this.db.exec(`SELECT ${selectCols} FROM ${qTbl} WHERE ${qPkCol} = ?;`, [pkVal]);
                   if (existing.length === 0 || existing[0].values.length === 0) {
-                    const cols = colNames.map((c) => SQLiteEngine.quoteIdent(c)).join(', ');
                     const placeholders = colNames.map(() => '?').join(', ');
-                    const stmt = this.db.prepare(`INSERT INTO ${qTbl} (${cols}) VALUES (${placeholders});`);
+                    const stmt = this.db.prepare(`INSERT INTO ${qTbl} (${selectCols}) VALUES (${placeholders});`);
                     stmt.run(extRow);
                     stmt.free();
                   } else {
                     const intRow = existing[0].values[0];
-                    const differs = colNames.some((_, i) => String(intRow[i]) !== String(extRow[i]));
+                    const differs = colNames.some((_, i) => !SQLiteEngine.sqlValuesEqual(intRow[i], extRow[i]));
                     if (differs) {
                       const updatedIdx = colNames.indexOf('updated_at');
-                      if (updatedIdx !== -1) {
+                      if (updatedIdx !== -1 && extRow[updatedIdx] != null && intRow[updatedIdx] != null) {
                         const extUp = String(extRow[updatedIdx]);
                         const intUp = String(intRow[updatedIdx]);
                         if (extUp > intUp) {
@@ -2947,12 +3139,35 @@ export class SQLiteEngine {
                   }
                 }
               }
+            } else {
+              // For tables with composite primary keys or no primary key, verify whether the rows are
+              // identical; if they differ, abort automatic merge so the user gets the Conflict Dialog.
+              const colNames = (pkInfo[0]?.values || []).map((r) => r[1] as string).sort();
+              const selectCols = colNames.map((c) => SQLiteEngine.quoteIdent(c)).join(', ');
+              const extRes = extDb.exec(`SELECT ${selectCols} FROM ${qTbl};`);
+              const intRes = this.db.exec(`SELECT ${selectCols} FROM ${qTbl};`);
+              const extSerialized = (extRes[0]?.values || [])
+                .map((r) => SQLiteEngine.serializeRowForComparison(r))
+                .sort();
+              const intSerialized = (intRes[0]?.values || [])
+                .map((r) => SQLiteEngine.serializeRowForComparison(r))
+                .sort();
+              const sameRows =
+                extSerialized.length === intSerialized.length &&
+                extSerialized.every((rowStr, idx) => rowStr === intSerialized[idx]);
+
+              if (!sameRows) {
+                throw new Error(
+                  `Table "${tblName}" does not have a single primary key and has differing rows that require manual conflict resolution.`
+                );
+              }
             }
           }
         }
 
         this.db.run('COMMIT;');
         extDb.close();
+        this.cachedByteSize = 0;
         this.notifyChange(false);
         return { success: true };
       } catch (err: any) {

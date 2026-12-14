@@ -96,14 +96,15 @@ export const PluginHost: React.FC<PluginHostProps> = ({
     if (!res.success && DEFAULT_PLUGIN_REGISTRY[pluginId]) {
       const fallback = PluginEngine.compile(DEFAULT_PLUGIN_REGISTRY[pluginId], pluginId);
       if (fallback.success) {
-        // Automatically repair the SQLite table so the corrupted version is replaced
+        // Automatically repair the SQLite plugins table (t_gaw_ext_plugins or legacy t_gaw_plugins)
         try {
-          SQLiteEngine.getInstance().run('UPDATE t_gaw_plugins SET code = ?, updated_at = ? WHERE id = ?;', [
+          const engine = SQLiteEngine.getInstance();
+          const tbl = engine.getSysTableName('plugins');
+          engine.run(`UPDATE ${tbl} SET code = ?, updated_at = ? WHERE id = ?;`, [
             DEFAULT_PLUGIN_REGISTRY[pluginId],
             new Date().toISOString(),
             pluginId,
           ]);
-          SQLiteEngine.getInstance().notifyChange(true);
         } catch (e) {
           // ignore
         }
@@ -118,7 +119,9 @@ export const PluginHost: React.FC<PluginHostProps> = ({
     if (factory) {
       setRestoredCode(factory);
       try {
-        SQLiteEngine.getInstance().run('UPDATE t_gaw_plugins SET code = ?, updated_at = ? WHERE id = ?;', [
+        const engine = SQLiteEngine.getInstance();
+        const tbl = engine.getSysTableName('plugins');
+        engine.run(`UPDATE ${tbl} SET code = ?, updated_at = ? WHERE id = ?;`, [
           factory,
           new Date().toISOString(),
           pluginId,

@@ -1,3 +1,8 @@
+/**
+ * Official Documentation:
+ * - Performance.now() High-Resolution Time (MDN): https://developer.mozilla.org/en-US/docs/Web/API/Performance/now
+ * - Console Styling API (MDN): https://developer.mozilla.org/en-US/docs/Web/API/console#styling_console_output
+ */
 import { safeStorage } from './storage';
 
 export interface DebugLogEntry {
@@ -14,6 +19,7 @@ export interface DebugLogEntry {
 
 type DebugListener = (logs: DebugLogEntry[], enabled: boolean) => void;
 
+const MAX_DEBUG_LOG_ENTRIES = 500;
 const LISTENERS = new Set<DebugListener>();
 let IN_MEMORY_LOGS: DebugLogEntry[] = [];
 
@@ -114,14 +120,18 @@ export function logDebugStage(
     IN_MEMORY_LOGS[existingIdx] = entry;
   } else {
     IN_MEMORY_LOGS.push(entry);
+    // Keep memory bounded across long sessions by retaining the most recent MAX_DEBUG_LOG_ENTRIES logs
+    if (IN_MEMORY_LOGS.length > MAX_DEBUG_LOG_ENTRIES) {
+      IN_MEMORY_LOGS.splice(0, IN_MEMORY_LOGS.length - MAX_DEBUG_LOG_ENTRIES);
+    }
   }
 
   // Also print clean formatted log in developer console
   console.log(
     `%c[GAW DEBUG] %c${stage}%c: ${durationSecFormatted} (${Math.round(durationMs)}ms)%c ${details ? '| ' + details : ''}`,
-    'color: #3b82f6; font-weight: bold;',
+    'color: #2563eb; font-weight: bold;',
     'color: #10b981; font-weight: bold;',
-    'color: #f59e0b; font-weight: bold;',
+    'color: #3b82f6; font-weight: bold;',
     'color: #94a3b8;'
   );
 

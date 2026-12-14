@@ -1588,9 +1588,14 @@ export default function App() {
       storage: {
         getMetadata: () => storageEngine.getMetadata(),
         save: async () => {
-          const ok = await storageEngine.save();
-          if (ok) refreshDatabaseState();
-          return ok;
+          try {
+            const ok = await storageEngine.save();
+            if (ok) refreshDatabaseState();
+            return ok;
+          } catch (err: any) {
+            toastApi.error(err?.message || 'Failed to save database to local file.');
+            return false;
+          }
         },
         saveAs: async (suggestedName) => {
           const ok = await storageEngine.saveAs(suggestedName);
@@ -1871,6 +1876,13 @@ export default function App() {
           navigateTo('file', 'plugin:plugin_file_manager');
           toastApi.info('Active database closed.');
         },
+        getSetting: (key: string, defaultValue: string = '') =>
+          SQLiteEngine.getInstance().getSetting(key, defaultValue),
+        setSetting: (key: string, value: string) => {
+          SQLiteEngine.getInstance().setSetting(key, value);
+          refreshDatabaseState();
+          eventBusApi.emit('db_changed');
+        },
       },
       shortcuts: {
         getSystemShortcuts: () => SYSTEM_SHORTCUTS,
@@ -1895,8 +1907,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.54', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.54', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.55', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.55', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -1941,7 +1953,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.54', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.55', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -2019,7 +2031,7 @@ export default function App() {
 
           const packageJson = {
             name: 'gawkyy-studio-app',
-            version: '1.5.4',
+            version: '1.5.5',
             private: true,
             type: 'module',
             description:

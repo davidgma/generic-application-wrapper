@@ -70,15 +70,16 @@ export function formatProviderLabel(provider?: H2Provider | string | null): stri
 
 /**
  * Converts a Uint8Array (e.g. exported SQLite database bytes) to a Base64 string in safe chunks
- * to avoid call-stack overflow on multi-megabyte files.
+ * without allocating intermediate Array copies per chunk, avoiding both call-stack overflow and GC churn.
  */
 export function uint8ToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunk)));
+  const chunkSize = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    parts.push(String.fromCharCode.apply(null, slice as unknown as number[]));
   }
-  return btoa(binary);
+  return btoa(parts.join(''));
 }
 
 /**
@@ -160,7 +161,13 @@ export class H2BridgeClient {
   private reconnectPromise: Promise<H2ConnectResponse> | null = null;
   private pending = new Map<
     string,
-    { resolve: (d: any) => void; reject: (e: H2BridgeError) => void; startedAt: number; reqType: string }
+    {
+      resolve: (d: any) => void;
+      reject: (e: H2BridgeError) => void;
+      startedAt: number;
+      reqType: string;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
   private fileListeners = new Set<(event: H2FileChangedEvent) => void>();
   private folderListeners = new Set<(event: H2FolderChangedEvent) => void>();
@@ -175,7 +182,8 @@ export class H2BridgeClient {
     this.clientName = clientName;
     this.storageKey = storageKey;
     this.onMsg = (event: MessageEvent) => {
-      if (typeof window === 'undefined' || event.source !== window) return;
+      // Verify both source and origin so only same-window extension content-script messages are accepted
+      if (typeof window === 'undefined' || event.source !== window || event.origin !== window.location.origin) return;
       const d = event.data;
       if (!d || d.protocol !== H2_PROTOCOL || !d.__h2FromExtension) return;
 
@@ -428,6 +436,7 @@ export class H2BridgeClient {
       this.pending.set(requestId, {
         startedAt,
         reqType: type,
+        timer,
         resolve: (d) => {
           clearTimeout(timer);
           resolve(d as T);
@@ -756,6 +765,14 @@ export class H2BridgeClient {
   }
 
   public destroy(): void {
+    // Reject any in-flight RPC promises and clear their timeout handles to avoid dangling timers
+    for (const [, entry] of this.pending.entries()) {
+      clearTimeout(entry.timer);
+      const err: H2BridgeError = new Error(`${entry.reqType} cancelled because Clockie H2 bridge client was destroyed.`);
+      err.reasonCode = 'BRIDGE_DESTROYED';
+      entry.reject(err);
+    }
+    this.pending.clear();
     this.fileListeners.clear();
     this.folderListeners.clear();
     if (typeof window !== 'undefined') {
@@ -1363,7 +1380,7 @@ export class H2BridgeEngine {
         }
         if (err?.reasonCode === 'PAYLOAD_TOO_LARGE') {
           storage.setSyncStatus('error');
-          const msg = `Database exceeds Clockie H2's 32 MB bridge payload limit. Use Export .db to save locally.`;
+          const msg = `Database exceeds Clockie H2's 32 MB bridge payload limit. Use Save Database to save locally.`;
           this.emitNotify('error', msg);
           return false;
         }
@@ -1763,8 +1780,12 @@ export class H2BridgeEngine {
           }
           this.emitNotify('info', `Database updated from ${formatProviderLabel(current.provider)}.`);
         } else {
-          // Both local and remote changed -> try row/table reconciliation first
-          const reconcile = sqlite.attemptReconcile(remoteRes.bytes);
+          // Both local and remote changed -> only attempt automatic row/table reconciliation when
+          // the session is readwrite; otherwise never mutate the local DB before showing the Conflict Dialog.
+          const reconcile =
+            this.state.accessMode === 'readwrite'
+              ? sqlite.attemptReconcile(remoteRes.bytes)
+              : { success: false, message: 'Session is read-only.' };
           if (reconcile.success && this.state.accessMode === 'readwrite') {
             const mergedBytes = sqlite.exportBinary();
             const saved = await this.client.saveBinaryFile({

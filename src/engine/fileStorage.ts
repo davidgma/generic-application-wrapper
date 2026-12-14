@@ -8,33 +8,10 @@ import { SQLiteEngine } from './sqliteEngine';
 import { ConflictDetails, H2Provider, H2WatchQuality, StorageMetadata, StorageTarget, SyncStatus } from '../types/storage';
 import { RecentFilesManager } from './recentFiles';
 
-// IndexedDB helper for remembering a local FileSystemFileHandle across reloads (when permission remains granted)
+// IndexedDB helper for clearing or storing a local FileSystemFileHandle without leaking open DB handles.
 const IDB_NAME = 'gaw_pwa_storage_db';
 const IDB_STORE = 'handles';
 const IDB_KEY = 'active_file_handle';
-
-async function getStoredHandle(): Promise<FileSystemFileHandle | null> {
-  if (typeof window === 'undefined' || !window.indexedDB) return null;
-  return new Promise((resolve) => {
-    try {
-      const req = window.indexedDB.open(IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        req.result.createObjectStore(IDB_STORE);
-      };
-      req.onsuccess = () => {
-        const db = req.result;
-        const tx = db.transaction(IDB_STORE, 'readonly');
-        const store = tx.objectStore(IDB_STORE);
-        const getReq = store.get(IDB_KEY);
-        getReq.onsuccess = () => resolve(getReq.result || null);
-        getReq.onerror = () => resolve(null);
-      };
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
 
 async function setStoredHandle(handle: FileSystemFileHandle | null): Promise<void> {
   if (typeof window === 'undefined' || !window.indexedDB) return;
@@ -42,21 +19,37 @@ async function setStoredHandle(handle: FileSystemFileHandle | null): Promise<voi
     try {
       const req = window.indexedDB.open(IDB_NAME, 1);
       req.onupgradeneeded = () => {
-        req.result.createObjectStore(IDB_STORE);
+        if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+          req.result.createObjectStore(IDB_STORE);
+        }
       };
       req.onsuccess = () => {
         const db = req.result;
-        const tx = db.transaction(IDB_STORE, 'readwrite');
-        const store = tx.objectStore(IDB_STORE);
-        if (handle) {
-          store.put(handle, IDB_KEY);
-        } else {
-          store.delete(IDB_KEY);
+        const finish = () => {
+          try {
+            db.close();
+          } catch {
+            // Ignore close errors
+          }
+          resolve();
+        };
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          const store = tx.objectStore(IDB_STORE);
+          if (handle) {
+            store.put(handle, IDB_KEY);
+          } else {
+            store.delete(IDB_KEY);
+          }
+          tx.oncomplete = finish;
+          tx.onerror = finish;
+          tx.onabort = finish;
+        } catch {
+          finish();
         }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
       };
       req.onerror = () => resolve();
+      req.onblocked = () => resolve();
     } catch {
       resolve();
     }
@@ -99,7 +92,10 @@ export class FileStorageEngine {
 
   private constructor() {
     this.loadPersistedTarget();
-    this.restoreStoredHandle();
+    // Safety: never silently re-bind a previous session's local file handle onto a fresh blank
+    // startup database, as pressing Save would overwrite the user's existing file on disk.
+    // Clear any stale handle left from an earlier session so a handle is only bound when explicitly opened/saved.
+    void setStoredHandle(null);
     this.setupBeforeUnload();
 
     SQLiteEngine.getInstance().setOnDatabaseReset((name) => {
@@ -125,30 +121,6 @@ export class FileStorageEngine {
       }
     } catch {
       this.activeTarget = 'h2';
-    }
-  }
-
-  private async restoreStoredHandle(): Promise<void> {
-    try {
-      const handle = await getStoredHandle();
-      if (!handle) return;
-
-      if ('queryPermission' in handle) {
-        const status = await (handle as any).queryPermission({ mode: 'readwrite' });
-        if (status === 'granted') {
-          this.fileHandle = handle;
-          const file = await handle.getFile();
-          this.lastModifiedDisk = file.lastModified;
-          this.lastLocalSyncExternalTime = file.lastModified;
-          this.notifyStatus();
-        } else {
-          await setStoredHandle(null);
-        }
-      } else {
-        await setStoredHandle(null);
-      }
-    } catch {
-      await setStoredHandle(null);
     }
   }
 
@@ -237,12 +209,8 @@ export class FileStorageEngine {
   }
 
   public checkIfAllChosenTargetsInSync(): boolean {
-    const hasLocal = this.fileHandle !== null;
-    const localInSync =
-      !hasLocal ||
-      (this.lastLocalSyncInternalTime !== null &&
-        this.internalStateModifiedTime !== null &&
-        this.lastLocalSyncInternalTime >= this.internalStateModifiedTime);
+    // Delegate to isLocalSynced() so clean databases (internalStateModifiedTime === null) report as in-sync
+    const localInSync = this.isLocalSynced();
 
     let allRemotesInSync = true;
     for (const checker of this.remoteSyncCheckers) {
@@ -310,23 +278,15 @@ export class FileStorageEngine {
     this.notifyStatus();
   }
 
+  private static ensureSqliteExtension(fileName: string): string {
+    return /\.(db|sqlite|sqlite3)$/i.test(fileName) ? fileName : `${fileName}.sqlite`;
+  }
+
   public exportDownload(fileName?: string): void {
     const engine = SQLiteEngine.getInstance();
     const binary = engine.exportBinary();
     const baseName = fileName || engine.activeDbName || 'new_database.sqlite';
-    const name =
-      baseName.endsWith('.db') || baseName.endsWith('.sqlite') || baseName.endsWith('.sqlite3')
-        ? baseName
-        : `${baseName}.sqlite`;
-    const blob = new Blob([binary as any], { type: 'application/x-sqlite3' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    this.downloadBinary(binary, baseName);
   }
 
   public getMetadata(): StorageMetadata {
@@ -426,43 +386,85 @@ export class FileStorageEngine {
       }
     } else {
       // Fallback standard <input type="file"> for mobile / Firefox / Safari
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         const input = document.createElement('input');
         input.type = 'file';
         input.accept = '.db,.sqlite,.sqlite3';
+        let settled = false;
+
+        const cleanup = () => {
+          window.removeEventListener('focus', handleWindowFocus);
+          input.removeEventListener('cancel', handleCancel);
+        };
+
+        const finishResolve = (val: boolean) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(val);
+        };
+
+        const finishReject = (err: unknown) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        };
+
+        const handleCancel = () => {
+          finishResolve(false);
+        };
+
+        // Fallback for browsers that do not emit the HTMLInputElement 'cancel' event:
+        // when focus returns to the window without a file selected, resolve to false cleanly.
+        const handleWindowFocus = () => {
+          window.setTimeout(() => {
+            if (!settled && (!input.files || input.files.length === 0)) {
+              finishResolve(false);
+            }
+          }, 300);
+        };
+
+        input.addEventListener('cancel', handleCancel, { once: true });
+        window.addEventListener('focus', handleWindowFocus, { once: true });
+
         input.onchange = async () => {
-          if (input.files && input.files[0]) {
-            const file = input.files[0];
-            const buffer = await file.arrayBuffer();
-            const binary = new Uint8Array(buffer);
+          try {
+            if (input.files && input.files[0]) {
+              const file = input.files[0];
+              const buffer = await file.arrayBuffer();
+              const binary = new Uint8Array(buffer);
 
-            const engine = SQLiteEngine.getInstance();
-            engine.loadBinary(binary, file.name);
+              const engine = SQLiteEngine.getInstance();
+              engine.loadBinary(binary, file.name);
 
-            this.fileHandle = null;
-            setStoredHandle(null);
+              this.fileHandle = null;
+              void setStoredHandle(null);
 
-            this.lastModifiedDisk = file.lastModified;
-            this.lastLocalSyncExternalTime = file.lastModified;
-            this.lastLocalSyncInternalTime = 0;
-            this.lastSavedAt = new Date();
-            this.isDirty = false;
-            this.hasUserModifications = false;
-            this.internalStateModifiedTime = null;
-            this.syncStatus = 'saved';
-            this.activeTarget = 'local';
+              this.lastModifiedDisk = file.lastModified;
+              this.lastLocalSyncExternalTime = file.lastModified;
+              this.lastLocalSyncInternalTime = 0;
+              this.lastSavedAt = new Date();
+              this.isDirty = false;
+              this.hasUserModifications = false;
+              this.internalStateModifiedTime = null;
+              this.syncStatus = 'saved';
+              this.activeTarget = 'local';
 
-            RecentFilesManager.addRecentFile({
-              name: file.name,
-              source: 'local',
-              size: file.size,
-              path: 'Local Disk',
-            });
+              RecentFilesManager.addRecentFile({
+                name: file.name,
+                source: 'local',
+                size: file.size,
+                path: 'Local Disk',
+              });
 
-            this.notifyStatus();
-            resolve(true);
-          } else {
-            resolve(false);
+              this.notifyStatus();
+              finishResolve(true);
+            } else {
+              finishResolve(false);
+            }
+          } catch (err) {
+            finishReject(err);
           }
         };
         input.click();
@@ -525,9 +527,9 @@ export class FileStorageEngine {
         this.syncStatus = 'saving';
         this.notifyStatus();
 
-        // Simple pre-save safety check: avoid overwriting if the file changed on disk since last open/save
+        // Pre-save safety check: avoid overwriting if the file changed on disk since last open/save
         const file = await this.fileHandle.getFile();
-        if (this.lastLocalSyncExternalTime && file.lastModified > this.lastLocalSyncExternalTime) {
+        if (this.lastLocalSyncExternalTime && file.lastModified !== this.lastLocalSyncExternalTime) {
           this.syncStatus = 'conflict';
           this.notifyStatus();
 
@@ -557,6 +559,7 @@ export class FileStorageEngine {
         if (this.checkIfAllChosenTargetsInSync()) {
           this.isDirty = false;
           this.hasUserModifications = false;
+          this.internalStateModifiedTime = null;
           this.syncStatus = 'saved';
         } else {
           this.syncStatus = 'dirty';
@@ -565,9 +568,14 @@ export class FileStorageEngine {
         return true;
       } catch (err: any) {
         console.error('Save error:', err);
+        // Keep the database marked dirty and surface the error clearly instead of silently falling back to a download
+        this.isDirty = true;
         this.syncStatus = 'error';
         this.notifyStatus();
-        return this.saveAs();
+        const fileName = (this.fileHandle as any)?.name || engine.activeDbName || 'database';
+        throw new Error(
+          `Could not save directly to "${fileName}" (${err?.message || 'permission denied or file locked'}). Retry saving or use Save As.`
+        );
       }
     } else {
       return this.saveAs();
@@ -579,10 +587,7 @@ export class FileStorageEngine {
     const engine = SQLiteEngine.getInstance();
     const binary = engine.exportBinary();
     const defaultName = suggestedName || engine.activeDbName || 'new_database.sqlite';
-    const cleanName =
-      defaultName.endsWith('.db') || defaultName.endsWith('.sqlite') || defaultName.endsWith('.sqlite3')
-        ? defaultName
-        : `${defaultName}.sqlite`;
+    const cleanName = FileStorageEngine.ensureSqliteExtension(defaultName);
 
     if (typeof window !== 'undefined' && 'showSaveFilePicker' in window) {
       try {
@@ -590,8 +595,8 @@ export class FileStorageEngine {
           suggestedName: cleanName,
           types: [
             {
-              description: 'SQLite Database (*.db, *.sqlite)',
-              accept: { 'application/vnd.sqlite3': ['.db', '.sqlite'] },
+              description: 'SQLite Database (*.db, *.sqlite, *.sqlite3)',
+              accept: { 'application/vnd.sqlite3': ['.db', '.sqlite', '.sqlite3'] },
             },
           ],
         });
@@ -602,7 +607,7 @@ export class FileStorageEngine {
 
         const file = await handle.getFile();
         this.fileHandle = handle;
-        setStoredHandle(handle);
+        void setStoredHandle(handle);
 
         this.lastModifiedDisk = file.lastModified;
         this.lastLocalSyncExternalTime = file.lastModified;
@@ -614,6 +619,7 @@ export class FileStorageEngine {
         if (this.checkIfAllChosenTargetsInSync()) {
           this.isDirty = false;
           this.hasUserModifications = false;
+          this.internalStateModifiedTime = null;
           this.syncStatus = 'saved';
         } else {
           this.syncStatus = 'dirty';
@@ -633,6 +639,17 @@ export class FileStorageEngine {
         console.error('SaveAs error:', err);
         this.downloadBinary(binary, cleanName);
         engine.activeDbName = cleanName;
+        this.lastSavedAt = new Date();
+        this.isDirty = false;
+        this.hasUserModifications = false;
+        this.internalStateModifiedTime = null;
+        this.syncStatus = 'saved';
+        RecentFilesManager.addRecentFile({
+          name: cleanName,
+          source: 'local',
+          size: binary.byteLength,
+          path: 'Downloads',
+        });
         this.notifyStatus();
         return true;
       }
@@ -642,6 +659,7 @@ export class FileStorageEngine {
       this.lastSavedAt = new Date();
       this.isDirty = false;
       this.hasUserModifications = false;
+      this.internalStateModifiedTime = null;
       this.syncStatus = 'saved';
       RecentFilesManager.addRecentFile({
         name: cleanName,
@@ -654,18 +672,24 @@ export class FileStorageEngine {
     }
   }
 
+  /**
+   * Triggers a browser file download for raw SQLite bytes with a deferred Object URL revoke
+   * so all browsers (including Safari and Firefox) finish reading the blob before cleanup.
+   */
   public downloadBinary(binary: Uint8Array, fileName: string): void {
     const blob = new Blob([binary as any], { type: 'application/x-sqlite3' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = fileName.endsWith('.db') || fileName.endsWith('.sqlite') ? fileName : `${fileName}.sqlite`;
+    a.download = FileStorageEngine.ensureSqliteExtension(fileName);
     document.body.appendChild(a);
     a.click();
-    setTimeout(() => {
-      document.body.removeChild(a);
+    window.setTimeout(() => {
+      if (a.parentNode) {
+        a.parentNode.removeChild(a);
+      }
       URL.revokeObjectURL(url);
-    }, 100);
+    }, 1000);
   }
 
   // --- Conflict Resolution Actions (Local File) ---
@@ -685,7 +709,8 @@ export class FileStorageEngine {
       const updatedFile = await this.fileHandle.getFile();
       this.lastModifiedDisk = updatedFile.lastModified;
       this.lastLocalSyncExternalTime = updatedFile.lastModified;
-      this.lastLocalSyncInternalTime = this.internalStateModifiedTime;
+      this.lastLocalSyncInternalTime = this.internalStateModifiedTime || Date.now();
+      this.internalStateModifiedTime = null;
       this.lastSavedAt = new Date();
       this.isDirty = false;
       this.hasUserModifications = false;

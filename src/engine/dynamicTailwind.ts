@@ -38,12 +38,30 @@ interface TailwindCompilerHandle {
   build(candidates: string[]): string;
 }
 
-// Singleton lazy-loaded compiler instance and cumulative candidate cache
+// Singleton lazy-loaded compiler instance and bounded cumulative caches
 let compilerPromise: Promise<TailwindCompilerHandle> | null = null;
 const compiledCandidates = new Set<string>();
-const scannedSources = new Set<string>();
+const scannedSourceHashes = new Set<string>();
+const MAX_SCANNED_SOURCES = 200;
 let pendingRebuildTimer: number | null = null;
 let lastWrittenCss = '';
+
+/**
+ * Computes a fast, compact fingerprint (length + dual FNV-1a 32-bit hashes) so
+ * dynamicTailwind does not retain full historical TSX source strings in memory.
+ */
+function fingerprintSource(source: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < source.length; i++) {
+    const c = source.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${source.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
 
 /**
  * Lazily loads Tailwind CSS v4's browser-pure compiler and raw theme/utilities stylesheets.
@@ -214,8 +232,14 @@ function registerCandidates(candidates: string[]): void {
  */
 export function ensureDynamicTailwindForSource(tsxSource: string): void {
   if (!tsxSource || typeof document === 'undefined') return;
-  if (scannedSources.has(tsxSource)) return;
-  scannedSources.add(tsxSource);
+  const sig = fingerprintSource(tsxSource);
+  if (scannedSourceHashes.has(sig)) return;
+  if (scannedSourceHashes.size >= MAX_SCANNED_SOURCES) {
+    // Evict oldest entry (Set preserves insertion order) to keep memory bounded
+    const oldest = scannedSourceHashes.values().next().value;
+    if (oldest !== undefined) scannedSourceHashes.delete(oldest);
+  }
+  scannedSourceHashes.add(sig);
 
   const candidates = extractTailwindCandidatesFromSource(tsxSource);
   if (candidates.length > 0) {
