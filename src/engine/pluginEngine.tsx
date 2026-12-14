@@ -242,7 +242,7 @@ export class PluginErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoun
               {this.props.onOpenInIDE && (
                 <button
                   onClick={this.props.onOpenInIDE}
-                  className="px-3.5 py-1.5 text-xs font-semibold rounded bg-indigo-600 hover:bg-indigo-500 text-white shadow transition flex items-center gap-1.5"
+                  className="px-3.5 py-1.5 text-xs font-semibold rounded bg-blue-600 hover:bg-blue-500 text-white shadow transition flex items-center gap-1.5"
                 >
                   <LucideIcons.Code2 className="w-3.5 h-3.5" />
                   Edit & Debug in IDE

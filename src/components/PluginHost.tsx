@@ -140,8 +140,8 @@ export const PluginHost: React.FC<PluginHostProps> = ({
   if (!isComponentValid) {
     return (
       <div className="flex flex-col items-center justify-center h-full p-8 bg-slate-900 text-slate-100">
-        <div className="max-w-md w-full bg-slate-950 border border-amber-500/40 rounded-xl p-6 shadow-2xl">
-          <h2 className="text-base font-bold text-amber-400 mb-2">Plugin Compilation Error</h2>
+        <div className="max-w-md w-full bg-slate-950 border border-red-500/40 rounded-xl p-6 shadow-2xl">
+          <h2 className="text-base font-bold text-red-400 mb-2">Plugin Compilation Error</h2>
           <p className="text-xs text-slate-400 mb-4">
             The TypeScript / TSX source code for <strong>{pluginName}</strong> contains syntax errors.
           </p>
@@ -152,7 +152,7 @@ export const PluginHost: React.FC<PluginHostProps> = ({
             {DEFAULT_PLUGIN_REGISTRY[pluginId] && (
               <button
                 onClick={handleRestoreDefault}
-                className="w-full py-2 rounded bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white transition shadow"
+                className="w-full py-2 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition shadow"
               >
                 Restore Factory Default Code
               </button>
@@ -160,7 +160,7 @@ export const PluginHost: React.FC<PluginHostProps> = ({
             {onOpenInIDE && (
               <button
                 onClick={onOpenInIDE}
-                className="w-full py-2 rounded bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"
+                className="w-full py-2 rounded bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition"
               >
                 Open in Gawkyy IDE to Fix
               </button>

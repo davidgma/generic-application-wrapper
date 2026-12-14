@@ -448,14 +448,14 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
         <div className="flex items-center gap-1">
           <button
             onClick={() => updateSelectedCellFormat({ isBold: !currentCellObj.isBold })}
-            className={`p-1.5 rounded transition ${currentCellObj.isBold ? 'bg-indigo-600 text-white' : isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-200'}`}
+            className={`p-1.5 rounded transition ${currentCellObj.isBold ? 'bg-blue-600 text-white' : isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-200'}`}
             title="Bold"
           >
             <Bold className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => updateSelectedCellFormat({ isItalic: !currentCellObj.isItalic })}
-            className={`p-1.5 rounded transition ${currentCellObj.isItalic ? 'bg-indigo-600 text-white' : isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-200'}`}
+            className={`p-1.5 rounded transition ${currentCellObj.isItalic ? 'bg-blue-600 text-white' : isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-200'}`}
             title="Italic"
           >
             <Italic className="w-3.5 h-3.5" />
@@ -472,7 +472,7 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
           </button>
           <button
             onClick={() => updateSelectedCellFormat({ formatType: currentCellObj.formatType === 'percent' ? 'text' : 'percent' })}
-            className={`p-1.5 rounded transition ${currentCellObj.formatType === 'percent' ? 'bg-indigo-600 text-white' : isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-200'}`}
+            className={`p-1.5 rounded transition ${currentCellObj.formatType === 'percent' ? 'bg-blue-600 text-white' : isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-200'}`}
             title="Percentage Format (%)"
           >
             <Percent className="w-3.5 h-3.5" />
@@ -501,7 +501,7 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
           {onReturnToSource && (
             <button
               onClick={onReturnToSource}
-              className="flex items-center gap-1.5 px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-sm transition active:scale-95 cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow-sm transition active:scale-95 cursor-pointer"
               title={`Return to ${sourceInfo?.type === 'table' ? 'Table' : sourceInfo?.type === 'query' ? 'Query' : 'Query or Table'} View (${sourceInfo?.name || 'View'})`}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -539,7 +539,7 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
 
       {/* Formula Bar */}
       <div className={`flex items-center gap-2 px-3 py-1.5 border-b text-xs ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-        <span className="font-mono font-bold w-12 text-indigo-400 px-1 text-center bg-slate-800/80 py-0.5 rounded border border-slate-700">
+        <span className="font-mono font-bold w-12 text-blue-400 px-1 text-center bg-slate-800/80 py-0.5 rounded border border-slate-700">
           {colToLetter(selectedCell.col)}{selectedCell.row + 1}
         </span>
         <span className="text-slate-500 font-mono">fx</span>
@@ -560,7 +560,7 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
             }
           }}
           placeholder="Enter formula e.g. =SUM(A1:A10), =A1*1.2 or plain value"
-          className={`flex-1 px-2.5 py-0.5 rounded border text-xs font-mono focus:outline-none focus:border-indigo-500 ${isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300'}`}
+          className={`flex-1 px-2.5 py-0.5 rounded border text-xs font-mono focus:outline-none focus:border-blue-500 ${isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300'}`}
         />
       </div>
 
@@ -610,7 +610,7 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
                       }}
                       className={`w-28 h-6 px-2 border-b border-r truncate relative transition-colors ${
                         isDark ? 'border-slate-800' : 'border-slate-200'
-                      } ${isSelected ? 'ring-2 ring-indigo-500 z-10 bg-indigo-950/30' : ''}`}
+                      } ${isSelected ? 'ring-2 ring-blue-500 z-10 bg-blue-950/30' : ''}`}
                       style={{
                         fontWeight: cell?.isBold ? 'bold' : 'normal',
                         fontStyle: cell?.isItalic ? 'italic' : 'normal',

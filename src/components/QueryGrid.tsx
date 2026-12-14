@@ -35,6 +35,7 @@ const DEFAULT_MIN_COL_WIDTH = 76;
 const DEFAULT_MAX_COL_WIDTH = 320;
 const AUTOFIT_MAX_COL_WIDTH = 900;
 const MANUAL_MAX_COL_WIDTH = 1400;
+const MAX_DISTINCT_FILTER_VALUES = 500;
 const COL_WIDTH_STORAGE_PREFIX = 'gaw_grid_col_widths_v1::';
 
 // Shared offscreen canvas context used to accurately measure pixel width of header and cell text
@@ -181,6 +182,16 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
     startWidth: number;
     latestWidth: number;
   } | null>(null);
+  // Holds the active window listener teardown callback so listeners never leak if QueryGrid unmounts mid-drag
+  const activeResizeCleanupRef = useRef<(() => void) | null>(null);
+
+  // Ensure any in-flight resize window listeners are detached if the grid unmounts while dragging
+  useEffect(() => {
+    return () => {
+      activeResizeCleanupRef.current?.();
+      activeResizeCleanupRef.current = null;
+    };
+  }, []);
 
   // Reload saved column widths whenever the user switches to a different table, view, or query
   useEffect(() => {
@@ -215,12 +226,15 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
     [customColWidths, defaultColWidths]
   );
 
-  // Start dragging a column divider; binds window mousemove/mouseup listeners until release
+  // Start dragging a column divider; binds window mousemove/mouseup listeners until release or unmount
   const handleResizeMouseDown = useCallback(
     (e: React.MouseEvent<HTMLDivElement>, col: string) => {
       // Prevent text-drag selection during mouse drag without setting user-select: none in CSS
       e.preventDefault();
       e.stopPropagation();
+
+      // Tear down any prior drag listeners before attaching fresh ones
+      activeResizeCleanupRef.current?.();
 
       const startWidth = getColWidth(col);
       resizeDragRef.current = {
@@ -246,12 +260,19 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
         });
       };
 
-      const handleMouseUp = () => {
-        const drag = resizeDragRef.current;
+      const cleanupListeners = () => {
         resizeDragRef.current = null;
-        setResizingCol(null);
         window.removeEventListener('mousemove', handleMouseMove);
         window.removeEventListener('mouseup', handleMouseUp);
+        if (activeResizeCleanupRef.current === cleanupListeners) {
+          activeResizeCleanupRef.current = null;
+        }
+      };
+
+      const handleMouseUp = () => {
+        const drag = resizeDragRef.current;
+        cleanupListeners();
+        setResizingCol(null);
 
         if (drag) {
           setCustomColWidths((prev) => {
@@ -262,6 +283,7 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
         }
       };
 
+      activeResizeCleanupRef.current = cleanupListeners;
       window.addEventListener('mousemove', handleMouseMove);
       window.addEventListener('mouseup', handleMouseUp);
     },
@@ -321,16 +343,22 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Compute distinct values per column for checkbox filtering
-  const distinctValuesByCol = useMemo(() => {
-    const map: Record<string, string[]> = {};
+  // Compute distinct values per column for checkbox filtering, capped to keep large result sets responsive
+  const distinctMetaByCol = useMemo(() => {
+    const map: Record<string, { values: string[]; total: number; truncated: boolean }> = {};
     columns.forEach((col, idx) => {
       const set = new Set<string>();
-      values.forEach((row) => {
-        const val = row[idx];
+      for (let i = 0; i < values.length; i++) {
+        const val = values[i]?.[idx];
         set.add(val === null || val === undefined ? '(Blank)' : String(val));
-      });
-      map[col] = Array.from(set).sort();
+      }
+      const sorted = Array.from(set).sort();
+      const truncated = sorted.length > MAX_DISTINCT_FILTER_VALUES;
+      map[col] = {
+        values: truncated ? sorted.slice(0, MAX_DISTINCT_FILTER_VALUES) : sorted,
+        total: sorted.length,
+        truncated,
+      };
     });
     return map;
   }, [columns, values]);
@@ -452,14 +480,16 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
 
   // Active filters list
   const activeFilters = useMemo(() => {
-    return Object.entries(filters).filter(([_, state]) => {
+    return Object.entries(filters).filter(([col, state]) => {
       return (
         state.searchTerm !== '' ||
-        (state.selectedValues && state.selectedValues.size > 0 && state.selectedValues.size < (distinctValuesByCol[_]?.length || 0)) ||
+        (state.selectedValues &&
+          state.selectedValues.size > 0 &&
+          state.selectedValues.size < (distinctMetaByCol[col]?.total || 0)) ||
         state.numericOp !== ''
       );
     });
-  }, [filters, distinctValuesByCol]);
+  }, [filters, distinctMetaByCol]);
 
   // Clear Filter helper
   const clearFilter = (col: string) => {
@@ -857,10 +887,10 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                           </div>
                         </div>
 
-                        {/* Distinct Value Checkbox List */}
+                        {/* Distinct Value Checkbox List (capped at MAX_DISTINCT_FILTER_VALUES for speed) */}
                         <div className="mt-2">
                           <div className="flex justify-between items-center text-[10px] text-slate-400 pb-1">
-                            <span>Distinct Values ({distinctValuesByCol[col]?.length || 0})</span>
+                            <span>Distinct Values ({(distinctMetaByCol[col]?.total || 0).toLocaleString()})</span>
                             <div className="flex gap-2">
                               <button
                                 onClick={() => {
@@ -868,7 +898,7 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                                     ...prev,
                                     [col]: {
                                       ...(prev[col] || { searchTerm: '', numericOp: '', numVal1: '', numVal2: '' }),
-                                      selectedValues: new Set(distinctValuesByCol[col] || []),
+                                      selectedValues: new Set(),
                                     },
                                   }));
                                 }}
@@ -893,8 +923,21 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                             </div>
                           </div>
 
+                          {distinctMetaByCol[col]?.truncated && (
+                            <div
+                              className={`mb-1 px-2 py-1 rounded text-[10px] border ${
+                                isDark
+                                  ? 'bg-blue-950/50 border-blue-800/60 text-blue-300'
+                                  : 'bg-blue-50 border-blue-200 text-blue-700'
+                              }`}
+                            >
+                              Showing first {MAX_DISTINCT_FILTER_VALUES} of{' '}
+                              {distinctMetaByCol[col].total.toLocaleString()} values — use Search above.
+                            </div>
+                          )}
+
                           <div className="max-h-32 overflow-auto border rounded p-1 space-y-0.5 border-slate-700/60 bg-slate-950/40">
-                            {(distinctValuesByCol[col] || []).map((val) => {
+                            {(distinctMetaByCol[col]?.values || []).map((val) => {
                               const isChecked =
                                 !filters[col]?.selectedValues ||
                                 filters[col]?.selectedValues.size === 0 ||
@@ -910,7 +953,7 @@ export const QueryGrid: React.FC<QueryGridProps> = ({
                                         const currentSet = new Set(
                                           prev[col]?.selectedValues && prev[col].selectedValues.size > 0
                                             ? prev[col].selectedValues
-                                            : distinctValuesByCol[col] || []
+                                            : distinctMetaByCol[col]?.values || []
                                         );
 
                                         if (isChecked) {

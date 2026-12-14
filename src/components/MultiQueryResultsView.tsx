@@ -66,7 +66,7 @@ export const MultiQueryResultsView: React.FC<MultiQueryResultsViewProps> = ({
           <span className="font-bold truncate text-sm">{title.replace(/\.sql$/i, '')}</span>
           <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
             results.length > 1
-              ? isDark ? 'bg-indigo-900/60 text-indigo-300 border border-indigo-700/50' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+              ? isDark ? 'bg-blue-900/60 text-blue-300 border border-blue-700/50' : 'bg-blue-50 text-blue-700 border border-blue-200'
               : isDark ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-600'
           }`}>
             {results.length} {results.length === 1 ? 'statement' : 'statements'}

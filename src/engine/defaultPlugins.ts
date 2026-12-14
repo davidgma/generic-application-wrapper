@@ -26,8 +26,12 @@ export default function CustomerCrmPlugin({ gaw }) {
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -139,7 +143,7 @@ export default function CustomerCrmPlugin({ gaw }) {
         <div>
           <div className="flex items-center gap-2">
             <h1 className={'text-xl font-bold tracking-tight ' + (isDark ? 'text-white' : 'text-slate-900')}>Customer Directory & CRM</h1>
-            <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
+            <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">
               Native SQLite Plugin
             </span>
           </div>
@@ -159,7 +163,7 @@ export default function CustomerCrmPlugin({ gaw }) {
           </button>
           <button
             onClick={() => setIsModalOpen(true)}
-            className="px-3 py-1.5 text-xs font-semibold rounded bg-indigo-600 hover:bg-indigo-500 text-white shadow transition"
+            className="px-3 py-1.5 text-xs font-semibold rounded bg-blue-600 hover:bg-blue-500 text-white shadow transition"
           >
             + New Customer
           </button>
@@ -169,18 +173,18 @@ export default function CustomerCrmPlugin({ gaw }) {
       {/* KPI Cards */}
       <div className="grid grid-cols-1 @[500px]:grid-cols-3 gap-4 my-5 cq-stack">
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800/80 border-slate-700/60' : 'bg-white border-slate-200')}>
-          <span className={'text-[11px] font-medium uppercase tracking-wider ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Total Accounts</span>
+          <span className={'text-[11px] font-medium tracking-wider ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Total Accounts</span>
           <div className={'text-2xl font-bold mt-1 ' + (isDark ? 'text-white' : 'text-slate-900')}>{stats.count}</div>
           <div className="text-[11px] text-emerald-500 mt-1">{stats.activeCount} active accounts</div>
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800/80 border-slate-700/60' : 'bg-white border-slate-200')}>
-          <span className={'text-[11px] font-medium uppercase tracking-wider ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Total Credit Limit</span>
+          <span className={'text-[11px] font-medium tracking-wider ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Total Credit Limit</span>
           <div className="text-2xl font-bold text-emerald-500 mt-1">{'$' + stats.totalCredit.toLocaleString()}</div>
           <div className={'text-[11px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Authorized credit line pool</div>
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800/80 border-slate-700/60' : 'bg-white border-slate-200')}>
-          <span className={'text-[11px] font-medium uppercase tracking-wider ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Average Credit Line</span>
-          <div className="text-2xl font-bold text-indigo-500 mt-1">
+          <span className={'text-[11px] font-medium tracking-wider ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Average Credit Line</span>
+          <div className="text-2xl font-bold text-blue-500 mt-1">
             {'$' + (stats.count ? Math.round(stats.totalCredit / stats.count).toLocaleString() : 0)}
           </div>
           <div className={'text-[11px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Per active enterprise account</div>
@@ -195,7 +199,7 @@ export default function CustomerCrmPlugin({ gaw }) {
             placeholder="Search by company, contact, city, country..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className={'w-full px-3 py-1.5 text-xs rounded border focus:outline-none focus:border-indigo-500 ' + (
+            className={'w-full px-3 py-1.5 text-xs rounded border focus:outline-none focus:border-blue-500 ' + (
               isDark ? 'bg-slate-950 border-slate-700 text-slate-100 placeholder-slate-500' : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'
             )}
           />
@@ -209,7 +213,7 @@ export default function CustomerCrmPlugin({ gaw }) {
               onClick={() => setStatusFilter(st)}
               className={'px-2.5 py-1 text-xs rounded font-medium transition ' + (
                 statusFilter === st
-                  ? 'bg-indigo-600 text-white shadow'
+                  ? 'bg-blue-600 text-white shadow'
                   : isDark
                   ? 'bg-slate-800 text-slate-400 hover:text-slate-200'
                   : 'bg-slate-200 text-slate-600 hover:text-slate-900'
@@ -244,7 +248,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                     isDark ? 'hover:bg-slate-800/50' : 'hover:bg-slate-50'
                   ) + ' ' + (
                     selectedCustomer?.id === c.id
-                      ? (isDark ? 'bg-indigo-950/40 border-l-2 border-indigo-500' : 'bg-indigo-50/70 border-l-2 border-indigo-500')
+                      ? (isDark ? 'bg-blue-950/40 border-l-2 border-blue-500' : 'bg-blue-50/70 border-l-2 border-blue-500')
                       : ''
                   )}
                 >
@@ -260,8 +264,8 @@ export default function CustomerCrmPlugin({ gaw }) {
                       c.status === 'ACTIVE'
                         ? 'bg-emerald-500/20 text-emerald-500'
                         : c.status === 'VIP'
-                        ? 'bg-purple-500/20 text-purple-400 border border-purple-500/30'
-                        : 'bg-amber-500/20 text-amber-500'
+                        ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
+                        : 'bg-red-500/20 text-red-500'
                     )}>
                       {c.status}
                     </span>
@@ -297,7 +301,7 @@ export default function CustomerCrmPlugin({ gaw }) {
           )}>
             <div>
               <div className={'flex items-center justify-between border-b pb-3 ' + (isDark ? 'border-slate-700' : 'border-slate-200')}>
-                <span className="text-xs font-semibold text-indigo-500 uppercase tracking-wider">Account Dossier</span>
+                <span className="text-xs font-semibold text-blue-500 tracking-wider">Account Dossier</span>
                 <button
                   onClick={() => setSelectedCustomer(null)}
                   className={'text-xs p-1 ' + (isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900')}
@@ -329,7 +333,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                 </div>
                 <div className={'flex justify-between py-1 border-b ' + (isDark ? 'border-slate-700/50' : 'border-slate-100')}>
                   <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Account Status:</span>
-                  <span className="font-semibold text-indigo-500">{selectedCustomer.status}</span>
+                  <span className="font-semibold text-blue-500">{selectedCustomer.status}</span>
                 </div>
               </div>
             </div>
@@ -343,7 +347,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                       "' ORDER BY o.order_date DESC;"
                   );
                 }}
-                className="w-full py-1.5 text-xs font-semibold rounded bg-indigo-600 hover:bg-indigo-500 text-white transition text-center shadow"
+                className="w-full py-1.5 text-xs font-semibold rounded bg-blue-600 hover:bg-blue-500 text-white transition text-center shadow"
               >
                 View Customer Orders in IDE
               </button>
@@ -367,7 +371,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                   required
                   value={newCustomer.company_name}
                   onChange={(e) => setNewCustomer({ ...newCustomer, company_name: e.target.value })}
-                  className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-indigo-500 ' + (
+                  className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-blue-500 ' + (
                     isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'
                   )}
                 />
@@ -379,7 +383,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                     type="text"
                     value={newCustomer.contact_name}
                     onChange={(e) => setNewCustomer({ ...newCustomer, contact_name: e.target.value })}
-                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-indigo-500 ' + (
+                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-blue-500 ' + (
                       isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'
                     )}
                   />
@@ -390,7 +394,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                     type="text"
                     value={newCustomer.contact_title}
                     onChange={(e) => setNewCustomer({ ...newCustomer, contact_title: e.target.value })}
-                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-indigo-500 ' + (
+                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-blue-500 ' + (
                       isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'
                     )}
                   />
@@ -403,7 +407,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                     type="text"
                     value={newCustomer.city}
                     onChange={(e) => setNewCustomer({ ...newCustomer, city: e.target.value })}
-                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-indigo-500 ' + (
+                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-blue-500 ' + (
                       isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'
                     )}
                   />
@@ -414,7 +418,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                     type="text"
                     value={newCustomer.country}
                     onChange={(e) => setNewCustomer({ ...newCustomer, country: e.target.value })}
-                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-indigo-500 ' + (
+                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-blue-500 ' + (
                       isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'
                     )}
                   />
@@ -427,7 +431,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                     type="number"
                     value={newCustomer.credit_limit}
                     onChange={(e) => setNewCustomer({ ...newCustomer, credit_limit: Number(e.target.value) })}
-                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-indigo-500 ' + (
+                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-blue-500 ' + (
                       isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'
                     )}
                   />
@@ -437,7 +441,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                   <select
                     value={newCustomer.status}
                     onChange={(e) => setNewCustomer({ ...newCustomer, status: e.target.value })}
-                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-indigo-500 ' + (
+                    className={'w-full px-3 py-1.5 rounded border focus:outline-none focus:border-blue-500 ' + (
                       isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'
                     )}
                   >
@@ -459,7 +463,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 font-semibold text-white shadow"
+                  className="px-4 py-1.5 rounded bg-blue-600 hover:bg-blue-500 font-semibold text-white shadow"
                 >
                   Save to SQLite
                 </button>
@@ -482,8 +486,12 @@ export default function InventoryValuatorPlugin({ gaw }) {
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -588,29 +596,29 @@ export default function InventoryValuatorPlugin({ gaw }) {
       {/* KPI Cards */}
       <div className="grid grid-cols-1 @[450px]:grid-cols-2 @[750px]:grid-cols-4 gap-4 my-5 cq-stack">
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800/80 border-slate-700/60' : 'bg-white border-slate-200')}>
-          <span className={'text-[11px] font-medium uppercase ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Gross Inventory Value</span>
+          <span className={'text-[11px] font-medium  ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Gross Inventory Value</span>
           <div className="text-2xl font-bold text-emerald-500 mt-1">
             {'$' + Math.round(valuationStats.totalValue).toLocaleString()}
           </div>
           <div className={'text-[11px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Current assets on hand</div>
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800/80 border-slate-700/60' : 'bg-white border-slate-200')}>
-          <span className={'text-[11px] font-medium uppercase ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Units In Stock</span>
+          <span className={'text-[11px] font-medium  ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Units In Stock</span>
           <div className={'text-2xl font-bold mt-1 ' + (isDark ? 'text-white' : 'text-slate-900')}>
             {valuationStats.totalItems.toLocaleString()}
           </div>
           <div className={'text-[11px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Across {valuationStats.totalSkus} SKUs</div>
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800/80 border-slate-700/60' : 'bg-white border-slate-200')}>
-          <span className={'text-[11px] font-medium uppercase ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Low Stock Alerts</span>
-          <div className="text-2xl font-bold text-amber-500 mt-1">
+          <span className={'text-[11px] font-medium  ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Low Stock Alerts</span>
+          <div className="text-2xl font-bold text-red-500 mt-1">
             {valuationStats.lowStockCount}
           </div>
-          <div className="text-[11px] text-amber-500 mt-1">Below reorder safety mark</div>
+          <div className="text-[11px] text-red-500 mt-1">Below reorder safety mark</div>
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800/80 border-slate-700/60' : 'bg-white border-slate-200')}>
-          <span className={'text-[11px] font-medium uppercase ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Avg Unit Cost</span>
-          <div className="text-2xl font-bold text-indigo-500 mt-1">
+          <span className={'text-[11px] font-medium  ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Avg Unit Cost</span>
+          <div className="text-2xl font-bold text-blue-500 mt-1">
             {'$' + (valuationStats.totalItems ? (valuationStats.totalValue / valuationStats.totalItems).toFixed(2) : '0.00')}
           </div>
           <div className={'text-[11px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Weighted asset average</div>
@@ -638,7 +646,7 @@ export default function InventoryValuatorPlugin({ gaw }) {
 
         <div className="flex items-center gap-3">
           <span className={isDark ? 'text-slate-400 font-medium' : 'text-slate-600 font-medium'}>
-            Max Stock Threshold: <strong className="text-indigo-500">{filterThreshold}</strong> units
+            Max Stock Threshold: <strong className="text-blue-500">{filterThreshold}</strong> units
           </span>
           <input
             type="range"
@@ -646,7 +654,7 @@ export default function InventoryValuatorPlugin({ gaw }) {
             max="150"
             value={filterThreshold}
             onChange={(e) => setFilterThreshold(Number(e.target.value))}
-            className="accent-indigo-500 cursor-pointer"
+            className="accent-blue-500 cursor-pointer"
           />
         </div>
       </div>
@@ -676,7 +684,7 @@ export default function InventoryValuatorPlugin({ gaw }) {
                 <tr key={p.id} className={'transition ' + (isDark ? 'hover:bg-slate-800/50' : 'hover:bg-slate-50')}>
                   <td className={'py-2.5 px-3 font-medium ' + (isDark ? 'text-white' : 'text-slate-900')}>{p.name}</td>
                   <td className={'py-2.5 px-3 font-mono ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>{p.sku}</td>
-                  <td className="py-2.5 px-3 text-indigo-500 font-medium">{p.category}</td>
+                  <td className="py-2.5 px-3 text-blue-500 font-medium">{p.category}</td>
                   <td className={'py-2.5 px-3 font-mono ' + (isDark ? 'text-slate-200' : 'text-slate-700')}>{'$' + Number(p.unit_price).toFixed(2)}</td>
                   <td className="py-2.5 px-3">
                     <span className={'inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-bold ' + (
@@ -692,7 +700,7 @@ export default function InventoryValuatorPlugin({ gaw }) {
                   <td className="py-2.5 px-3 text-right">
                     <button
                       onClick={() => handleRestock(p, 50)}
-                      className="px-2.5 py-1 text-[11px] font-semibold rounded bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-sm"
+                      className="px-2.5 py-1 text-[11px] font-semibold rounded bg-blue-600 hover:bg-blue-500 text-white transition shadow-sm"
                     >
                       +50 Units
                     </button>
@@ -721,8 +729,12 @@ export default function ExecutivePulsePlugin({ gaw }) {
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -779,7 +791,7 @@ export default function ExecutivePulsePlugin({ gaw }) {
         </div>
         <button
           onClick={() => gaw.navigation.openReport('report_exec_overview')}
-          className="px-3.5 py-1.5 text-xs font-semibold rounded bg-indigo-600 hover:bg-indigo-500 text-white shadow transition"
+          className="px-3.5 py-1.5 text-xs font-semibold rounded bg-blue-600 hover:bg-blue-500 text-white shadow transition"
         >
           View Executive Report
         </button>
@@ -788,25 +800,25 @@ export default function ExecutivePulsePlugin({ gaw }) {
       <div className="grid grid-cols-1 @[450px]:grid-cols-2 @[750px]:grid-cols-4 gap-4 my-6 cq-stack">
         <div className={'p-4 rounded-xl border shadow-sm ' + (
           isDark
-            ? 'bg-gradient-to-br from-indigo-900/40 to-slate-800 border-indigo-500/20'
-            : 'bg-gradient-to-br from-indigo-50 to-white border-indigo-200'
+            ? 'bg-gradient-to-br from-blue-900/40 to-slate-800 border-blue-500/20'
+            : 'bg-gradient-to-br from-blue-50 to-white border-blue-200'
         )}>
-          <span className="text-[11px] font-semibold text-indigo-500 uppercase">Gross Revenue</span>
+          <span className="text-[11px] font-semibold text-blue-500 ">Gross Revenue</span>
           <div className={'text-3xl font-extrabold mt-1 ' + (isDark ? 'text-white' : 'text-slate-900')}>{'$' + metrics.revenue.toLocaleString()}</div>
           <span className="text-[11px] text-emerald-500 mt-1 block">▲ +14.2% vs previous period</span>
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200')}>
-          <span className={'text-[11px] font-semibold uppercase ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Total Orders</span>
+          <span className={'text-[11px] font-semibold  ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Total Orders</span>
           <div className={'text-3xl font-extrabold mt-1 ' + (isDark ? 'text-white' : 'text-slate-900')}>{metrics.orders}</div>
           <span className={'text-[11px] mt-1 block ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Completed & in transit</span>
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200')}>
-          <span className={'text-[11px] font-semibold uppercase ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Average Ticket</span>
-          <div className="text-3xl font-extrabold text-indigo-500 mt-1">{'$' + metrics.avgOrder}</div>
+          <span className={'text-[11px] font-semibold  ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Average Ticket</span>
+          <div className="text-3xl font-extrabold text-blue-500 mt-1">{'$' + metrics.avgOrder}</div>
           <span className={'text-[11px] mt-1 block ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Per closed order</span>
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200')}>
-          <span className={'text-[11px] font-semibold uppercase ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Customer Accounts</span>
+          <span className={'text-[11px] font-semibold  ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Customer Accounts</span>
           <div className="text-3xl font-extrabold text-emerald-500 mt-1">{metrics.customers}</div>
           <span className={'text-[11px] mt-1 block ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Active global partners</span>
         </div>
@@ -832,7 +844,7 @@ export default function ExecutivePulsePlugin({ gaw }) {
             <tbody className={'divide-y ' + (isDark ? 'divide-slate-800 text-slate-300' : 'divide-slate-200 text-slate-700')}>
               {metrics.recentOrders.map((o) => (
                 <tr key={o.id} className={'transition ' + (isDark ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50')}>
-                  <td className="py-2.5 px-3 font-mono text-indigo-500 font-semibold">{o.id}</td>
+                  <td className="py-2.5 px-3 font-mono text-blue-500 font-semibold">{o.id}</td>
                   <td className={'py-2.5 px-3 font-medium ' + (isDark ? 'text-white' : 'text-slate-900')}>{o.company_name}</td>
                   <td className={'py-2.5 px-3 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>{o.order_date}</td>
                   <td className="py-2.5 px-3">{o.ship_country}</td>
@@ -880,8 +892,12 @@ export default function HelloWorldPlugin({ gaw }) {
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -936,11 +952,11 @@ export default function HelloWorldPlugin({ gaw }) {
       {/* Header Banner */}
       <div className={'border rounded-2xl p-6 shadow-xl backdrop-blur ' + (
         isDark
-          ? 'bg-gradient-to-r from-indigo-900/60 to-purple-900/60 border-indigo-700/50'
-          : 'bg-gradient-to-r from-indigo-50 to-purple-50 border-indigo-200'
+          ? 'bg-gradient-to-r from-blue-900/60 to-blue-900/60 border-blue-700/50'
+          : 'bg-gradient-to-r from-blue-50 to-blue-50 border-blue-200'
       )}>
-        <span className={'text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded border ' + (
-          isDark ? 'text-indigo-300 bg-indigo-950/80 border-indigo-700/50' : 'text-indigo-700 bg-indigo-100 border-indigo-300'
+        <span className={'text-[10px] font-mono tracking-widest px-2 py-0.5 rounded border ' + (
+          isDark ? 'text-blue-300 bg-blue-950/80 border-blue-700/50' : 'text-blue-700 bg-blue-100 border-blue-300'
         )}>
           Starter Plugin Guide
         </span>
@@ -971,7 +987,7 @@ export default function HelloWorldPlugin({ gaw }) {
               value={userName}
               onChange={(e) => setUserName(e.target.value)}
               placeholder="e.g. Alice"
-              className={'w-full px-3 py-2 rounded-lg text-xs focus:outline-none focus:border-indigo-500 border ' + (
+              className={'w-full px-3 py-2 rounded-lg text-xs focus:outline-none focus:border-blue-500 border ' + (
                 isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'
               )}
             />
@@ -980,7 +996,7 @@ export default function HelloWorldPlugin({ gaw }) {
           <div className="flex gap-2 w-full sm:w-auto pt-4 sm:pt-0">
             <button
               onClick={handleSayHello}
-              className="flex-1 sm:flex-none px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs rounded-lg shadow transition active:scale-95"
+              className="flex-1 sm:flex-none px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs rounded-lg shadow transition active:scale-95"
             >
               Say Hello! ({clickCount})
             </button>
@@ -1004,7 +1020,7 @@ export default function HelloWorldPlugin({ gaw }) {
           <span>🗄️ Live SQLite Integration</span>
           <button
             onClick={fetchDbGreeting}
-            className="text-[11px] text-indigo-500 hover:text-indigo-400 font-normal transition"
+            className="text-[11px] text-blue-500 hover:text-blue-400 font-normal transition"
           >
             Re-run Query
           </button>
@@ -1026,7 +1042,7 @@ export default function HelloWorldPlugin({ gaw }) {
       )}>
         <h3 className={'font-semibold ' + (isDark ? 'text-slate-200' : 'text-slate-800')}>How to edit this plugin:</h3>
         <p>
-          Click the three dots <strong className={isDark ? 'text-slate-200' : 'text-slate-800'}>(···)</strong> next to "Hello World Starter" in the left sidebar and choose <strong className="text-indigo-500">Edit in IDE</strong>. Any changes you make will instantly hot-reload here!
+          Click the three dots <strong className={isDark ? 'text-slate-200' : 'text-slate-800'}>(···)</strong> next to "Hello World Starter" in the left sidebar and choose <strong className="text-blue-500">Edit in IDE</strong>. Any changes you make will instantly hot-reload here!
         </p>
       </div>
     </div>
@@ -1142,10 +1158,10 @@ export default function DatabaseManagementPlugin({ gaw }) {
         <div className="grid grid-cols-1 @[550px]:grid-cols-3 gap-3 cq-stack">
           {/* 1. Open SQL Query Editor */}
           <div className={'p-4 rounded-2xl border flex flex-col justify-between shadow-sm transition hover:scale-[1.01] ' + (
-            isDark ? 'bg-slate-950/80 border-slate-800 hover:border-indigo-500/50' : 'bg-white border-slate-200 hover:border-indigo-300'
+            isDark ? 'bg-slate-950/80 border-slate-800 hover:border-blue-500/50' : 'bg-white border-slate-200 hover:border-blue-300'
           )}>
             <div className="space-y-2">
-              <div className="w-9 h-9 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center">
+              <div className="w-9 h-9 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center">
                 <Terminal className="w-4 h-4" />
               </div>
               <h3 className="text-xs font-bold text-slate-900 dark:text-white">SQL Query Editor</h3>
@@ -1155,7 +1171,7 @@ export default function DatabaseManagementPlugin({ gaw }) {
             </div>
             <button
               onClick={() => gaw.navigation.openIDE({ type: 'sql' })}
-              className="mt-3 w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow transition active:scale-95 flex items-center justify-center gap-1.5"
+              className="mt-3 w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow transition active:scale-95 flex items-center justify-center gap-1.5"
             >
               <Terminal className="w-3.5 h-3.5" />
               <span>Open Query Editor</span>
@@ -1213,7 +1229,7 @@ export default function DatabaseManagementPlugin({ gaw }) {
         <div className={'p-4 md:p-5 rounded-2xl border shadow-sm ' + (
           isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
         )}>
-          <h3 className={'text-xs font-bold uppercase tracking-wider mb-3 ' + (isDark ? 'text-sky-300/90' : 'text-blue-700')}>
+          <h3 className={'text-xs font-bold tracking-wider mb-3 ' + (isDark ? 'text-sky-300/90' : 'text-blue-700')}>
             Database Engine Telemetry
           </h3>
 
@@ -1242,12 +1258,12 @@ export default function DatabaseManagementPlugin({ gaw }) {
           isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
         )}>
           <div className="flex items-center justify-between pb-3 border-b border-slate-800/40">
-            <h3 className={'text-xs font-bold uppercase tracking-wider ' + (isDark ? 'text-sky-300/90' : 'text-blue-700')}>
+            <h3 className={'text-xs font-bold tracking-wider ' + (isDark ? 'text-sky-300/90' : 'text-blue-700')}>
               Database Tables ({tables.length})
             </h3>
             <button
               onClick={() => gaw.navigation.openIDE({ type: 'sql' })}
-              className="text-xs text-indigo-400 hover:text-indigo-300 underline font-medium"
+              className="text-xs text-blue-400 hover:text-blue-300 underline font-medium"
             >
               + Create Table in SQL
             </button>
@@ -1260,7 +1276,7 @@ export default function DatabaseManagementPlugin({ gaw }) {
                 className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
               >
                 <div className="flex items-center gap-2.5">
-                  <TableIcon className="w-4 h-4 text-indigo-400 flex-shrink-0" />
+                  <TableIcon className="w-4 h-4 text-blue-400 flex-shrink-0" />
                   <div>
                     <span className="font-mono font-bold text-xs text-slate-900 dark:text-white">
                       {t.name}
@@ -1274,7 +1290,7 @@ export default function DatabaseManagementPlugin({ gaw }) {
                 <div className="flex items-center gap-1.5 self-end sm:self-auto">
                   <button
                     onClick={() => gaw.navigation.navigate('/table/' + t.name)}
-                    className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-[11px] shadow transition active:scale-95"
+                    className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium text-[11px] shadow transition active:scale-95"
                   >
                     View Grid
                   </button>
@@ -1297,7 +1313,7 @@ export default function DatabaseManagementPlugin({ gaw }) {
           isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
         )}>
           <div className="flex items-center justify-between pb-2 border-b border-slate-800/40">
-            <h3 className={'text-xs font-bold uppercase tracking-wider ' + (isDark ? 'text-sky-300/90' : 'text-blue-700')}>
+            <h3 className={'text-xs font-bold tracking-wider ' + (isDark ? 'text-sky-300/90' : 'text-blue-700')}>
               SQLite Engine Diagnostics
             </h3>
             <span className="text-[10px] font-mono text-emerald-400">PRAGMA Inspector</span>
@@ -1393,8 +1409,12 @@ export default function ClockieH2Plugin({ gaw }) {
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -2208,8 +2228,12 @@ export default function LocalStoragePlugin({ gaw }) {
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -2486,8 +2510,12 @@ export default function HelpPlugin({ gaw }) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -2531,12 +2559,12 @@ export default function HelpPlugin({ gaw }) {
     '    <div className="p-6 max-w-4xl mx-auto space-y-4">',
     '      <div className="flex items-center justify-between p-4 rounded-xl border bg-slate-900 border-slate-800">',
     '        <h2 className="text-base font-bold text-white flex items-center gap-2">',
-    '          <Sparkles className="w-5 h-5 text-indigo-400" />',
+    '          <Sparkles className="w-5 h-5 text-blue-400" />',
     '          <span>My Custom SQLite Plugin</span>',
     '        </h2>',
     '        <button',
     '          onClick={loadData}',
-    '          className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5"',
+    '          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5"',
     '        >',
     "          <RefreshCw className={'w-3.5 h-3.5 ' + (loading ? 'animate-spin' : '')} />",
     '          <span>Refresh</span>',
@@ -2739,7 +2767,7 @@ export default function HelpPlugin({ gaw }) {
         )}>
           <div className="flex items-center gap-3.5">
             <div className={'w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 ' + (
-              isDark ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+              isDark ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30' : 'bg-blue-50 text-blue-700 border border-blue-200'
             )}>
               <HelpCircle className="w-6 h-6" />
             </div>
@@ -2748,7 +2776,7 @@ export default function HelpPlugin({ gaw }) {
                 <h1 className={'text-xl font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>
                   Help, Technologies & Documentation
                 </h1>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/20 text-blue-400 border border-blue-500/30">
                   Core Plugin
                 </span>
               </div>
@@ -2773,7 +2801,7 @@ export default function HelpPlugin({ gaw }) {
               href="https://aistudio.google.com/"
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow transition active:scale-95"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow transition active:scale-95"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>AI Studio</span>
@@ -2796,7 +2824,7 @@ export default function HelpPlugin({ gaw }) {
               onClick={() => setActiveTab(tab.id)}
               className={'flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition border-2 whitespace-nowrap active:scale-95 cursor-pointer ' + (
                 activeTab === tab.id
-                  ? 'bg-indigo-600 text-white border-indigo-500 shadow-md'
+                  ? 'bg-blue-600 text-white border-blue-500 shadow-md'
                   : isDark
                   ? 'bg-slate-800/90 text-slate-200 border-slate-700 hover:bg-slate-700 hover:border-slate-600 hover:text-white'
                   : 'bg-slate-200/90 text-slate-800 border-slate-300 hover:bg-slate-300 hover:border-slate-400 hover:text-black'
@@ -2896,7 +2924,7 @@ export default function HelpPlugin({ gaw }) {
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.53
+                      v1.54
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -3000,7 +3028,7 @@ export default function HelpPlugin({ gaw }) {
               {technologies.map((t, idx) => (
                 <div
                   key={idx}
-                  className={'p-4 rounded-2xl border flex flex-col justify-between transition hover:border-indigo-500/50 shadow-sm ' + (
+                  className={'p-4 rounded-2xl border flex flex-col justify-between transition hover:border-blue-500/50 shadow-sm ' + (
                     isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
                   )}
                 >
@@ -3008,7 +3036,7 @@ export default function HelpPlugin({ gaw }) {
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <div className={'w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 ' + (
-                          isDark ? 'bg-indigo-600/20 text-indigo-400' : 'bg-indigo-50 text-indigo-700'
+                          isDark ? 'bg-blue-600/20 text-blue-400' : 'bg-blue-50 text-blue-700'
                         )}>
                           <t.icon className="w-4 h-4" />
                         </div>
@@ -3034,7 +3062,7 @@ export default function HelpPlugin({ gaw }) {
                         href={t.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 transition"
+                        className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 transition"
                       >
                         <span>Official Docs</span>
                         <ExternalLink className="w-3 h-3" />
@@ -3068,12 +3096,12 @@ export default function HelpPlugin({ gaw }) {
             <div className={'p-5 rounded-2xl border space-y-2 ' + (
               isDark ? 'bg-slate-950/80 border-slate-800 text-slate-300' : 'bg-white border-slate-200 text-slate-800'
             )}>
-              <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
+              <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400">
                 <Code2 className="w-5 h-5" />
                 <h3 className={'text-sm font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>Plugin Architecture & Execution Model</h3>
               </div>
               <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-700')}>
-                In Gawkyy, plugins are first-class applications stored directly inside the SQLite database in the <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-indigo-300 bg-slate-900' : 'text-indigo-800 bg-slate-100 border border-slate-200')}>t_gaw_plugins</code> table.
+                In Gawkyy, plugins are first-class applications stored directly inside the SQLite database in the <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-blue-300 bg-slate-900' : 'text-blue-800 bg-slate-100 border border-slate-200')}>t_gaw_plugins</code> table.
                 Each plugin is written in React (TSX) and receives the global <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-sky-300 bg-slate-900' : 'text-sky-800 bg-slate-100 border border-slate-200')}>gaw</code> context object.
                 Plugins are dynamically compiled client-side in milliseconds via Sucrase, hot-reloaded automatically, and isolated inside React Error Boundaries (Plugin Safe Mode).
               </p>
@@ -3085,12 +3113,12 @@ export default function HelpPlugin({ gaw }) {
             )}>
               <div className="flex items-center justify-between">
                 <div>
-                  <h4 className={'text-xs font-bold uppercase tracking-wider ' + (isDark ? 'text-indigo-400' : 'text-indigo-700')}>Starter Plugin Boilerplate</h4>
+                  <h4 className={'text-xs font-bold tracking-wider ' + (isDark ? 'text-blue-400' : 'text-blue-700')}>Starter Plugin Boilerplate</h4>
                   <p className={'text-xs mt-0.5 ' + (isDark ? 'text-slate-400' : 'text-slate-700')}>Copy and paste this standard template into the Internal Monaco IDE:</p>
                 </div>
                 <button
                   onClick={handleCopyCode}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow transition active:scale-95"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow transition active:scale-95"
                 >
                   {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copiedCode ? 'Copied!' : 'Copy Code'}</span>
@@ -3107,9 +3135,9 @@ export default function HelpPlugin({ gaw }) {
               isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
             )}>
               <div className="flex items-center gap-2">
-                <Terminal className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                <h4 className={'text-xs font-bold uppercase tracking-wider ' + (isDark ? 'text-white' : 'text-slate-900')}>
-                  The <code className={'font-mono ' + (isDark ? 'text-indigo-400' : 'text-indigo-700')}>gaw</code> Context API Reference
+                <Terminal className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <h4 className={'text-xs font-bold tracking-wider ' + (isDark ? 'text-white' : 'text-slate-900')}>
+                  The <code className={'font-mono ' + (isDark ? 'text-blue-400' : 'text-blue-700')}>gaw</code> Context API Reference
                 </h4>
               </div>
 
@@ -3135,7 +3163,7 @@ export default function HelpPlugin({ gaw }) {
                   ['gaw.apiVersion / gaw.theme', 'Semantic component API contract version (e.g. "1.0.1") and current theme ("vs-dark" | "vs-light").'],
                 ].map(([api, desc], i) => (
                   <div key={i} className="py-2.5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
-                    <code className={'font-mono text-[11px] font-semibold ' + (isDark ? 'text-sky-300' : 'text-indigo-900')}>{api}</code>
+                    <code className={'font-mono text-[11px] font-semibold ' + (isDark ? 'text-sky-300' : 'text-blue-900')}>{api}</code>
                     <span className={'text-xs sm:text-right max-w-md ' + (isDark ? 'text-slate-400' : 'text-slate-700')}>{desc}</span>
                   </div>
                 ))}
@@ -3146,21 +3174,21 @@ export default function HelpPlugin({ gaw }) {
             <div className={'p-5 rounded-2xl border space-y-3 ' + (
               isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-white border-slate-200'
             )}>
-              <h4 className={'text-xs font-bold uppercase tracking-wider ' + (isDark ? 'text-indigo-400' : 'text-indigo-700')}>Step-by-Step: Creating a New Plugin</h4>
+              <h4 className={'text-xs font-bold tracking-wider ' + (isDark ? 'text-blue-400' : 'text-blue-700')}>Step-by-Step: Creating a New Plugin</h4>
               <div className="grid grid-cols-1 @[500px]:grid-cols-2 gap-3 text-xs cq-stack">
                 <div className={'p-3.5 rounded-xl border space-y-1 ' + (isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200')}>
                   <div className={'flex items-center gap-2 font-bold ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
-                    <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">1</span>
+                    <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">1</span>
                     <span>Create Plugin Record</span>
                   </div>
                   <p className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-700')}>
-                    Click <strong>Add Plugin</strong> in the left sidebar or launch the Plugin Manager. Give it an ID (e.g. <code className={'font-mono font-semibold ' + (isDark ? 'text-indigo-300' : 'text-indigo-700')}>plugin_analytics</code>) and title.
+                    Click <strong>Add Plugin</strong> in the left sidebar or launch the Plugin Manager. Give it an ID (e.g. <code className={'font-mono font-semibold ' + (isDark ? 'text-blue-300' : 'text-blue-700')}>plugin_analytics</code>) and title.
                   </p>
                 </div>
 
                 <div className={'p-3.5 rounded-xl border space-y-1 ' + (isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200')}>
                   <div className={'flex items-center gap-2 font-bold ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
-                    <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">2</span>
+                    <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">2</span>
                     <span>Write TSX Component</span>
                   </div>
                   <p className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-700')}>
@@ -3170,7 +3198,7 @@ export default function HelpPlugin({ gaw }) {
 
                 <div className={'p-3.5 rounded-xl border space-y-1 ' + (isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200')}>
                   <div className={'flex items-center gap-2 font-bold ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
-                    <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">3</span>
+                    <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">3</span>
                     <span>Hot Reload & Testing</span>
                   </div>
                   <p className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-700')}>
@@ -3180,7 +3208,7 @@ export default function HelpPlugin({ gaw }) {
 
                 <div className={'p-3.5 rounded-xl border space-y-1 ' + (isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200')}>
                   <div className={'flex items-center gap-2 font-bold ' + (isDark ? 'text-slate-200' : 'text-slate-900')}>
-                    <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">4</span>
+                    <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">4</span>
                     <span>Export & Share</span>
                   </div>
                   <p className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-700')}>
@@ -3199,7 +3227,7 @@ export default function HelpPlugin({ gaw }) {
             <div className={'p-5 rounded-2xl border space-y-3 ' + (
               isDark ? 'bg-slate-950/80 border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-900'
             )}>
-              <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
+              <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400">
                 <Database className="w-5 h-5" />
                 <h3 className={'text-sm font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>1. Database Studio & Table Editor</h3>
               </div>
@@ -3210,7 +3238,7 @@ export default function HelpPlugin({ gaw }) {
                 <li><strong className={isDark ? 'text-slate-100' : 'text-slate-900'}>Visual Schema Inspection</strong>: Inspect column names, SQLite data types (INTEGER, TEXT, REAL, BLOB), PRIMARY KEY constraints, and NOT NULL flags.</li>
                 <li><strong className={isDark ? 'text-slate-100' : 'text-slate-900'}>Interactive Table Grid</strong>: Fast searchable and paginated grid. Double-click table cells to edit values inline with immediate transactional persistence.</li>
                 <li><strong className={isDark ? 'text-slate-100' : 'text-slate-900'}>SQL Console & Scratchpad</strong>: Write and execute arbitrary DDL (CREATE, ALTER, DROP) and DML (INSERT, UPDATE, DELETE) statements with millisecond execution profiling.</li>
-                <li><strong className={isDark ? 'text-slate-100' : 'text-slate-900'}>Data Export & Import</strong>: Export table records to CSV or JSON with one click, or download the full raw binary <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-indigo-300 bg-slate-900' : 'text-indigo-800 bg-slate-100 border border-slate-200')}>.sqlite</code> file.</li>
+                <li><strong className={isDark ? 'text-slate-100' : 'text-slate-900'}>Data Export & Import</strong>: Export table records to CSV or JSON with one click, or download the full raw binary <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-blue-300 bg-slate-900' : 'text-blue-800 bg-slate-100 border border-slate-200')}>.sqlite</code> file.</li>
               </ul>
             </div>
 
@@ -3239,7 +3267,7 @@ export default function HelpPlugin({ gaw }) {
 
               {/* Overview & Mission */}
               <div className="space-y-2">
-                <h4 className={'text-xs font-bold uppercase tracking-wider ' + (isDark ? 'text-emerald-400' : 'text-emerald-800')}>
+                <h4 className={'text-xs font-bold tracking-wider ' + (isDark ? 'text-emerald-400' : 'text-emerald-800')}>
                   Overview & Design Philosophy
                 </h4>
                 <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-300' : 'text-slate-800')}>
@@ -3254,7 +3282,7 @@ export default function HelpPlugin({ gaw }) {
 
               {/* 6 Core Components Breakdown */}
               <div className="space-y-3">
-                <h4 className={'text-xs font-bold uppercase tracking-wider ' + (isDark ? 'text-emerald-400' : 'text-emerald-800')}>
+                <h4 className={'text-xs font-bold tracking-wider ' + (isDark ? 'text-emerald-400' : 'text-emerald-800')}>
                   The 6 Core Visual Report Elements
                 </h4>
                 <div className="grid grid-cols-1 @[500px]:grid-cols-2 gap-3 text-xs cq-stack">
@@ -3322,13 +3350,13 @@ export default function HelpPlugin({ gaw }) {
 
               {/* Step-by-Step Workflow */}
               <div className="space-y-3">
-                <h4 className={'text-xs font-bold uppercase tracking-wider ' + (isDark ? 'text-emerald-400' : 'text-emerald-800')}>
+                <h4 className={'text-xs font-bold tracking-wider ' + (isDark ? 'text-emerald-400' : 'text-emerald-800')}>
                   Step-by-Step: Designing a Custom Report
                 </h4>
                 <ol className={'list-decimal pl-5 space-y-2 text-xs ' + (isDark ? 'text-slate-300' : 'text-slate-800')}>
                   <li>
                     <strong className={isDark ? 'text-slate-100' : 'text-slate-900'}>Formulate Your SQL Query</strong>:
-                    In the Query Studio or SQL Console, formulate and test your aggregation query. Use descriptive aliases (e.g. <code className="font-mono text-indigo-600 dark:text-indigo-300">AS total_revenue</code>, <code className="font-mono text-indigo-600 dark:text-indigo-300">AS units_sold</code>) so columns are intuitive when configuring report widgets.
+                    In the Query Studio or SQL Console, formulate and test your aggregation query. Use descriptive aliases (e.g. <code className="font-mono text-blue-600 dark:text-blue-300">AS total_revenue</code>, <code className="font-mono text-blue-600 dark:text-blue-300">AS units_sold</code>) so columns are intuitive when configuring report widgets.
                   </li>
                   <li>
                     <strong className={isDark ? 'text-slate-100' : 'text-slate-900'}>Create the Report Entry</strong>:
@@ -3344,14 +3372,14 @@ export default function HelpPlugin({ gaw }) {
                   </li>
                   <li>
                     <strong className={isDark ? 'text-slate-100' : 'text-slate-900'}>Save to SQLite & Deliver</strong>:
-                    Click <strong>Save Report</strong>. Gawkyy serializes the design directly into <code className="font-mono text-indigo-600 dark:text-indigo-300">t_gaw_reports</code>. Click <strong>Print / Save as PDF</strong> anytime to produce an executive document.
+                    Click <strong>Save Report</strong>. Gawkyy serializes the design directly into <code className="font-mono text-blue-600 dark:text-blue-300">t_gaw_reports</code>. Click <strong>Print / Save as PDF</strong> anytime to produce an executive document.
                   </li>
                 </ol>
               </div>
 
               {/* Detailed Real-World Examples */}
               <div className="space-y-4">
-                <h4 className={'text-xs font-bold uppercase tracking-wider ' + (isDark ? 'text-emerald-400' : 'text-emerald-800')}>
+                <h4 className={'text-xs font-bold tracking-wider ' + (isDark ? 'text-emerald-400' : 'text-emerald-800')}>
                   Detailed Examples with SQL & Configurations
                 </h4>
 
@@ -3372,8 +3400,8 @@ export default function HelpPlugin({ gaw }) {
                     <pre>{sampleReportSql1}</pre>
                   </div>
                   <div className={'text-xs space-y-1 pt-1 ' + (isDark ? 'text-slate-300' : 'text-slate-800')}>
-                    <div>• <strong>KPI Cards</strong>: Card 1 (<code className="font-mono text-indigo-600 dark:text-indigo-300">gross_inventory_value</code>, Currency format), Card 2 (<code className="font-mono text-indigo-600 dark:text-indigo-300">product_count</code>, Number format), Card 3 (<code className="font-mono text-indigo-600 dark:text-indigo-300">avg_unit_price</code>, Currency format).</div>
-                    <div>• <strong>Chart</strong>: Bar Chart with Label: <code className="font-mono text-indigo-600 dark:text-indigo-300">category_name</code>, Value: <code className="font-mono text-indigo-600 dark:text-indigo-300">gross_inventory_value</code>, Color: <code className="font-mono text-indigo-600 dark:text-indigo-300">#4f46e5</code>.</div>
+                    <div>• <strong>KPI Cards</strong>: Card 1 (<code className="font-mono text-blue-600 dark:text-blue-300">gross_inventory_value</code>, Currency format), Card 2 (<code className="font-mono text-blue-600 dark:text-blue-300">product_count</code>, Number format), Card 3 (<code className="font-mono text-blue-600 dark:text-blue-300">avg_unit_price</code>, Currency format).</div>
+                    <div>• <strong>Chart</strong>: Bar Chart with Label: <code className="font-mono text-blue-600 dark:text-blue-300">category_name</code>, Value: <code className="font-mono text-blue-600 dark:text-blue-300">gross_inventory_value</code>, Color: <code className="font-mono text-blue-600 dark:text-blue-300">#2563eb</code>.</div>
                     <div>• <strong>Table</strong>: Renders all columns with total stock counts and monetary values right-aligned.</div>
                   </div>
                 </div>
@@ -3395,8 +3423,8 @@ export default function HelpPlugin({ gaw }) {
                     <pre>{sampleReportSql2}</pre>
                   </div>
                   <div className={'text-xs space-y-1 pt-1 ' + (isDark ? 'text-slate-300' : 'text-slate-800')}>
-                    <div>• <strong>KPI Cards</strong>: Total Customer Revenue (<code className="font-mono text-indigo-600 dark:text-indigo-300">lifetime_value</code>), Average Deal Size (<code className="font-mono text-indigo-600 dark:text-indigo-300">avg_order_value</code>).</div>
-                    <div>• <strong>Chart</strong>: Bar Chart displaying Top 10 clients by Lifetime Value with accent color <code className="font-mono text-indigo-600 dark:text-indigo-300">#0ea5e9</code> (Sky Blue).</div>
+                    <div>• <strong>KPI Cards</strong>: Total Customer Revenue (<code className="font-mono text-blue-600 dark:text-blue-300">lifetime_value</code>), Average Deal Size (<code className="font-mono text-blue-600 dark:text-blue-300">avg_order_value</code>).</div>
+                    <div>• <strong>Chart</strong>: Bar Chart displaying Top 10 clients by Lifetime Value with accent color <code className="font-mono text-blue-600 dark:text-blue-300">#0ea5e9</code> (Sky Blue).</div>
                   </div>
                 </div>
 
@@ -3417,7 +3445,7 @@ export default function HelpPlugin({ gaw }) {
                     <pre>{sampleReportSql3}</pre>
                   </div>
                   <div className={'text-xs space-y-1 pt-1 ' + (isDark ? 'text-slate-300' : 'text-slate-800')}>
-                    <div>• Seeded by default in Gawkyy as <code className="font-mono text-indigo-600 dark:text-indigo-300">report_plugins_catalog</code> to document extensions and system modules.</div>
+                    <div>• Seeded by default in Gawkyy as <code className="font-mono text-blue-600 dark:text-blue-300">report_plugins_catalog</code> to document extensions and system modules.</div>
                   </div>
                 </div>
               </div>
@@ -3483,7 +3511,7 @@ export default function HelpPlugin({ gaw }) {
                   <span className={'ml-1 ' + (isDark ? 'text-slate-400' : 'text-slate-700')}>Internal database reloads the external changes automatically to stay continuously up to date.</span>
                 </div>
                 <div className={'p-3 rounded-xl border ' + (isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200')}>
-                  <strong className={isDark ? 'text-amber-300' : 'text-amber-800 font-bold'}>Condition 4 (Both changed concurrently):</strong>
+                  <strong className={isDark ? 'text-red-300' : 'text-red-800 font-bold'}>Condition 4 (Both changed concurrently):</strong>
                   <span className={'ml-1 ' + (isDark ? 'text-slate-400' : 'text-slate-700')}>Gawkyy runs an automated reconciliation algorithm to merge non-overlapping schema and record additions. If an unresolvable collision occurs, a conflict dialog prompts you to keep internal, reload external, or save as a separate copy.</span>
                 </div>
               </div>
@@ -3529,8 +3557,12 @@ export default function PluginManagerPlugin({ gaw }) {
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -3747,9 +3779,9 @@ export default function PluginManagerPlugin({ gaw }) {
       "",
       "  return (",
       '    <div className="p-6 max-w-4xl mx-auto space-y-6 text-slate-100">',
-      '      <div className="p-5 bg-slate-950/80 border border-indigo-700/50 rounded-2xl shadow-xl">',
+      '      <div className="p-5 bg-slate-950/80 border border-blue-700/50 rounded-2xl shadow-xl">',
       '        <h1 className="text-xl font-bold text-white flex items-center gap-2">',
-      '          <Sparkles className="w-5 h-5 text-indigo-400" />',
+      '          <Sparkles className="w-5 h-5 text-blue-400" />',
       '          <span>' + name + '</span>',
       '        </h1>',
       '        <p className="text-xs text-slate-300 mt-1">',
@@ -3761,7 +3793,7 @@ export default function PluginManagerPlugin({ gaw }) {
       '        <h3 className="font-semibold text-slate-200">Database Tables ({tables.length}):</h3>',
       '        <div className="flex flex-wrap gap-2">',
       '          {tables.map((t) => (',
-      '            <span key={t} className="px-2.5 py-1 rounded bg-slate-950 border border-slate-700 text-indigo-300 font-mono">',
+      '            <span key={t} className="px-2.5 py-1 rounded bg-slate-950 border border-slate-700 text-blue-300 font-mono">',
       '              {t}',
       '            </span>',
       '          ))}',
@@ -4057,7 +4089,7 @@ export default function PluginManagerPlugin({ gaw }) {
                     <span className={'text-[11px] font-semibold ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>Area:</span>
                     <span className={'text-[10px] font-mono px-2 py-0.5 rounded font-bold border ' + (
                       isActive
-                        ? isDark ? 'bg-indigo-950/80 border-indigo-700/60 text-indigo-300' : 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                        ? isDark ? 'bg-blue-950/80 border-blue-700/60 text-blue-300' : 'bg-blue-50 border-blue-200 text-blue-700'
                         : isDark ? 'bg-slate-900 border-slate-800 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-500'
                     )}>
                       {getAreaLabel(p.target_area || p.targetArea || 'middle')}
@@ -4069,8 +4101,8 @@ export default function PluginManagerPlugin({ gaw }) {
                     onChange={(e) => handleChangeTargetArea(p, e.target.value)}
                     className={'px-2 py-1 rounded text-xs font-semibold focus:outline-none border transition cursor-pointer ' + (
                       isDark
-                        ? 'bg-slate-900 border-slate-700 text-slate-200 hover:border-indigo-500'
-                        : 'bg-white border-slate-300 text-slate-800 hover:border-indigo-500'
+                        ? 'bg-slate-900 border-slate-700 text-slate-200 hover:border-blue-500'
+                        : 'bg-white border-slate-300 text-slate-800 hover:border-blue-500'
                     )}
                     title="Choose layout area for this plugin (Top, Bottom, Left, Right, Middle, or Not shown)"
                   >
@@ -4162,7 +4194,7 @@ export default function PluginManagerPlugin({ gaw }) {
             <div className={'p-3.5 border rounded-xl text-xs space-y-2 ' + (
               isDark ? 'bg-slate-950 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
             )}>
-              <p className="font-semibold text-amber-500">Safe Deletion Guarantee:</p>
+              <p className="font-semibold text-red-500">Safe Deletion Guarantee:</p>
               <p className="leading-relaxed">
                 Only the plugin record inside this application's SQLite database (<code className={'font-mono ' + (isDark ? 'text-slate-100' : 'text-slate-900')}>t_gaw_plugins</code>) will be removed.
               </p>
@@ -4310,8 +4342,12 @@ export default function FileManagerPlugin({ gaw }) {
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -6180,7 +6216,7 @@ export default function HeaderNavbarPlugin({ gaw }) {
               onClick={() => handleNavClick(item)}
               className={'flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer active:scale-95 ' + (
                 isActive
-                  ? (isDark ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30' : 'bg-indigo-600 text-white shadow-sm')
+                  ? (isDark ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30' : 'bg-blue-600 text-white shadow-sm')
                   : (isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800/80' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100')
               )}
             >
@@ -6225,7 +6261,7 @@ export default function HeaderNavbarPlugin({ gaw }) {
         <button
           onClick={() => gaw.navigation?.toggleTheme()}
           className={'p-1.5 rounded-lg border transition active:scale-95 ' + (
-            isDark ? 'bg-slate-900 border-slate-800 text-amber-400 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 text-indigo-600 hover:bg-slate-200'
+            isDark ? 'bg-slate-900 border-slate-800 text-red-400 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 text-blue-600 hover:bg-slate-200'
           )}
           title={isDark ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
         >
@@ -6396,7 +6432,7 @@ export default function ComponentsListPlugin({ gaw }) {
         <div>
           <div
             onClick={() => toggleSection('tables')}
-            className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold uppercase text-[10px] tracking-wider transition ' + (
+            className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold text-[10px] tracking-wider transition ' + (
               isDark ? 'text-emerald-400 hover:bg-slate-900' : 'text-emerald-700 hover:bg-slate-100'
             )}
           >
@@ -6451,7 +6487,7 @@ export default function ComponentsListPlugin({ gaw }) {
         <div>
           <div
             onClick={() => toggleSection('views')}
-            className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold uppercase text-[10px] tracking-wider transition ' + (
+            className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold text-[10px] tracking-wider transition ' + (
               isDark ? 'text-emerald-400 hover:bg-slate-900' : 'text-emerald-700 hover:bg-slate-100'
             )}
           >
@@ -6500,7 +6536,7 @@ export default function ComponentsListPlugin({ gaw }) {
         <div>
           <div
             onClick={() => toggleSection('queries')}
-            className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold uppercase text-[10px] tracking-wider transition ' + (
+            className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold text-[10px] tracking-wider transition ' + (
               isDark ? 'text-emerald-400 hover:bg-slate-900' : 'text-emerald-700 hover:bg-slate-100'
             )}
           >
@@ -6553,7 +6589,7 @@ export default function ComponentsListPlugin({ gaw }) {
           <div>
             <div
               onClick={() => toggleSection('reports')}
-              className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold uppercase text-[10px] tracking-wider transition ' + (
+              className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold text-[10px] tracking-wider transition ' + (
                 isDark ? 'text-emerald-400 hover:bg-slate-900' : 'text-emerald-700 hover:bg-slate-100'
               )}
             >
@@ -6596,7 +6632,7 @@ export default function ComponentsListPlugin({ gaw }) {
         {filteredUserPlugins.length > 0 && (
           <div>
             <div
-              className={'flex items-center justify-between px-2 py-1 font-bold uppercase text-[10px] tracking-wider ' + (
+              className={'flex items-center justify-between px-2 py-1 font-bold text-[10px] tracking-wider ' + (
                 isDark ? 'text-emerald-400' : 'text-emerald-700'
               )}
             >
@@ -6633,7 +6669,7 @@ export default function ComponentsListPlugin({ gaw }) {
         <div>
           <div
             onClick={() => toggleSection('plugins')}
-            className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold uppercase text-[10px] tracking-wider transition ' + (
+            className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold text-[10px] tracking-wider transition ' + (
               isDark ? 'text-blue-400 hover:bg-slate-900' : 'text-blue-700 hover:bg-slate-100'
             )}
           >
@@ -6724,7 +6760,7 @@ export default function ComponentsListPlugin({ gaw }) {
         <div>
           <div
             onClick={() => toggleSection('tools')}
-            className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold uppercase text-[10px] tracking-wider transition ' + (
+            className={'flex items-center justify-between px-2 py-1 rounded cursor-pointer font-bold text-[10px] tracking-wider transition ' + (
               isDark ? 'text-slate-400 hover:bg-slate-900' : 'text-slate-500 hover:bg-slate-100'
             )}
           >
@@ -6939,67 +6975,63 @@ export default function SettingsPlugin({ gaw }) {
     return { topHeight: 96, bottomHeight: 28, leftWidth: 280, rightWidth: 300 };
   });
 
+  // Safe localStorage wrappers so private browsing, strict browser policies, or full quota never crash the Preferences UI
+  const safeGetStorage = (key) => {
+    try {
+      return typeof window !== 'undefined' ? localStorage.getItem(key) : null;
+    } catch {
+      return null;
+    }
+  };
+  const safeSetStorage = (key, value) => {
+    try {
+      if (typeof window !== 'undefined') localStorage.setItem(key, value);
+    } catch {
+      // Ignore storage quota or private-mode access errors
+    }
+  };
+
   // --- Builder Preferences State (persisted in browser localStorage across all apps) ---
   const [currentTheme, setCurrentTheme] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
-    }
+    const stored = safeGetStorage('gaw_theme');
+    if (stored === 'vs-light' || stored === 'vs-dark') return stored;
     return gaw.theme || 'vs-dark';
   });
 
   const [editorFontSize, setEditorFontSize] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const parsed = Number(localStorage.getItem('gaw_editor_font_size'));
-      if ([12, 13, 14, 16].includes(parsed)) return parsed;
-    }
+    const parsed = Number(safeGetStorage('gaw_editor_font_size'));
+    if ([12, 13, 14, 16].includes(parsed)) return parsed;
     return 13;
   });
 
   const [editorTabSize, setEditorTabSize] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const parsed = Number(localStorage.getItem('gaw_editor_tab_size'));
-      if (parsed === 2 || parsed === 4) return parsed;
-    }
+    const parsed = Number(safeGetStorage('gaw_editor_tab_size'));
+    if (parsed === 2 || parsed === 4) return parsed;
     return 2;
   });
 
   const [formatOnSave, setFormatOnSave] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('gaw_format_on_save') !== 'false';
-    }
-    return true;
+    return safeGetStorage('gaw_format_on_save') !== 'false';
   });
 
   const [showMinimap, setShowMinimap] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('gaw_editor_minimap') === 'true';
-    }
-    return false;
+    return safeGetStorage('gaw_editor_minimap') === 'true';
   });
 
   const [defaultCodeView, setDefaultCodeView] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('gaw_default_code_view') !== 'false';
-    }
-    return true;
+    return safeGetStorage('gaw_default_code_view') !== 'false';
   });
 
   const [ideSidebarWidth, setIdeSidebarWidth] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const parsed = Number(localStorage.getItem('gaw_ide_sidebar_width'));
-      if (Number.isFinite(parsed) && parsed >= 180 && parsed <= 650) return Math.round(parsed);
-    }
+    const parsed = Number(safeGetStorage('gaw_ide_sidebar_width'));
+    if (Number.isFinite(parsed) && parsed >= 180 && parsed <= 650) return Math.round(parsed);
     return 260;
   });
 
   const [isDebugEnabled, setIsDebugEnabled] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const val = localStorage.getItem('gaw_debugging_enabled');
-      if (val === null) return true;
-      return val === 'true';
-    }
-    return true;
+    const val = safeGetStorage('gaw_debugging_enabled');
+    if (val === null) return true;
+    return val === 'true';
   });
 
   const [customShortcutCount, setCustomShortcutCount] = useState(() => {
@@ -7015,23 +7047,23 @@ export default function SettingsPlugin({ gaw }) {
 
   const refreshBuilderPrefsFromStorage = () => {
     if (typeof window === 'undefined') return;
-    const storedTheme = localStorage.getItem('gaw_theme');
+    const storedTheme = safeGetStorage('gaw_theme');
     if (storedTheme === 'vs-light' || storedTheme === 'vs-dark') setCurrentTheme(storedTheme);
 
-    const fSize = Number(localStorage.getItem('gaw_editor_font_size'));
+    const fSize = Number(safeGetStorage('gaw_editor_font_size'));
     setEditorFontSize([12, 13, 14, 16].includes(fSize) ? fSize : 13);
 
-    const tSize = Number(localStorage.getItem('gaw_editor_tab_size'));
+    const tSize = Number(safeGetStorage('gaw_editor_tab_size'));
     setEditorTabSize(tSize === 4 ? 4 : 2);
 
-    setFormatOnSave(localStorage.getItem('gaw_format_on_save') !== 'false');
-    setShowMinimap(localStorage.getItem('gaw_editor_minimap') === 'true');
-    setDefaultCodeView(localStorage.getItem('gaw_default_code_view') !== 'false');
+    setFormatOnSave(safeGetStorage('gaw_format_on_save') !== 'false');
+    setShowMinimap(safeGetStorage('gaw_editor_minimap') === 'true');
+    setDefaultCodeView(safeGetStorage('gaw_default_code_view') !== 'false');
 
-    const sWidth = Number(localStorage.getItem('gaw_ide_sidebar_width'));
+    const sWidth = Number(safeGetStorage('gaw_ide_sidebar_width'));
     setIdeSidebarWidth(Number.isFinite(sWidth) && sWidth >= 180 && sWidth <= 650 ? Math.round(sWidth) : 260);
 
-    const dbg = localStorage.getItem('gaw_debugging_enabled');
+    const dbg = safeGetStorage('gaw_debugging_enabled');
     setIsDebugEnabled(dbg === null ? true : dbg === 'true');
 
     const overrides = gaw.shortcuts?.getCustomOverrides?.() || {};
@@ -7156,7 +7188,7 @@ export default function SettingsPlugin({ gaw }) {
   const handleThemeChange = (newTheme) => {
     try {
       setCurrentTheme(newTheme);
-      localStorage.setItem('gaw_theme', newTheme);
+      safeSetStorage('gaw_theme', newTheme);
       if (gaw.navigation?.toggleTheme) {
         gaw.navigation.toggleTheme(newTheme);
       } else {
@@ -7181,13 +7213,11 @@ export default function SettingsPlugin({ gaw }) {
     setShowMinimap(nextShowMinimap);
     setDefaultCodeView(nextDefaultCodeView);
 
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('gaw_editor_font_size', String(nextFontSize));
-      localStorage.setItem('gaw_editor_tab_size', String(nextTabSize));
-      localStorage.setItem('gaw_format_on_save', String(nextFormatOnSave));
-      localStorage.setItem('gaw_editor_minimap', String(nextShowMinimap));
-      localStorage.setItem('gaw_default_code_view', String(nextDefaultCodeView));
-    }
+    safeSetStorage('gaw_editor_font_size', String(nextFontSize));
+    safeSetStorage('gaw_editor_tab_size', String(nextTabSize));
+    safeSetStorage('gaw_format_on_save', String(nextFormatOnSave));
+    safeSetStorage('gaw_editor_minimap', String(nextShowMinimap));
+    safeSetStorage('gaw_default_code_view', String(nextDefaultCodeView));
 
     gaw.eventBus?.emit('ide_editor_prefs_changed', {
       fontSize: nextFontSize,
@@ -7201,19 +7231,15 @@ export default function SettingsPlugin({ gaw }) {
   const handleIdeSidebarWidthChange = (nextVal) => {
     const clamped = Math.max(180, Math.min(650, Math.round(Number(nextVal) || 260)));
     setIdeSidebarWidth(clamped);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('gaw_ide_sidebar_width', String(clamped));
-    }
+    safeSetStorage('gaw_ide_sidebar_width', String(clamped));
     gaw.eventBus?.emit('ide_layout_prefs_changed', { ideSidebarWidth: clamped });
   };
 
   const handleToggleDebugging = (enabled) => {
     setIsDebugEnabled(enabled);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('gaw_debugging_enabled', String(enabled));
-      if (window.__GAW_SET_DEBUGGING_ENABLED__) {
-        window.__GAW_SET_DEBUGGING_ENABLED__(enabled);
-      }
+    safeSetStorage('gaw_debugging_enabled', String(enabled));
+    if (typeof window !== 'undefined' && window.__GAW_SET_DEBUGGING_ENABLED__) {
+      window.__GAW_SET_DEBUGGING_ENABLED__(enabled);
     }
     gaw.toast?.info?.(enabled ? 'Startup performance debugging enabled.' : 'Startup debugging disabled.');
   };
@@ -8251,8 +8277,12 @@ export default function ShortcutsPlugin({ gaw }) {
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -8869,8 +8899,12 @@ export default function NewComponentPlugin({ gaw }) {
   // Theme synchronization (Light & Dark Mode)
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -9914,15 +9948,19 @@ export default function NewComponentPlugin({ gaw }) {
 }
 `;
 
-export const DEFAULT_DEBUGGING_PLUGIN_CODE = `import React, { useState, useEffect } from 'react';
+export const DEFAULT_DEBUGGING_PLUGIN_CODE = `import React, { useState, useEffect, useRef } from 'react';
 import { Bug, Activity, Clock, Zap, RotateCcw, Copy, Check, Trash2, Sliders, Shield, FileText, CheckCircle2 } from 'lucide-react';
 
 export default function DebuggingPlugin({ gaw }) {
   const [isDebugEnabled, setIsDebugEnabled] = useState(() => {
     if (typeof window !== 'undefined') {
-      const val = localStorage.getItem('gaw_debugging_enabled');
-      if (val === null) return true;
-      return val === 'true';
+      try {
+        const val = localStorage.getItem('gaw_debugging_enabled');
+        if (val === null) return true;
+        return val === 'true';
+      } catch {
+        return true;
+      }
     }
     return true;
   });
@@ -9930,11 +9968,17 @@ export default function DebuggingPlugin({ gaw }) {
   const [logs, setLogs] = useState([]);
   const [filterCategory, setFilterCategory] = useState('all');
   const [copied, setCopied] = useState(false);
+  // Tracks the last rendered log signature so the poll skips state updates when no new logs arrived
+  const lastLogSigRef = useRef('');
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw.theme || 'vs-dark';
   });
@@ -9949,8 +9993,14 @@ export default function DebuggingPlugin({ gaw }) {
   }, [gaw.eventBus]);
 
   const loadLogs = () => {
-    if (typeof window !== 'undefined' && window.__GAW_DEBUG_LOGS__) {
-      setLogs([...window.__GAW_DEBUG_LOGS__]);
+    if (typeof window !== 'undefined' && Array.isArray(window.__GAW_DEBUG_LOGS__)) {
+      const current = window.__GAW_DEBUG_LOGS__;
+      const last = current.length > 0 ? current[current.length - 1] : null;
+      const sig = current.length + ':' + (last ? String(last.id ?? last.endTimeMs ?? last.stage ?? '') : '');
+      if (sig !== lastLogSigRef.current) {
+        lastLogSigRef.current = sig;
+        setLogs([...current]);
+      }
     }
   };
 
@@ -9963,7 +10013,11 @@ export default function DebuggingPlugin({ gaw }) {
   const handleToggleDebug = (enabled) => {
     setIsDebugEnabled(enabled);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('gaw_debugging_enabled', String(enabled));
+      try {
+        localStorage.setItem('gaw_debugging_enabled', String(enabled));
+      } catch {
+        // ignore storage errors
+      }
       if (window.__GAW_SET_DEBUGGING_ENABLED__) {
         window.__GAW_SET_DEBUGGING_ENABLED__(enabled);
       }
@@ -9979,6 +10033,7 @@ export default function DebuggingPlugin({ gaw }) {
         window.__GAW_DEBUG_LOGS__ = [];
       }
     }
+    lastLogSigRef.current = '0:';
     setLogs([]);
     gaw.toast?.success?.('Debug logs cleared.');
   };
@@ -10009,7 +10064,7 @@ export default function DebuggingPlugin({ gaw }) {
           isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         )}>
           <div className="flex items-center gap-3">
-            <div className="p-3 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30">
+            <div className="p-3 rounded-xl bg-red-500/20 text-red-400 border border-red-500/30">
               <Bug className="w-6 h-6" />
             </div>
             <div>
@@ -10037,12 +10092,12 @@ export default function DebuggingPlugin({ gaw }) {
           isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200'
         )}>
           <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-bold text-amber-400">
+            <div className="flex items-center gap-2 text-xs font-bold text-red-400">
               <Sliders className="w-4 h-4" />
               <span>Startup Diagnostics Setting</span>
             </div>
             <p className={'text-xs ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-              Controls whether startup timing logs are collected. Setting is saved in browser local storage (<code className="font-mono text-amber-300">gaw_debugging_enabled</code>).
+              Controls whether startup timing logs are collected. Setting is saved in browser local storage (<code className="font-mono text-red-300">gaw_debugging_enabled</code>).
             </p>
           </div>
 
@@ -10082,9 +10137,9 @@ export default function DebuggingPlugin({ gaw }) {
           )}>
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>SQLite WASM Load Time</span>
-              <Zap className="w-4 h-4 text-amber-400" />
+              <Zap className="w-4 h-4 text-red-400" />
             </div>
-            <div className="text-2xl font-extrabold text-amber-400 font-mono">
+            <div className="text-2xl font-extrabold text-red-400 font-mono">
               {wasmSec}
             </div>
             <div className="text-[10px] text-slate-500">sql.js WebAssembly binary fetch & compile</div>
@@ -10115,7 +10170,7 @@ export default function DebuggingPlugin({ gaw }) {
                 onClick={() => setFilterCategory(cat)}
                 className={'px-3.5 py-1.5 rounded-xl text-xs font-bold capitalize transition border-2 cursor-pointer active:scale-95 ' + (
                   filterCategory === cat
-                    ? 'bg-indigo-600 text-white border-indigo-500 shadow-md'
+                    ? 'bg-blue-600 text-white border-blue-500 shadow-md'
                     : isDark
                     ? 'bg-slate-800/90 text-slate-200 border-slate-700 hover:bg-slate-700 hover:border-slate-600 hover:text-white'
                     : 'bg-slate-200/90 text-slate-800 border-slate-300 hover:bg-slate-300 hover:border-slate-400 hover:text-black'
@@ -10173,10 +10228,10 @@ export default function DebuggingPlugin({ gaw }) {
                 <div key={log.id || idx} className="p-4 hover:bg-slate-800/20 transition space-y-2">
                   <div className="flex items-center justify-between gap-4">
                     <div className="flex items-center gap-2">
-                      <span className={'px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider ' + (
-                        log.category === 'wasm' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' :
+                      <span className={'px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider ' + (
+                        log.category === 'wasm' ? 'bg-red-500/20 text-red-300 border border-red-500/30' :
                         log.category === 'database' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' :
-                        log.category === 'plugins' ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' :
+                        log.category === 'plugins' ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30' :
                         log.category === 'app' ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30' :
                         'bg-slate-800 text-slate-400 border border-slate-700'
                       )}>
@@ -10186,7 +10241,7 @@ export default function DebuggingPlugin({ gaw }) {
                     </div>
 
                     <div className="flex items-center gap-3">
-                      <span className="text-xs font-bold font-mono text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                      <span className="text-xs font-bold font-mono text-red-400 bg-red-500/10 px-2 py-0.5 rounded border border-red-500/20">
                         {log.durationSecFormatted}
                       </span>
                       <span className="text-[11px] font-mono text-slate-500">
@@ -10199,9 +10254,9 @@ export default function DebuggingPlugin({ gaw }) {
                   <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden p-0.5 border border-slate-800/80">
                     <div
                       className={'h-full rounded-full transition-all duration-500 ' + (
-                        log.category === 'wasm' ? 'bg-amber-500' :
+                        log.category === 'wasm' ? 'bg-red-500' :
                         log.category === 'database' ? 'bg-emerald-500' :
-                        log.category === 'plugins' ? 'bg-purple-500' :
+                        log.category === 'plugins' ? 'bg-blue-500' :
                         'bg-blue-500'
                       )}
                       style={{
@@ -10238,7 +10293,7 @@ import { Copy, Check, Database, Sparkles, FileCode, Package, Search, X } from 'l
 
 const FALLBACK_RUNTIME_INFO = {
   name: 'gawkyy-studio-app',
-  version: '1.5.3',
+  version: '1.5.4',
   description:
     'Gawkyy Studio in-browser SQLite and React TSX runtime environment for dynamic components.',
   runtimeStack: [
@@ -10252,7 +10307,7 @@ const FALLBACK_RUNTIME_INFO = {
   ],
   packageJson: {
     name: 'gawkyy-studio-app',
-    version: '1.5.3',
+    version: '1.5.4',
     private: true,
     type: 'module',
     dependencies: {
@@ -10292,8 +10347,12 @@ export default function AISpecGeneratorPlugin({ gaw }) {
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw?.theme || 'vs-dark';
   });
@@ -10431,7 +10490,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
       '### Objective',
       customGoal || 'Build a high-performance React component for Gawkyy.',
       '',
-      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.5.3') + ', API v' + apiVersion + ')',
+      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.5.4') + ', API v' + apiVersion + ')',
       stackSummary,
       '- Components are compiled in-browser at runtime using Sucrase (no server restart required).',
       '- Standard React hooks (useState, useEffect, useMemo, useCallback, useRef) and Lucide icons (from lucide-react) are available.',
@@ -10576,7 +10635,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
               ? 'bg-blue-500/20 text-sky-300 border-blue-500/30'
               : 'bg-blue-100 text-blue-800 border-blue-300'
           )}>
-            Runtime v{runtimeInfo.version || '1.5.3'}
+            Runtime v{runtimeInfo.version || '1.5.4'}
           </span>
         </div>
       </div>
@@ -10875,7 +10934,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
                   Runtime Manifest (package.json)
                 </h2>
                 <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.5.3'}).
+                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.5.4'}).
                 </p>
               </div>
               <button
@@ -10908,8 +10967,12 @@ export const DEFAULT_SPREADSHEET_STUDIO_PLUGIN_CODE = `import React, { useState,
 export default function SpreadsheetStudioPlugin({ gaw }) {
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('gaw_theme');
-      if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
     }
     return gaw?.theme || 'vs-dark';
   });
@@ -11179,7 +11242,7 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
           {sourceInfo && (
             <button
               onClick={handleReturnToSource}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow transition cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow transition cursor-pointer"
               title="Return to original Query or Table view in IDE"
             >
               <span>← Return to Query or Table View</span>
@@ -11189,7 +11252,7 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
           <div className="flex items-center gap-2">
             <span className="font-bold text-sm tracking-tight text-emerald-400">📊 Spreadsheet Studio</span>
             {sourceInfo && (
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-blue-500/20 text-blue-300 border border-blue-500/30">
                 Source: {sourceInfo.name}
               </span>
             )}
@@ -11243,7 +11306,7 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
           value={currentCellObj.raw ?? ''}
           onChange={(e) => updateSelectedCell(e.target.value)}
           placeholder="Enter value or formula (e.g. =SUM(A1:A10), =AVERAGE(B1:B5))"
-          className={'flex-1 min-w-[200px] px-3 py-1 rounded border font-mono text-xs focus:outline-none focus:border-indigo-500 ' + (
+          className={'flex-1 min-w-[200px] px-3 py-1 rounded border font-mono text-xs focus:outline-none focus:border-blue-500 ' + (
             isDark ? 'bg-slate-950 border-slate-800 text-white' : 'bg-white border-slate-300 text-slate-900'
           )}
         />
@@ -11253,7 +11316,7 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
           <button
             onClick={() => updateSelectedCellFormat({ isBold: !currentCellObj.isBold })}
             className={'px-2 py-1 rounded font-bold border cursor-pointer ' + (
-              currentCellObj.isBold ? 'bg-indigo-600 text-white border-indigo-500' : (isDark ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-white border-slate-300 text-slate-700')
+              currentCellObj.isBold ? 'bg-blue-600 text-white border-blue-500' : (isDark ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-white border-slate-300 text-slate-700')
             )}
             title="Bold"
           >
@@ -11262,7 +11325,7 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
           <button
             onClick={() => updateSelectedCellFormat({ isItalic: !currentCellObj.isItalic })}
             className={'px-2 py-1 rounded italic border cursor-pointer ' + (
-              currentCellObj.isItalic ? 'bg-indigo-600 text-white border-indigo-500' : (isDark ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-white border-slate-300 text-slate-700')
+              currentCellObj.isItalic ? 'bg-blue-600 text-white border-blue-500' : (isDark ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-white border-slate-300 text-slate-700')
             )}
             title="Italic"
           >
@@ -11345,7 +11408,7 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
                       onClick={() => setSelectedCell({ row: rowIdx, col: colIdx })}
                       style={cellStyle}
                       className={'py-1 px-2 border-r border-slate-800/40 font-mono text-xs cursor-pointer overflow-hidden max-w-[150px] truncate transition ' + (
-                        isSelected ? (isDark ? 'ring-2 ring-indigo-500 bg-indigo-950/40' : 'ring-2 ring-indigo-600 bg-indigo-50') : ''
+                        isSelected ? (isDark ? 'ring-2 ring-blue-500 bg-blue-950/40' : 'ring-2 ring-blue-600 bg-blue-50') : ''
                       )}
                     >
                       {evaluated}
@@ -11388,7 +11451,7 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
               setSheets([...sheets, newSheet]);
               setActiveSheetIdx(sheets.length);
             }}
-            className="px-2 py-1 text-xs font-bold hover:text-indigo-400 cursor-pointer"
+            className="px-2 py-1 text-xs font-bold hover:text-blue-400 cursor-pointer"
             title="Add New Sheet"
           >
             +

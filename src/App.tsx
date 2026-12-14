@@ -290,10 +290,13 @@ export default function App() {
   // Toast notifications
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  // Simple dialog state for confirm/alert/prompt
+  // Simple dialog state for confirm/alert/prompt (accepts either a plain message or rich options)
   const [dialogConfig, setDialogConfig] = useState<{
     type: 'confirm' | 'alert' | 'prompt';
+    title?: string;
     message: string;
+    confirmLabel?: string;
+    cancelLabel?: string;
     defaultValue?: string;
     resolve: (val: any) => void;
   } | null>(null);
@@ -344,12 +347,27 @@ export default function App() {
     [addToast]
   );
 
-  // Dialog API
+  // Dialog API (supports both plain string messages and structured confirm option objects)
   const dialogApi = useMemo(
     () => ({
-      confirm: (message: string) =>
+      confirm: (
+        messageOrOpts:
+          | string
+          | { title?: string; message: string; confirmLabel?: string; cancelLabel?: string }
+      ) =>
         new Promise<boolean>((resolve) => {
-          setDialogConfig({ type: 'confirm', message, resolve });
+          if (typeof messageOrOpts === 'string') {
+            setDialogConfig({ type: 'confirm', message: messageOrOpts, resolve });
+          } else {
+            setDialogConfig({
+              type: 'confirm',
+              title: messageOrOpts?.title,
+              message: messageOrOpts?.message || '',
+              confirmLabel: messageOrOpts?.confirmLabel,
+              cancelLabel: messageOrOpts?.cancelLabel,
+              resolve,
+            });
+          }
         }),
       alert: (message: string) =>
         new Promise<void>((resolve) => {
@@ -985,14 +1003,15 @@ export default function App() {
     const engine = SQLiteEngine.getInstance();
     try {
       const startTime = performance.now();
-      const res = engine.query(`SELECT * FROM "${tableName}" LIMIT 500;`);
+      const qTable = SQLiteEngine.quoteIdent(tableName);
+      const res = engine.query(`SELECT * FROM ${qTable} LIMIT 500;`);
       const execTimeMs = Math.round((performance.now() - startTime) * 100) / 100;
 
       setActiveQueryResult({
         columns: res.columns,
         values: res.values,
         execTimeMs,
-        sqlQuery: `SELECT * FROM "${tableName}" LIMIT 500;`,
+        sqlQuery: `SELECT * FROM ${qTable} LIMIT 500;`,
       });
       setActiveQueryTitle(`Table: ${tableName}`);
       setActiveView(`table:${tableName}`);
@@ -1056,7 +1075,8 @@ export default function App() {
       counter++;
       baseName = `new_table_${counter}`;
     }
-    const proFormaSql = `-- Pro-forma statement to create a new table\nDROP TABLE IF EXISTS "${baseName}";\n\nCREATE TABLE "${baseName}" (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL,\n  description TEXT,\n  created_at DATETIME DEFAULT CURRENT_TIMESTAMP\n);\n`;
+    const qBaseTable = SQLiteEngine.quoteIdent(baseName);
+    const proFormaSql = `-- Pro-forma statement to create a new table\nDROP TABLE IF EXISTS ${qBaseTable};\n\nCREATE TABLE ${qBaseTable} (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL,\n  description TEXT,\n  created_at DATETIME DEFAULT CURRENT_TIMESTAMP\n);\n`;
 
     const newId = `q_create_${baseName}_${Date.now()}`;
     const queryName = `Create ${baseName} Table`;
@@ -1079,38 +1099,47 @@ export default function App() {
     toastApi.info(`Opened table creation query "${queryName}" in IDE. Review and press Ctrl+Enter to execute or Ctrl+Shift+K to view results.`);
   }, [handleOpenInIDE, toastApi]);
 
-  // Add New View via pro-forma CREATE VIEW query
+  // Add New View directly in SQLite under Views (matching IDE Explorer '+' behavior)
   const handleNewView = useCallback(() => {
     const engine = SQLiteEngine.getInstance();
-    const existingSchema = engine.getSchema().map((s) => s.name);
+    const schema = engine.getSchema();
+    const existingLower = new Set(schema.map((s) => s.name.toLowerCase()));
     let baseName = 'new_view';
     let counter = 1;
-    while (existingSchema.includes(baseName)) {
+    while (existingLower.has(baseName.toLowerCase())) {
       counter++;
       baseName = `new_view_${counter}`;
     }
-    const firstTable = engine.getSchema().find((t) => t.type !== 'view' && !t.isSystem && !engine.isSystemTable(t.name))?.name || 'customers';
-    const proFormaSql = `-- Pro-forma statement to create a new database view\nDROP VIEW IF EXISTS "${baseName}";\n\nCREATE VIEW "${baseName}" AS\n  SELECT * FROM "${firstTable}";\n`;
 
-    const newId = `q_create_view_${baseName}_${Date.now()}`;
-    const queryName = `Create ${baseName} View`;
-    const newQuery: SavedQuery = {
-      id: newId,
-      name: queryName,
-      description: `Pro-forma query to create view "${baseName}"`,
-      query: proFormaSql,
-      created_at: new Date().toISOString(),
-    };
+    const firstUserTable = schema.find(
+      (t) => t.type !== 'view' && !t.isSystem && !engine.isSystemTable(t.name)
+    )?.name;
+    const qView = SQLiteEngine.quoteIdent(baseName);
+    const createViewSql = firstUserTable
+      ? `CREATE VIEW ${qView} AS\nSELECT *\nFROM ${SQLiteEngine.quoteIdent(firstUserTable)};`
+      : `CREATE VIEW ${qView} AS\nSELECT 1 AS id, 'Sample row' AS label;`;
 
-    engine.saveQuery(newQuery);
-    handleOpenInIDE({
-      type: 'query',
-      id: newId,
-      name: queryName,
-      code: proFormaSql,
-    });
-    toastApi.info(`Opened view creation query "${queryName}" in IDE. Review and press Ctrl+Enter to execute or Ctrl+Shift+K to view results.`);
-  }, [handleOpenInIDE, toastApi]);
+    try {
+      const results = engine.exec(createViewSql);
+      const firstError = results.find((r) => r.error)?.error;
+      if (firstError) {
+        toastApi.error(`Could not create view "${baseName}": ${firstError}`);
+        return;
+      }
+
+      engine.notifyChange(true);
+      refreshDatabaseState();
+      handleOpenInIDE({
+        type: 'table',
+        name: baseName,
+      });
+      toastApi.success(
+        `Created view "${baseName}" under Views. Edit the SQL and press Ctrl+S to save changes, or Ctrl+Shift+K to view results.`
+      );
+    } catch (err: any) {
+      toastApi.error(`Could not create view "${baseName}": ${err?.message || 'Unknown SQL error'}`);
+    }
+  }, [handleOpenInIDE, refreshDatabaseState, toastApi]);
 
   // Add New Query
   const handleNewQuery = useCallback(() => {
@@ -1124,7 +1153,7 @@ export default function App() {
     }
     const newId = `q_${baseName.toLowerCase()}_${Date.now()}`;
     const firstTable = engine.getSchema().find((t) => !t.isSystem && !engine.isSystemTable(t.name))?.name || 'customers';
-    const querySql = `-- SQL Query\nSELECT * FROM "${firstTable}" LIMIT 25;\n`;
+    const querySql = `-- SQL Query\nSELECT * FROM ${SQLiteEngine.quoteIdent(firstTable)} LIMIT 25;\n`;
     const newQuery: SavedQuery = {
       id: newId,
       name: baseName,
@@ -1399,7 +1428,8 @@ export default function App() {
         getTables: () => engine.getSchema().map((s) => s.name),
         getSchema: () => engine.getSchema(),
         getTableData: (name, limit = 50) => {
-          const r = engine.query(`SELECT * FROM "${name}" LIMIT ${limit};`);
+          const safeLimit = Math.max(0, Math.floor(Number(limit) || 50));
+          const r = engine.query(`SELECT * FROM ${SQLiteEngine.quoteIdent(name)} LIMIT ${safeLimit};`);
           return { columns: r.columns, values: r.values };
         },
       },
@@ -1865,8 +1895,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.53', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.53', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.54', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.54', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -1911,7 +1941,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.53', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.54', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -1989,7 +2019,7 @@ export default function App() {
 
           const packageJson = {
             name: 'gawkyy-studio-app',
-            version: '1.5.3',
+            version: '1.5.4',
             private: true,
             type: 'module',
             description:
@@ -2062,7 +2092,7 @@ export default function App() {
           <p className="text-xs text-slate-400 leading-relaxed font-mono">{initError}</p>
           <button
             onClick={() => window.location.reload()}
-            className="w-full py-2 rounded bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"
+            className="w-full py-2 rounded bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition"
           >
             Retry Launch
           </button>
@@ -2496,7 +2526,7 @@ export default function App() {
             {deleteTarget.stage === 1 ? (
               <>
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-amber-950/80 border border-amber-600/60 flex items-center justify-center text-amber-400">
+                  <div className="w-10 h-10 rounded-full bg-red-950/80 border border-red-600/60 flex items-center justify-center text-red-400">
                     <AlertTriangle className="w-5 h-5" />
                   </div>
                   <div>
@@ -2513,7 +2543,7 @@ export default function App() {
                   <p className="text-slate-300">
                     Are you sure you want to remove this {deleteTarget.type} from the database?
                   </p>
-                  <p className="font-mono text-amber-400 font-semibold truncate">
+                  <p className="font-mono text-red-400 font-semibold truncate">
                     {deleteTarget.name}
                   </p>
                 </div>
@@ -2529,7 +2559,7 @@ export default function App() {
                     onClick={() =>
                       setDeleteTarget((prev) => (prev ? { ...prev, stage: 2 } : null))
                     }
-                    className="px-4 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shadow transition"
+                    className="px-4 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-semibold shadow transition"
                   >
                     Continue to Final Warning...
                   </button>
@@ -2543,7 +2573,7 @@ export default function App() {
                   </div>
                   <div>
                     <h3 className="font-bold text-sm text-white">
-                      ⚠️ Permanent Deletion Warning
+                      Permanent Deletion Warning
                     </h3>
                     <p className="text-xs text-red-400 font-semibold">
                       Step 2 of 2: Irreversible Action
@@ -2553,7 +2583,7 @@ export default function App() {
 
                 <div className="p-3 bg-red-950/30 border border-red-800/40 rounded-lg text-xs space-y-2">
                   <p className="text-red-200">
-                    This action <strong>CANNOT</strong> be undone. The {deleteTarget.type}{' '}
+                    This action <strong>cannot</strong> be undone. The {deleteTarget.type}{' '}
                     <strong className="text-white font-mono">"{deleteTarget.name}"</strong> will be permanently removed from your SQLite database.
                   </p>
                   <p className="text-slate-400 text-[11px]">
@@ -2587,7 +2617,7 @@ export default function App() {
           <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-xl p-5 shadow-2xl text-slate-100 space-y-4">
             <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
               <img src="/gawkyy-cat-64x64.png" alt="Gawkyy" className="w-4 h-4 rounded-full" />
-              <span>Gawkyy Dialog</span>
+              <span>{dialogConfig.title || 'Gawkyy Dialog'}</span>
             </h3>
             <p className="text-xs text-slate-300 leading-relaxed">{dialogConfig.message}</p>
             {dialogConfig.type === 'prompt' && (
@@ -2608,7 +2638,7 @@ export default function App() {
                   }}
                   className="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300"
                 >
-                  Cancel
+                  {dialogConfig.cancelLabel || 'Cancel'}
                 </button>
               )}
               <button
@@ -2618,9 +2648,9 @@ export default function App() {
                   else if (dialogConfig.type === 'prompt') dialogConfig.resolve(promptInput);
                   setDialogConfig(null);
                 }}
-                className="px-4 py-1 rounded bg-indigo-600 hover:bg-indigo-500 font-semibold text-xs text-white"
+                className="px-4 py-1 rounded bg-blue-600 hover:bg-blue-500 font-semibold text-xs text-white"
               >
-                OK
+                {dialogConfig.confirmLabel || 'OK'}
               </button>
             </div>
           </div>
@@ -2647,14 +2677,14 @@ export default function App() {
                 : t.type === 'error'
                 ? 'bg-red-950/90 border-red-500/40 text-red-200'
                 : t.type === 'warning'
-                ? 'bg-amber-950/90 border-amber-500/40 text-amber-200'
-                : 'bg-indigo-950/90 border-indigo-500/40 text-indigo-200'
+                ? 'bg-red-950/85 border-red-400/50 text-red-100'
+                : 'bg-blue-950/90 border-blue-500/40 text-blue-200'
             }`}
           >
             {t.type === 'success' && <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />}
             {t.type === 'error' && <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />}
-            {t.type === 'warning' && <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />}
-            {t.type === 'info' && <Info className="w-4 h-4 text-indigo-400 flex-shrink-0" />}
+            {t.type === 'warning' && <AlertTriangle className="w-4 h-4 text-red-300 flex-shrink-0" />}
+            {t.type === 'info' && <Info className="w-4 h-4 text-blue-400 flex-shrink-0" />}
             <span className="flex-1">{t.message}</span>
           </div>
         ))}

@@ -199,8 +199,8 @@ export const FiveRegionLayout: React.FC<FiveRegionLayoutProps> = ({
   ]);
 
   // Handle dividers styling
-  const dividerColor = isDark ? 'bg-slate-800 hover:bg-indigo-500/80 border-slate-700/60' : 'bg-slate-200 hover:bg-blue-400 border-slate-300';
-  const activeDividerColor = isDark ? 'bg-indigo-500' : 'bg-blue-500';
+  const dividerColor = isDark ? 'bg-slate-800 hover:bg-blue-500/80 border-slate-700/60' : 'bg-slate-200 hover:bg-blue-400 border-slate-300';
+  const activeDividerColor = 'bg-blue-500';
 
   // Mobile layout: Stack areas in order Top, Left, Middle, Right, Bottom
   if (isMobile) {
@@ -215,12 +215,10 @@ export const FiveRegionLayout: React.FC<FiveRegionLayoutProps> = ({
     );
   }
 
-  // Desktop / Tablet Grid Layout
+  // Desktop / Tablet Grid Layout (never uses user-select: none so text always remains selectable)
   return (
     <div
-      className={`flex flex-col h-screen w-screen overflow-hidden select-text relative ${
-        activeDrag ? 'select-none' : ''
-      } ${isDark ? 'bg-slate-900 text-slate-100' : 'bg-slate-50 text-slate-900'} ${className}`}
+      className={`flex flex-col h-screen w-screen overflow-hidden select-text relative ${isDark ? 'bg-slate-900 text-slate-100' : 'bg-slate-50 text-slate-900'} ${className}`}
     >
       {/* 1. TOP AREA */}
       {topContent && (

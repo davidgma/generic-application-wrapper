@@ -1075,18 +1075,26 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   }, [engine]);
 
   // Asynchronous query/view result computation for toggled view in IDE (Code <-> Preview/Data/Results/Report)
+  // Table/View previews default to 5,000 rows so large databases open instantaneously; users can load all rows on demand.
+  const IDE_TABLE_PREVIEW_LIMIT = 5000;
   const [toggledResultsState, setToggledResultsState] = useState<QueryResult[]>([]);
+  const [tablePreviewTruncated, setTablePreviewTruncated] = useState<boolean>(false);
+  const [fullLoadedTables, setFullLoadedTables] = useState<Record<string, boolean>>({});
   const lastExecutedTabContentRef = useRef<string>('');
   const queryResultsTabIdRef = useRef<string>('');
 
   useEffect(() => {
     if (!isViewToggled || !activeTab) {
       setToggledResultsState([]);
+      setTablePreviewTruncated(false);
       lastExecutedTabContentRef.current = '';
       return;
     }
 
-    const currentTabKey = `${activeTab.id}:${activeTab.type}:${activeTab.content}`;
+    const activeTableName =
+      activeTab.type === 'table' ? (activeTab.tableName || activeTab.title).replace(/\.sql$/i, '') : '';
+    const isFullTableLoad = activeTab.type === 'table' ? Boolean(fullLoadedTables[activeTableName]) : false;
+    const currentTabKey = `${activeTab.id}:${activeTab.type}:${activeTab.content}:full=${isFullTableLoad}`;
 
     // Only reuse queryResults from runCurrentQuery if they belong to this exact active tab
     if (
@@ -1100,6 +1108,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         }
         return r;
       });
+      setTablePreviewTruncated(false);
       setToggledResultsState(formatted);
       return;
     }
@@ -1112,14 +1121,23 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
     try {
       if (activeTab.type === 'table') {
-        const tableName = (activeTab.tableName || activeTab.title).replace(/\.sql$/i, '');
+        const tableName = activeTableName;
+        const qTable = SQLiteEngine.quoteIdent(tableName);
 
         // First try read-only SELECT * query which NEVER triggers notifyChange or reactivity loops
         try {
-          const { columns, values } = engine.query(`SELECT * FROM "${tableName}";`);
+          const previewSql = isFullTableLoad
+            ? `SELECT * FROM ${qTable};`
+            : `SELECT * FROM ${qTable} LIMIT ${IDE_TABLE_PREVIEW_LIMIT + 1};`;
+          const { columns, values } = engine.query(previewSql);
           if (!columns || columns.length === 0) {
+            setTablePreviewTruncated(false);
             setToggledResultsState([{ columns: ['Status'], values: [['Sql statement ran successfully']] }]);
+          } else if (!isFullTableLoad && values.length > IDE_TABLE_PREVIEW_LIMIT) {
+            setTablePreviewTruncated(true);
+            setToggledResultsState([{ columns, values: values.slice(0, IDE_TABLE_PREVIEW_LIMIT) }]);
           } else {
+            setTablePreviewTruncated(false);
             setToggledResultsState([{ columns, values }]);
           }
           return;
@@ -1127,6 +1145,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           // Fallback if SELECT failed
         }
 
+        setTablePreviewTruncated(false);
         let execRes: QueryResult[] = [];
         if (activeTab.content && activeTab.content.trim()) {
           try {
@@ -1148,6 +1167,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
         setToggledResultsState([{ columns: ['Status'], values: [['Sql statement ran successfully']] }]);
       } else if (activeTab.type === 'query' || activeTab.type === 'sql') {
+        setTablePreviewTruncated(false);
         if (!activeTab.content || !activeTab.content.trim()) {
           setToggledResultsState([{ columns: ['Status'], values: [['Sql statement ran successfully']] }]);
           return;
@@ -1167,9 +1187,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         }
       }
     } catch (err: any) {
+      setTablePreviewTruncated(false);
       setToggledResultsState([{ columns: ['Error'], values: [[err.message || String(err)]], error: err.message }]);
     }
-  }, [isViewToggled, activeTabId, activeTab?.type, activeTab?.content, activeTab?.tableName, activeTab?.title, queryResults, dbVersion, engine]);
+  }, [isViewToggled, activeTabId, activeTab?.type, activeTab?.content, activeTab?.tableName, activeTab?.title, queryResults, dbVersion, engine, fullLoadedTables]);
 
   // Unified Rename & Save As Dialog State (supports Components, Tables, Views, Queries, Reports)
   interface IDEObjectTarget {
@@ -1200,9 +1221,9 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     items: ExplorerContextMenuItem[];
   } | null>(null);
 
-  // Schema state for autocompletion and explorer
+  // Schema state for autocompletion and explorer (depends on dbVersion only so typing in Monaco never re-queries SQLite)
   const schema = useMemo(() => engine.getSchema(), [engine, dbVersion]);
-  const allPlugins = useMemo(() => engine.getPlugins(), [engine, tabs, dbVersion]);
+  const allPlugins = useMemo(() => engine.getPlugins(), [engine, dbVersion]);
   const userPlugins = useMemo(() => allPlugins.filter((p) => !isSystemPlugin(p)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [allPlugins]);
   const systemPlugins = useMemo(() => allPlugins.filter((p) => isSystemPlugin(p)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [allPlugins]);
 
@@ -1211,7 +1232,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     (table: TableSchema) => {
       if (table.columns && table.columns.length > 0) return table.columns;
       try {
-        const res = engine.query(`PRAGMA table_info("${table.name}");`);
+        const res = engine.query(`PRAGMA table_info(${SQLiteEngine.quoteIdent(table.name)});`);
         if (res && res.values) {
           return res.values.map((c: any) => ({
             cid: Number(c[0]),
@@ -1248,8 +1269,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   );
   const allTables = useMemo(() => [...userTables, ...systemTables], [userTables, systemTables]);
   const allViews = useMemo(() => [...userViews, ...systemViews], [userViews, systemViews]);
-  const allQueries = useMemo(() => engine.getSavedQueries(), [engine, tabs, dbVersion]);
-  const allReports = useMemo(() => engine.getSavedReports(), [engine, tabs, dbVersion]);
+  const allQueries = useMemo(() => engine.getSavedQueries(), [engine, dbVersion]);
+  const allReports = useMemo(() => engine.getSavedReports(), [engine, dbVersion]);
 
   // Active item highlighting helper for Explorer Tree
   const isItemActive = useCallback(
@@ -2602,7 +2623,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         );
         if (!silent) gawContext?.toast?.success?.(`Saved ${currentTab.title}`);
       } catch (err: any) {
-        alert('Invalid JSON in Report configuration: ' + err.message);
+        gawContext?.toast?.error?.('Invalid JSON in Report configuration: ' + (err?.message || String(err)));
       }
     } else if (currentTab.type === 'sql' || currentTab.type === 'query') {
       const queryName = currentTab.title.replace(/\.sql$/i, '');
@@ -3632,7 +3653,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       counter++;
       baseName = `new_table_${counter}`;
     }
-    const proFormaSql = `-- Pro-forma statement to create a new table\nDROP TABLE IF EXISTS "${baseName}";\n\nCREATE TABLE "${baseName}" (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL,\n  description TEXT,\n  created_at DATETIME DEFAULT CURRENT_TIMESTAMP\n);\n`;
+    const qTable = SQLiteEngine.quoteIdent(baseName);
+    const proFormaSql = `-- Pro-forma statement to create a new table\nDROP TABLE IF EXISTS ${qTable};\n\nCREATE TABLE ${qTable} (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL,\n  description TEXT,\n  created_at DATETIME DEFAULT CURRENT_TIMESTAMP\n);\n`;
 
     const newId = `q_create_${baseName}_${Date.now()}`;
     const queryName = `Create ${baseName} Table`;
@@ -3672,10 +3694,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     const firstUserTable = schema.find(
       (t) => t.type !== 'view' && !t.isSystem && !engine.isSystemTable(t.name)
     )?.name;
-    const escapedViewName = baseName.replace(/"/g, '""');
+    const qView = SQLiteEngine.quoteIdent(baseName);
     const createViewSql = firstUserTable
-      ? `CREATE VIEW "${escapedViewName}" AS\nSELECT *\nFROM "${firstUserTable.replace(/"/g, '""')}";`
-      : `CREATE VIEW "${escapedViewName}" AS\nSELECT 1 AS id, 'Sample row' AS label;`;
+      ? `CREATE VIEW ${qView} AS\nSELECT *\nFROM ${SQLiteEngine.quoteIdent(firstUserTable)};`
+      : `CREATE VIEW ${qView} AS\nSELECT 1 AS id, 'Sample row' AS label;`;
 
     try {
       const results = engine.exec(createViewSql);
@@ -3718,7 +3740,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }
     const newId = `q_${baseName.toLowerCase()}_${Date.now()}`;
     const firstTable = engine.getSchema().find((t) => !t.isSystem && !engine.isSystemTable(t.name))?.name || 'customers';
-    const querySql = `-- SQL Query\nSELECT * FROM "${firstTable}" LIMIT 25;\n`;
+    const querySql = `-- SQL Query\nSELECT * FROM ${SQLiteEngine.quoteIdent(firstTable)} LIMIT 25;\n`;
     const now = new Date().toISOString();
 
     engine.saveQuery({
@@ -6523,7 +6545,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                               <div className="flex items-center gap-1.5 min-w-0 truncate">
                                                 {col.pk ? (
                                                   <span
-                                                    className="text-[9px] font-bold font-mono px-1 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30 flex-shrink-0"
+                                                    className="text-[9px] font-bold font-mono px-1 rounded bg-blue-500/20 text-blue-400 border border-blue-500/30 flex-shrink-0"
                                                     title="Primary Key"
                                                   >
                                                     PK
@@ -6535,7 +6557,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                                   {col.name}
                                                 </span>
                                               </div>
-                                              <span className={`text-[10px] font-mono flex-shrink-0 uppercase ${
+                                              <span className={`text-[10px] font-mono flex-shrink-0 ${
                                                 isDark ? 'text-slate-400' : 'text-slate-500'
                                               }`}>
                                                 {col.type || 'TEXT'}
@@ -6657,7 +6679,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                                 <div className="flex items-center gap-1.5 min-w-0 truncate">
                                                   {col.pk ? (
                                                     <span
-                                                      className="text-[9px] font-bold font-mono px-1 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30 flex-shrink-0"
+                                                      className="text-[9px] font-bold font-mono px-1 rounded bg-blue-500/20 text-blue-400 border border-blue-500/30 flex-shrink-0"
                                                       title="Primary Key"
                                                     >
                                                       PK
@@ -6669,7 +6691,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                                     {col.name}
                                                   </span>
                                                 </div>
-                                                <span className={`text-[10px] font-mono flex-shrink-0 uppercase ${
+                                                <span className={`text-[10px] font-mono flex-shrink-0 ${
                                                   isDark ? 'text-slate-400' : 'text-slate-500'
                                                 }`}>
                                                   {col.type || 'TEXT'}
@@ -6832,7 +6854,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                                   {col.name}
                                                 </span>
                                               </div>
-                                              <span className={`text-[10px] font-mono flex-shrink-0 uppercase ${
+                                              <span className={`text-[10px] font-mono flex-shrink-0 ${
                                                 isDark ? 'text-slate-400' : 'text-slate-500'
                                               }`}>
                                                 {col.type || 'TEXT'}
@@ -6957,7 +6979,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                                     {col.name}
                                                   </span>
                                                 </div>
-                                                <span className={`text-[10px] font-mono flex-shrink-0 uppercase ${
+                                                <span className={`text-[10px] font-mono flex-shrink-0 ${
                                                   isDark ? 'text-slate-400' : 'text-slate-500'
                                                 }`}>
                                                   {col.type || 'TEXT'}
@@ -7168,18 +7190,18 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                 <div className="space-y-3">
                   {/* Prettier Extension */}
                   <div className={`p-3 rounded-xl space-y-2 border ${
-                    isDark ? 'bg-[#1e1e1e] border-indigo-700/60' : 'bg-white border-indigo-200 shadow-2xs'
+                    isDark ? 'bg-[#1e1e1e] border-blue-700/60' : 'bg-white border-blue-200 shadow-2xs'
                   }`}>
                     <div className="flex items-start justify-between">
                       <div>
                         <div className={`flex items-center gap-1.5 font-bold ${isDark ? 'text-white' : 'text-slate-950'}`}>
-                          <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                          <Sparkles className="w-3.5 h-3.5 text-blue-500" />
                           <span>Prettier Formatter</span>
                         </div>
                         <p className={`text-[10px] font-mono ${isDark ? 'text-emerald-400' : 'text-emerald-700 font-bold'}`}>v3.4.2 Installed & Active</p>
                       </div>
                       <span className={`px-1.5 py-0.5 rounded text-[9px] font-medium border ${
-                        isDark ? 'bg-indigo-950 border-indigo-700/50 text-indigo-300' : 'bg-indigo-50 border-indigo-200 text-indigo-700 font-bold'
+                        isDark ? 'bg-blue-950 border-blue-700/50 text-blue-300' : 'bg-blue-50 border-blue-200 text-blue-700 font-bold'
                       }`}>
                         Default
                       </span>
@@ -7198,14 +7220,14 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                             safeStorage.setItem('gaw_format_on_save', String(next));
                             gawContext?.eventBus?.emit?.('ide_editor_prefs_changed', { formatOnSave: next });
                           }}
-                          className="rounded text-indigo-500 focus:ring-0"
+                          className="rounded text-blue-500 focus:ring-0"
                         />
                         <span>Format On Save</span>
                       </label>
                       <button
                         onClick={handleFormatDocument}
                         disabled={isFormatting}
-                        className="w-full py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow transition active:scale-95 cursor-pointer"
+                        className="w-full py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow transition active:scale-95 cursor-pointer"
                       >
                         Format Document (Shift+Alt+F)
                       </button>
@@ -7231,7 +7253,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                   }`}>
                     <div className={`font-bold flex items-center justify-between ${isDark ? 'text-white' : 'text-slate-950'}`}>
                       <span>SQLite WASM Inspector</span>
-                      <span className={`text-[10px] font-mono ${isDark ? 'text-indigo-400' : 'text-indigo-700 font-bold'}`}>Active</span>
+                      <span className={`text-[10px] font-mono ${isDark ? 'text-blue-400' : 'text-blue-700 font-bold'}`}>Active</span>
                     </div>
                     <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-800'}`}>
                       Direct engine schema query introspection & performance profiling.
@@ -7290,11 +7312,11 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     {tab.type === 'plugin' ? (
                       <FileCode className="w-3.5 h-3.5 text-emerald-400" />
                     ) : tab.type === 'table' ? (
-                      <TableIcon className="w-3.5 h-3.5 text-amber-400" />
+                      <TableIcon className="w-3.5 h-3.5 text-emerald-400" />
                     ) : tab.type === 'report' ? (
                       <FileText className="w-3.5 h-3.5 text-emerald-400" />
                     ) : (
-                      <Database className="w-3.5 h-3.5 text-indigo-400" />
+                      <Database className="w-3.5 h-3.5 text-blue-400" />
                     )}
                     <span className="truncate max-w-[140px]">
                       {displayTitle}
@@ -7375,7 +7397,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                       isDark ? 'bg-[#252526] border-[#333333] text-white' : 'bg-[#f3f3f3] border-[#e5e5e5] text-slate-800 shadow-2xs'
                     }`}>
                       <div className="flex items-center gap-2 font-bold">
-                        <TableIcon className="w-4 h-4 text-amber-400" />
+                        <TableIcon className="w-4 h-4 text-emerald-400" />
                         <span>{isViewInDb ? 'SQL View Results' : 'Table Data Grid'}: {tableName}</span>
                       </div>
                       <button
@@ -7389,11 +7411,37 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                         Switch to {isViewInDb ? 'View SQL' : 'Table DDL'} (Ctrl+Shift+K)
                       </button>
                     </div>
+                    {tablePreviewTruncated && (
+                      <div
+                        className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b text-xs flex-shrink-0 ${
+                          isDark
+                            ? 'bg-blue-950/50 border-blue-800/60 text-blue-200'
+                            : 'bg-blue-50 border-blue-200 text-blue-800'
+                        }`}
+                      >
+                        <span>
+                          Showing the first {IDE_TABLE_PREVIEW_LIMIT.toLocaleString()} rows for a fast preview.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFullLoadedTables((prev) => ({
+                              ...prev,
+                              [tableName]: true,
+                            }))
+                          }
+                          className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition cursor-pointer"
+                        >
+                          Load all rows
+                        </button>
+                      </div>
+                    )}
                     <div className="flex-1 min-h-0 p-3 overflow-y-auto">
                       <QueryGrid
                         result={toggledResultsState[0] || { columns: [], values: [] }}
                         onOpenInSpreadsheet={handleIDEOpenSpreadsheet}
                         title={tableName}
+                        tableName={tableName}
                         theme={theme}
                       />
                     </div>
@@ -7413,7 +7461,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                       isDark ? 'bg-[#252526] border-[#333333] text-white' : 'bg-[#f3f3f3] border-[#e5e5e5] text-slate-800 shadow-2xs'
                     }`}>
                       <div className="flex items-center gap-2 font-bold">
-                        <Database className="w-4 h-4 text-indigo-400" />
+                        <Database className="w-4 h-4 text-blue-400" />
                         <span>Query Results: {queryName}</span>
                       </div>
                       <button
@@ -7714,7 +7762,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                   }`}
                 >
                   <span className="font-bold flex items-center gap-1.5">
-                    <Eye className="w-3.5 h-3.5 text-indigo-400" />
+                    <Eye className="w-3.5 h-3.5 text-blue-400" />
                     <span>Live Sandboxed Component Preview</span>
                   </span>
                   <button
@@ -8156,7 +8204,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.53 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.54 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.1'}

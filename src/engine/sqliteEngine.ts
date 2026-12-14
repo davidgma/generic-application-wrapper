@@ -545,6 +545,19 @@ export class SQLiteEngine {
     await this.isInitializing;
   }
 
+  /**
+   * Safely wraps a SQLite identifier (table, view, or column name) in double quotes,
+   * escaping any embedded double-quote characters per SQLite identifier rules.
+   * Reference: https://www.sqlite.org/lang_keywords.html
+   */
+  public static quoteIdent(ident: string): string {
+    return `"${String(ident).replace(/"/g, '""')}"`;
+  }
+
+  public quoteIdent(ident: string): string {
+    return SQLiteEngine.quoteIdent(ident);
+  }
+
   public subscribe(listener: (isUserMutation?: boolean) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -1470,8 +1483,8 @@ export class SQLiteEngine {
         const type = (row[1] === 'view' ? 'view' : 'table') as 'table' | 'view';
         const isSystem = this.isSystemTable(name);
 
-        // Column info via PRAGMA
-        const colRes = this.query(`PRAGMA table_info("${name}");`);
+        // Column info via PRAGMA (identifier safely double-quote escaped)
+        const colRes = this.query(`PRAGMA table_info(${SQLiteEngine.quoteIdent(name)});`);
         const columns: ColumnInfo[] = colRes.values.map((c) => ({
           cid: Number(c[0]),
           name: String(c[1]),
@@ -2485,7 +2498,8 @@ export class SQLiteEngine {
   }
 
   public getRecreateTableSQL(tableName: string): string {
-    if (!this.db) return `DROP TABLE IF EXISTS "${tableName}";\n\nCREATE TABLE "${tableName}" (\n  "id" TEXT PRIMARY KEY\n);\n`;
+    const qTable = SQLiteEngine.quoteIdent(tableName);
+    if (!this.db) return `DROP TABLE IF EXISTS ${qTable};\n\nCREATE TABLE ${qTable} (\n  "id" TEXT PRIMARY KEY\n);\n`;
     try {
       const res = this.query("SELECT type, sql FROM sqlite_master WHERE (type='table' OR type='view') AND name = ?;", [tableName]);
       let createDdl = '';
@@ -2494,7 +2508,7 @@ export class SQLiteEngine {
         if (res.values[0][0] === 'view') isView = true;
         createDdl = String(res.values[0][1]).trim();
       } else {
-        const colRes = this.query(`PRAGMA table_info("${tableName}");`);
+        const colRes = this.query(`PRAGMA table_info(${qTable});`);
         if (colRes.values.length > 0) {
           const colDefs = colRes.values.map((col: any[]) => {
             const name = col[1];
@@ -2502,24 +2516,25 @@ export class SQLiteEngine {
             const notNull = col[3] ? ' NOT NULL' : '';
             const dflt = col[4] !== null && col[4] !== undefined ? ` DEFAULT ${col[4]}` : '';
             const pk = col[5] ? ' PRIMARY KEY' : '';
-            return `  "${name}" ${type}${pk}${notNull}${dflt}`;
+            return `  ${SQLiteEngine.quoteIdent(name)} ${type}${pk}${notNull}${dflt}`;
           });
-          createDdl = `CREATE TABLE "${tableName}" (\n${colDefs.join(',\n')}\n);`;
+          createDdl = `CREATE TABLE ${qTable} (\n${colDefs.join(',\n')}\n);`;
         } else {
-          createDdl = `CREATE TABLE IF NOT EXISTS "${tableName}" (\n  "id" TEXT PRIMARY KEY\n);`;
+          createDdl = `CREATE TABLE IF NOT EXISTS ${qTable} (\n  "id" TEXT PRIMARY KEY\n);`;
         }
       }
       if (!createDdl.endsWith(';')) {
         createDdl += ';';
       }
-      return `DROP ${isView ? 'VIEW' : 'TABLE'} IF EXISTS "${tableName}";\n\n${createDdl}\n`;
+      return `DROP ${isView ? 'VIEW' : 'TABLE'} IF EXISTS ${qTable};\n\n${createDdl}\n`;
     } catch (e) {
       console.error('getRecreateTableSQL error:', e);
-      return `DROP TABLE IF EXISTS "${tableName}";\n\nCREATE TABLE "${tableName}" (\n  "id" TEXT PRIMARY KEY\n);\n`;
+      return `DROP TABLE IF EXISTS ${qTable};\n\nCREATE TABLE ${qTable} (\n  "id" TEXT PRIMARY KEY\n);\n`;
     }
   }
 
   public getTableIDEScript(tableName: string): string {
+    const qTable = SQLiteEngine.quoteIdent(tableName);
     const isSystem = this.isSystemTable(tableName);
     let createSql = '';
     let isView = false;
@@ -2529,7 +2544,7 @@ export class SQLiteEngine {
         if (res.values[0][0] === 'view') isView = true;
         createSql = String(res.values[0][1]).trim();
       } else {
-        const colRes = this.query(`PRAGMA table_info("${tableName}");`);
+        const colRes = this.query(`PRAGMA table_info(${qTable});`);
         if (colRes.values.length > 0) {
           const colDefs = colRes.values.map((col: any[]) => {
             const name = col[1];
@@ -2537,15 +2552,15 @@ export class SQLiteEngine {
             const notNull = col[3] ? ' NOT NULL' : '';
             const dflt = col[4] !== null && col[4] !== undefined ? ` DEFAULT ${col[4]}` : '';
             const pk = col[5] ? ' PRIMARY KEY' : '';
-            return `  "${name}" ${type}${pk}${notNull}${dflt}`;
+            return `  ${SQLiteEngine.quoteIdent(name)} ${type}${pk}${notNull}${dflt}`;
           });
-          createSql = `CREATE TABLE "${tableName}" (\n${colDefs.join(',\n')}\n);`;
+          createSql = `CREATE TABLE ${qTable} (\n${colDefs.join(',\n')}\n);`;
         } else {
-          createSql = `CREATE TABLE IF NOT EXISTS "${tableName}" (\n  "id" TEXT PRIMARY KEY\n);`;
+          createSql = `CREATE TABLE IF NOT EXISTS ${qTable} (\n  "id" TEXT PRIMARY KEY\n);`;
         }
       }
     } catch (e) {
-      createSql = `CREATE TABLE "${tableName}" (\n  "id" TEXT PRIMARY KEY\n);`;
+      createSql = `CREATE TABLE ${qTable} (\n  "id" TEXT PRIMARY KEY\n);`;
     }
     if (!createSql.endsWith(';')) {
       createSql += ';';
@@ -2747,10 +2762,11 @@ export class SQLiteEngine {
       }
     } catch (e) {}
 
+    const qTable = SQLiteEngine.quoteIdent(tableName);
     if (isView) {
-      this.run(`DROP VIEW IF EXISTS "${tableName}";`);
+      this.run(`DROP VIEW IF EXISTS ${qTable};`);
     } else {
-      this.run(`DROP TABLE IF EXISTS "${tableName}";`);
+      this.run(`DROP TABLE IF EXISTS ${qTable};`);
     }
     this.notifyChange(true);
   }
@@ -2848,8 +2864,9 @@ export class SQLiteEngine {
       // Check for any conflicting schemas on shared tables
       for (const [tblName] of extTableMap.entries()) {
         if (intTableMap.has(tblName)) {
-          const extCols = extDb.exec(`PRAGMA table_info("${tblName}");`);
-          const intCols = this.db.exec(`PRAGMA table_info("${tblName}");`);
+          const qTbl = SQLiteEngine.quoteIdent(tblName);
+          const extCols = extDb.exec(`PRAGMA table_info(${qTbl});`);
+          const intCols = this.db.exec(`PRAGMA table_info(${qTbl});`);
           const extColNames = (extCols[0]?.values || []).map((r) => r[1] as string);
           const intColNames = (intCols[0]?.values || []).map((r) => r[1] as string);
 
@@ -2870,12 +2887,13 @@ export class SQLiteEngine {
         // A. Import any tables present in externalDb but missing in internalDb
         for (const [tblName, createSql] of extTableMap.entries()) {
           if (!intTableMap.has(tblName)) {
+            const qTbl = SQLiteEngine.quoteIdent(tblName);
             this.db.run(createSql);
-            const rows = extDb.exec(`SELECT * FROM "${tblName}";`);
+            const rows = extDb.exec(`SELECT * FROM ${qTbl};`);
             if (rows.length > 0 && rows[0].values) {
-              const cols = rows[0].columns.map((c) => `"${c}"`).join(', ');
+              const cols = rows[0].columns.map((c) => SQLiteEngine.quoteIdent(c)).join(', ');
               const placeholders = rows[0].columns.map(() => '?').join(', ');
-              const insertStmt = this.db.prepare(`INSERT INTO "${tblName}" (${cols}) VALUES (${placeholders});`);
+              const insertStmt = this.db.prepare(`INSERT INTO ${qTbl} (${cols}) VALUES (${placeholders});`);
               for (const v of rows[0].values) {
                 insertStmt.run(v);
               }
@@ -2887,23 +2905,25 @@ export class SQLiteEngine {
         // B. Reconcile shared tables (such as t_settings, t_plugins, t_queries, t_reports, or user tables)
         for (const [tblName] of extTableMap.entries()) {
           if (intTableMap.has(tblName)) {
-            const pkInfo = this.db.exec(`PRAGMA table_info("${tblName}");`);
+            const qTbl = SQLiteEngine.quoteIdent(tblName);
+            const pkInfo = this.db.exec(`PRAGMA table_info(${qTbl});`);
             const pks = (pkInfo[0]?.values || []).filter((r) => Number(r[5]) > 0).map((r) => r[1] as string);
 
             if (pks.length === 1) {
               const pkCol = pks[0];
-              const extRows = extDb.exec(`SELECT * FROM "${tblName}";`);
+              const qPkCol = SQLiteEngine.quoteIdent(pkCol);
+              const extRows = extDb.exec(`SELECT * FROM ${qTbl};`);
               if (extRows.length > 0 && extRows[0].values) {
                 const colNames = extRows[0].columns;
                 const pkIdx = colNames.indexOf(pkCol);
 
                 for (const extRow of extRows[0].values) {
                   const pkVal = extRow[pkIdx];
-                  const existing = this.db.exec(`SELECT * FROM "${tblName}" WHERE "${pkCol}" = ?;`, [pkVal]);
+                  const existing = this.db.exec(`SELECT * FROM ${qTbl} WHERE ${qPkCol} = ?;`, [pkVal]);
                   if (existing.length === 0 || existing[0].values.length === 0) {
-                    const cols = colNames.map((c) => `"${c}"`).join(', ');
+                    const cols = colNames.map((c) => SQLiteEngine.quoteIdent(c)).join(', ');
                     const placeholders = colNames.map(() => '?').join(', ');
-                    const stmt = this.db.prepare(`INSERT INTO "${tblName}" (${cols}) VALUES (${placeholders});`);
+                    const stmt = this.db.prepare(`INSERT INTO ${qTbl} (${cols}) VALUES (${placeholders});`);
                     stmt.run(extRow);
                     stmt.free();
                   } else {
@@ -2915,8 +2935,8 @@ export class SQLiteEngine {
                         const extUp = String(extRow[updatedIdx]);
                         const intUp = String(intRow[updatedIdx]);
                         if (extUp > intUp) {
-                          const sets = colNames.map((c) => `"${c}" = ?`).join(', ');
-                          const stmt = this.db.prepare(`UPDATE "${tblName}" SET ${sets} WHERE "${pkCol}" = ?;`);
+                          const sets = colNames.map((c) => `${SQLiteEngine.quoteIdent(c)} = ?`).join(', ');
+                          const stmt = this.db.prepare(`UPDATE ${qTbl} SET ${sets} WHERE ${qPkCol} = ?;`);
                           stmt.run([...extRow, pkVal]);
                           stmt.free();
                         }

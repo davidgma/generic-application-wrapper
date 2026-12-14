@@ -1,3 +1,9 @@
+/**
+ * Official Documentation:
+ * - React Hooks (useState, useEffect): https://react.dev/reference/react
+ * - Tailwind CSS v4: https://tailwindcss.com/docs
+ * - Lucide React Icons: https://lucide.dev/guide/packages/lucide-react
+ */
 import React, { useState, useEffect } from 'react';
 import { Settings, X, AppWindow, Check } from 'lucide-react';
 import { SQLiteEngine } from '../engine/sqliteEngine';
@@ -60,7 +66,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }`}>
         <div className={`flex items-center justify-between pb-3 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
           <div className="flex items-center gap-2">
-            <Settings className="w-5 h-5 text-indigo-500" />
+            <Settings className="w-5 h-5 text-blue-500" />
             <h2 className={`text-base font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>Application & System Settings</h2>
           </div>
           <button onClick={onClose} className={`p-1 transition ${isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'}`}>
@@ -74,7 +80,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <AppWindow className="w-4 h-4 text-emerald-500" />
-                <h3 className="font-bold text-emerald-500 uppercase tracking-wider text-[11px]">Application Settings (t_gaw_settings)</h3>
+                <h3 className="font-bold text-emerald-500 tracking-wider text-[11px]">Application Settings (t_gaw_settings)</h3>
               </div>
               <span className="text-[10px] font-mono text-slate-400">SQLite Database</span>
             </div>
@@ -92,7 +98,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={appName}
                   onChange={(e) => setAppName(e.target.value)}
                   placeholder="New App"
-                  className={`w-full px-3 py-1.5 rounded-lg border text-xs focus:outline-none focus:border-indigo-500 ${
+                  className={`w-full px-3 py-1.5 rounded-lg border text-xs focus:outline-none focus:border-blue-500 ${
                     isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                   }`}
                 />
@@ -107,7 +113,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={appDescription}
                   onChange={(e) => setAppDescription(e.target.value)}
                   placeholder="Custom Application Description"
-                  className={`w-full px-3 py-1.5 rounded-lg border text-xs focus:outline-none focus:border-indigo-500 ${
+                  className={`w-full px-3 py-1.5 rounded-lg border text-xs focus:outline-none focus:border-blue-500 ${
                     isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                   }`}
                 />
@@ -122,7 +128,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={initialPlugin}
                   onChange={(e) => setInitialPlugin(e.target.value)}
                   placeholder="main"
-                  className={`w-full px-3 py-1.5 rounded-lg border text-xs focus:outline-none focus:border-indigo-500 font-mono ${
+                  className={`w-full px-3 py-1.5 rounded-lg border text-xs focus:outline-none focus:border-blue-500 font-mono ${
                     isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                   }`}
                 />
@@ -149,7 +155,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Appearance Theme (Browser Local Storage) */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-indigo-500 uppercase tracking-wider text-[11px]">Visual Appearance (Browser Local Storage)</h3>
+              <h3 className="font-bold text-blue-500 tracking-wider text-[11px]">Visual Appearance (Browser Local Storage)</h3>
               <span className="text-[10px] font-mono text-slate-400">key: gaw_theme</span>
             </div>
             <div>
@@ -162,7 +168,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => onThemeChange('vs-dark')}
                   className={`flex-1 py-2 rounded-lg border text-xs font-semibold transition ${
                     theme === 'vs-dark'
-                      ? 'bg-indigo-600 border-indigo-500 text-white shadow-md'
+                      ? 'bg-blue-600 border-blue-500 text-white shadow-md'
                       : isDark
                       ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-750'
                       : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
@@ -175,7 +181,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => onThemeChange('vs-light')}
                   className={`flex-1 py-2 rounded-lg border text-xs font-semibold transition ${
                     theme === 'vs-light'
-                      ? 'bg-indigo-600 border-indigo-500 text-white shadow-md'
+                      ? 'bg-blue-600 border-blue-500 text-white shadow-md'
                       : isDark
                       ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-750'
                       : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
@@ -194,7 +200,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               handleSaveAppSettings();
               onClose();
             }}
-            className={`px-4 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow transition`}
+            className="px-4 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow transition"
           >
             Done
           </button>

@@ -73,11 +73,6 @@ p, span, td, th, h1, h2, h3, h4, h5, h6, pre, code, blockquote, label, div, sect
   -webkit-user-select: all !important;
 }
 
-.select-none {
-  user-select: text !important;
-  -webkit-user-select: text !important;
-}
-
 @media print {
   @page {
     margin: 1.5cm;

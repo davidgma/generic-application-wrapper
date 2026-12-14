@@ -1,3 +1,8 @@
+/**
+ * Official Documentation:
+ * - React DOM createRoot: https://react.dev/reference/react-dom/client/createRoot
+ * - React Error Boundaries: https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary
+ */
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
@@ -47,7 +52,7 @@ class RootErrorBoundary extends Component<Props, State> {
             <div className="flex gap-2 pt-2">
               <button
                 onClick={() => window.location.reload()}
-                className="flex-1 py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white transition shadow"
+                className="flex-1 py-2 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white transition shadow"
               >
                 Reload Application
               </button>

@@ -118,7 +118,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
           )}
           <button
             onClick={handlePrint}
-            className="flex items-center gap-1.5 px-4 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md transition"
+            className="flex items-center gap-1.5 px-4 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow-md transition"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>Print / Save as PDF</span>
@@ -132,7 +132,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
           {/* Header Branding */}
           <div className="border-b-2 border-slate-900 pb-6 mb-8 flex flex-wrap justify-between items-start gap-4">
             <div>
-              <div className="text-xs uppercase font-extrabold tracking-widest text-indigo-700">
+              <div className="text-xs font-extrabold tracking-widest text-blue-700">
                 {config.companyName || 'Northwind Global Corp'}
               </div>
               <h1 className="text-2xl sm:text-3xl font-black text-slate-900 mt-1 tracking-tight">
@@ -167,7 +167,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
                 </div>
               )}
               <div>
-                <span className="inline-block px-2 py-0.5 text-[10px] font-bold rounded bg-slate-100 text-slate-700 border border-slate-300 uppercase tracking-wider">
+                <span className="inline-block px-2 py-0.5 text-[10px] font-bold rounded bg-slate-100 text-slate-700 border border-slate-300 tracking-wider">
                   Official Record
                 </span>
               </div>
@@ -202,7 +202,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
                     key={kpi.id}
                     className="p-4 rounded-lg bg-slate-50 border border-slate-200 shadow-sm print:border-slate-300"
                   >
-                    <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                    <span className="text-xs font-bold text-slate-500 tracking-wider">
                       {kpi.title}
                     </span>
                     <div className="text-2xl font-black text-slate-900 mt-1">
@@ -237,7 +237,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
 
                 return (
                   <div key={chart.id} className="p-5 rounded-lg border border-slate-200 bg-slate-50/50">
-                    <h3 className="text-sm font-bold text-slate-800 mb-4 uppercase tracking-wider">
+                    <h3 className="text-sm font-bold text-slate-800 mb-4 tracking-wider">
                       {chart.title}
                     </h3>
 
@@ -256,7 +256,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
                                 className="h-full rounded-full transition-all duration-500"
                                 style={{
                                   width: `${Math.max(pct, 2)}%`,
-                                  backgroundColor: chart.color || '#4f46e5',
+                                  backgroundColor: chart.color || '#2563eb',
                                 }}
                               />
                             </div>
@@ -281,7 +281,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
 
                 return (
                   <div key={tableCfg.id}>
-                    <h3 className="text-sm font-bold text-slate-900 mb-2 uppercase tracking-wider">
+                    <h3 className="text-sm font-bold text-slate-900 mb-2 tracking-wider">
                       {tableCfg.title || 'Data Breakdown'}
                     </h3>
                     <div className="overflow-x-auto border border-slate-300 rounded">
@@ -324,7 +324,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
 
           {/* Commentary & Notes */}
           {config.notes && (
-            <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 mb-8">
+            <div className="p-4 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900 mb-8">
               <strong className="block font-semibold mb-1">Executive Notes:</strong>
               <p className="whitespace-pre-wrap">{config.notes}</p>
             </div>
