@@ -4,13 +4,26 @@
  * - React Hooks (useState): https://react.dev/reference/react/useState
  * - Tailwind CSS v4: https://tailwindcss.com/docs
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { Download, Smartphone, X } from 'lucide-react';
 
 export const PWAInstallButton: React.FC<{ className?: string; compact?: boolean }> = ({ className = '', compact = false }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  // Close the iOS install guide modal on Escape
+  useEffect(() => {
+    if (!showIOSGuide) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowIOSGuide(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showIOSGuide]);
 
   if (isInstalled) {
     return null;
@@ -42,14 +55,27 @@ export const PWAInstallButton: React.FC<{ className?: string; compact?: boolean 
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-            <div className="w-full max-w-sm rounded-xl bg-slate-900 border border-slate-700 p-5 shadow-2xl text-slate-100">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ios-install-guide-title"
+            onClick={() => setShowIOSGuide(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-xl bg-slate-900 border border-slate-700 p-5 shadow-2xl text-slate-100"
+            >
               <div className="flex items-center justify-between pb-3 border-b border-slate-800">
                 <div className="flex items-center gap-2">
                   <Smartphone className="w-5 h-5 text-blue-400" />
-                  <h3 className="text-base font-semibold">Install Gawkyy on iOS</h3>
+                  <h3 id="ios-install-guide-title" className="text-base font-semibold">
+                    Install Gawkyy on iOS
+                  </h3>
                 </div>
                 <button
+                  type="button"
+                  aria-label="Close iOS install guide"
                   onClick={() => setShowIOSGuide(false)}
                   className="text-slate-400 hover:text-slate-200 p-1"
                 >
@@ -71,6 +97,7 @@ export const PWAInstallButton: React.FC<{ className?: string; compact?: boolean 
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setShowIOSGuide(false)}
                 className="mt-5 w-full rounded bg-slate-800 hover:bg-slate-700 py-2 text-xs font-semibold text-slate-200 transition"
               >

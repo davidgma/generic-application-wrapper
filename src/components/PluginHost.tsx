@@ -71,6 +71,12 @@ export const PluginHost: React.FC<PluginHostProps> = ({
 }) => {
   const [restoredCode, setRestoredCode] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  // Clear local restoredCode override whenever the host switches to a different plugin or receives updated code
+  useEffect(() => {
+    setRestoredCode(null);
+  }, [pluginId, code]);
+
   const effectiveCode = restoredCode ?? code;
   // Built-in unmodified system components already have their classes statically compiled by Vite.
   // Custom or edited components run through Gawkyy's offline dynamic Tailwind v4 compiler so
@@ -89,34 +95,42 @@ export const PluginHost: React.FC<PluginHostProps> = ({
     return observeDynamicTailwindContainer(containerRef.current);
   }, [needsDynamicTailwind, pluginId, effectiveCode]);
 
-  // Compile the TSX source code into an executable React component
-  const { success, component: Component, error } = useMemo(() => {
-    let res = PluginEngine.compile(effectiveCode, pluginId);
-    // If the plugin failed to compile, but it is a core system plugin (especially plugin_help):
+  // Pure compilation of TSX source into an executable React component (no database side effects during render)
+  const { success, component: Component, error, autoRepairFactoryCode } = useMemo(() => {
+    const res = PluginEngine.compile(effectiveCode, pluginId);
+    // If a core system plugin fails to compile, fall back to its factory source and flag it for repair in useEffect
     if (!res.success && DEFAULT_PLUGIN_REGISTRY[pluginId]) {
-      const fallback = PluginEngine.compile(DEFAULT_PLUGIN_REGISTRY[pluginId], pluginId);
+      const factory = DEFAULT_PLUGIN_REGISTRY[pluginId];
+      const fallback = PluginEngine.compile(factory, pluginId);
       if (fallback.success) {
-        // Automatically repair the SQLite plugins table (t_gaw_ext_plugins or legacy t_gaw_plugins)
-        try {
-          const engine = SQLiteEngine.getInstance();
-          const tbl = engine.getSysTableName('plugins');
-          engine.run(`UPDATE ${tbl} SET code = ?, updated_at = ? WHERE id = ?;`, [
-            DEFAULT_PLUGIN_REGISTRY[pluginId],
-            new Date().toISOString(),
-            pluginId,
-          ]);
-        } catch (e) {
-          // ignore
-        }
-        return fallback;
+        return { ...fallback, autoRepairFactoryCode: factory };
       }
     }
-    return res;
+    return { ...res, autoRepairFactoryCode: null as string | null };
   }, [effectiveCode, pluginId]);
+
+  // Persist auto-repaired core plugin code to SQLite inside useEffect (safe outside render)
+  useEffect(() => {
+    if (!autoRepairFactoryCode) return;
+    try {
+      const engine = SQLiteEngine.getInstance();
+      const tbl = engine.getSysTableName('plugins');
+      engine.run(`UPDATE ${tbl} SET code = ?, updated_at = ? WHERE id = ?;`, [
+        autoRepairFactoryCode,
+        new Date().toISOString(),
+        pluginId,
+      ]);
+      PluginEngine.clearCache(pluginId);
+      gawContext.eventBus?.emit?.('db_changed', { source: 'plugin_auto_repair', pluginId });
+    } catch {
+      // Ignore repair persistence errors (fallback component still renders)
+    }
+  }, [autoRepairFactoryCode, pluginId, gawContext]);
 
   const handleRestoreDefault = () => {
     const factory = DEFAULT_PLUGIN_REGISTRY[pluginId];
     if (factory) {
+      PluginEngine.clearCache(pluginId);
       setRestoredCode(factory);
       try {
         const engine = SQLiteEngine.getInstance();
@@ -126,9 +140,10 @@ export const PluginHost: React.FC<PluginHostProps> = ({
           new Date().toISOString(),
           pluginId,
         ]);
+        gawContext.eventBus?.emit?.('db_changed', { source: 'plugin_restore_default', pluginId });
         gawContext.toast?.success?.('Plugin restored to factory default successfully.');
-      } catch (e) {
-        // ignore
+      } catch {
+        // Ignore persistence error if database is unavailable
       }
     }
   };

@@ -321,6 +321,19 @@ export const H2FilePickerModal: React.FC<H2FilePickerModalProps> = ({
   // Tracks whether initial folder positioning has run for the current connected session
   const initializedNavRef = useRef(false);
 
+  // Reset per-request lifecycle guards whenever a fresh open/save request is supplied
+  useEffect(() => {
+    initializedNavRef.current = false;
+    resolvedRef.current = false;
+    setPendingOverwrite(null);
+    setCreatingFolder(false);
+    setSaveValidationError(null);
+    setInfoBanner(null);
+    setSelectedFile(null);
+    setHighlightedFolder(null);
+    setFileNameInput(request.mode === 'save' ? request.options.defaultFileName || '' : '');
+  }, [request]);
+
   const currentStep = breadcrumbs[breadcrumbs.length - 1] || {
     name: 'Root',
     path: '',
@@ -546,20 +559,23 @@ export const H2FilePickerModal: React.FC<H2FilePickerModalProps> = ({
     loadFolder(provider, '', undefined);
   };
 
-  // Enter a child folder
-  const handleOpenFolder = (folder: NormalizedEntry) => {
-    if (!activeProvider) return;
-    setInfoBanner(null);
-    setSaveValidationError(null);
-    setPendingOverwrite(null);
-    setCreatingFolder(false);
-    const nextStack: BreadcrumbStep[] = [
-      ...breadcrumbs,
-      { name: folder.name, path: folder.relativePath, folderId: folder.folderId },
-    ];
-    setBreadcrumbs(nextStack);
-    loadFolder(activeProvider, folder.relativePath, folder.folderId);
-  };
+  // Enter a child folder (memoized with fresh breadcrumbs & activeProvider to prevent stale closures)
+  const handleOpenFolder = useCallback(
+    (folder: NormalizedEntry) => {
+      if (!activeProvider) return;
+      setInfoBanner(null);
+      setSaveValidationError(null);
+      setPendingOverwrite(null);
+      setCreatingFolder(false);
+      const nextStack: BreadcrumbStep[] = [
+        ...breadcrumbs,
+        { name: folder.name, path: folder.relativePath, folderId: folder.folderId },
+      ];
+      setBreadcrumbs(nextStack);
+      loadFolder(activeProvider, folder.relativePath, folder.folderId);
+    },
+    [activeProvider, breadcrumbs, loadFolder]
+  );
 
   // Jump to any ancestor folder via breadcrumb bar or Up button
   const handleJumpBreadcrumb = (index: number) => {
@@ -731,33 +747,6 @@ export const H2FilePickerModal: React.FC<H2FilePickerModalProps> = ({
     finalizeSaveSelection,
   ]);
 
-  // Keyboard handling: Escape closes nested inline forms first, then cancels; Enter opens highlighted folder
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        if (pendingOverwrite) {
-          setPendingOverwrite(null);
-        } else if (creatingFolder) {
-          setCreatingFolder(false);
-        } else {
-          finishWithCancel();
-        }
-        return;
-      }
-
-      if (e.key === 'Enter' && highlightedFolder && !creatingFolder && !pendingOverwrite) {
-        const activeTag = (document.activeElement?.tagName || '').toLowerCase();
-        if (activeTag !== 'input' && activeTag !== 'textarea' && activeTag !== 'button') {
-          e.preventDefault();
-          handleOpenFolder(highlightedFolder);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingOverwrite, creatingFolder, finishWithCancel, highlightedFolder]);
-
   // Filter visible entries by search query and extension filter (folders always remain visible)
   const visibleEntries = useMemo(() => {
     const needle = searchQuery.trim().toLowerCase();
@@ -771,6 +760,87 @@ export const H2FilePickerModal: React.FC<H2FilePickerModalProps> = ({
       return normalizedExtensions.some((ext) => lower.endsWith(ext));
     });
   }, [entries, searchQuery, normalizedExtensions, showAllFiles]);
+
+  // Keyboard handling (capture phase so Escape closes the picker before underlying IDE/app shortcuts):
+  // - Escape closes nested inline forms first, then cancels the modal
+  // - ArrowUp / ArrowDown moves selection across visible folders and files
+  // - Enter opens the highlighted folder or confirms the selected file in Open mode
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (pendingOverwrite) {
+          setPendingOverwrite(null);
+        } else if (creatingFolder) {
+          setCreatingFolder(false);
+        } else {
+          finishWithCancel();
+        }
+        return;
+      }
+
+      if (creatingFolder || pendingOverwrite) return;
+
+      const activeTag = (document.activeElement?.tagName || '').toLowerCase();
+      const isTypingInInput = activeTag === 'input' || activeTag === 'textarea';
+
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !isTypingInInput && visibleEntries.length > 0) {
+        e.preventDefault();
+        const activeEntry = highlightedFolder || selectedFile;
+        const currentIdx = activeEntry
+          ? visibleEntries.findIndex(
+              (item) =>
+                item.relativePath === activeEntry.relativePath && item.isFolder === activeEntry.isFolder
+            )
+          : -1;
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx =
+          currentIdx === -1
+            ? delta > 0
+              ? 0
+              : visibleEntries.length - 1
+            : (currentIdx + delta + visibleEntries.length) % visibleEntries.length;
+        const nextItem = visibleEntries[nextIdx];
+        if (nextItem) {
+          if (nextItem.isFolder) {
+            setHighlightedFolder(nextItem);
+            setSelectedFile(null);
+          } else {
+            setSelectedFile(nextItem);
+            setHighlightedFolder(null);
+            if (isSaveMode) {
+              setFileNameInput(nextItem.name);
+              setSaveValidationError(null);
+            }
+          }
+        }
+        return;
+      }
+
+      if (e.key === 'Enter' && !isTypingInInput && activeTag !== 'button') {
+        if (highlightedFolder) {
+          e.preventDefault();
+          handleOpenFolder(highlightedFolder);
+        } else if (!isSaveMode && selectedFile) {
+          e.preventDefault();
+          confirmOpenSelection(selectedFile);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    pendingOverwrite,
+    creatingFolder,
+    finishWithCancel,
+    highlightedFolder,
+    selectedFile,
+    visibleEntries,
+    isSaveMode,
+    handleOpenFolder,
+    confirmOpenSelection,
+  ]);
 
   // Count how many files in the current folder are hidden by the extension filter
   const hiddenByExtensionCount = useMemo(() => {

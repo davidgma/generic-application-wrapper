@@ -1,7 +1,17 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+/**
+ * Official Documentation:
+ * - React Hooks (useState, useMemo, useEffect, useRef, useCallback): https://react.dev/reference/react
+ * - write-excel-file (Browser .xlsx export): https://gitlab.com/catamphetamine/write-excel-file
+ * - read-excel-file (Browser .xlsx import): https://gitlab.com/catamphetamine/read-excel-file
+ * - RFC 4180 CSV Format Specification: https://datatracker.ietf.org/doc/html/rfc4180
+ * - MDN KeyboardEvent API (grid navigation): https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent
+ * - Tailwind CSS v4: https://tailwindcss.com/docs
+ */
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import writeXlsxFile from 'write-excel-file/browser';
 import readXlsxFile from 'read-excel-file/browser';
 import {
+  AlertCircle,
   ArrowLeft,
   Bold,
   DollarSign,
@@ -10,10 +20,8 @@ import {
   Italic,
   Percent,
   Plus,
-  Trash2,
   Upload,
   X,
-  FileDown,
 } from 'lucide-react';
 
 export interface SpreadsheetCell {
@@ -35,12 +43,14 @@ export interface SheetData {
   data: Record<string, SpreadsheetCell>; // key: "row_col", e.g. "0_0" for A1
 }
 
+export interface InitialSpreadsheetSheet {
+  name: string;
+  columns: string[];
+  values: any[][];
+}
+
 interface SpreadsheetViewProps {
-  initialSheets?: Array<{
-    name: string;
-    columns: string[];
-    values: any[][];
-  }>;
+  initialSheets?: InitialSpreadsheetSheet[];
   sourceInfo?: {
     type: 'query' | 'table';
     id?: string;
@@ -71,130 +81,194 @@ function letterToCol(letter: string): number {
   return col - 1;
 }
 
-export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
-  initialSheets,
-  sourceInfo,
-  onReturnToSource,
-  onClose,
-  theme = 'vs-dark',
-}) => {
-  const [sheets, setSheets] = useState<SheetData[]>(() => {
-    if (initialSheets && initialSheets.length > 0) {
-      return initialSheets.map((s, sIdx) => {
-        const sheetData: Record<string, SpreadsheetCell> = {};
-        const colCount = Math.max(s.columns.length, 12);
-        const rowCount = Math.max(s.values.length + 1, 30);
+/**
+ * Strictly parses a value into a finite number, returning null for blanks/nulls/non-numbers.
+ */
+function parseStrictNumeric(val: unknown): number | null {
+  if (val === null || val === undefined || typeof val === 'boolean') return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (trimmed === '') return null;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : null;
+  }
+  return null;
+}
 
-        // Header row (row 0)
-        s.columns.forEach((colName, cIdx) => {
-          sheetData[`0_${cIdx}`] = {
-            raw: colName,
-            isBold: true,
-            bgColor: '#1e293b',
-            textColor: '#f8fafc',
-          };
-        });
+/**
+ * Converts optional initial query/table sheets into editable SheetData structures.
+ */
+function buildSheetsFromInitial(initialSheets?: InitialSpreadsheetSheet[]): SheetData[] {
+  if (initialSheets && initialSheets.length > 0) {
+    return initialSheets.map((s, sIdx) => {
+      const sheetData: Record<string, SpreadsheetCell> = {};
+      const colCount = Math.max(s.columns.length, 12);
+      const rowCount = Math.max(s.values.length + 1, 30);
 
-        // Data rows (rows 1..N)
-        s.values.forEach((row, rIdx) => {
-          row.forEach((cellVal, cIdx) => {
-            const num = Number(cellVal);
-            const isNum = !isNaN(num) && cellVal !== '' && cellVal !== null;
-            sheetData[`${rIdx + 1}_${cIdx}`] = {
-              raw: cellVal,
-              formatType: isNum ? 'decimal' : 'text',
-            };
-          });
-        });
-
-        return {
-          id: `sheet_${sIdx}`,
-          name: s.name || `Sheet${sIdx + 1}`,
-          rows: rowCount,
-          cols: colCount,
-          data: sheetData,
+      // Header row (row 0)
+      s.columns.forEach((colName, cIdx) => {
+        sheetData[`0_${cIdx}`] = {
+          raw: colName,
+          isBold: true,
+          bgColor: '#1e293b',
+          textColor: '#f8fafc',
         };
       });
-    }
 
-    // Default blank workbook
-    return [
-      {
-        id: 'sheet_1',
-        name: 'Sheet1',
-        rows: 40,
-        cols: 16,
-        data: {},
-      },
-    ];
-  });
+      // Data rows (rows 1..N)
+      s.values.forEach((row, rIdx) => {
+        row.forEach((cellVal, cIdx) => {
+          const num = parseStrictNumeric(cellVal);
+          sheetData[`${rIdx + 1}_${cIdx}`] = {
+            raw: num !== null ? num : cellVal,
+            formatType: num !== null ? 'decimal' : 'text',
+          };
+        });
+      });
 
-  const [activeSheetIndex, setActiveSheetIndex] = useState(0);
-  const activeSheet = sheets[activeSheetIndex] || sheets[0];
+      return {
+        id: `sheet_${sIdx}`,
+        name: s.name || `Sheet${sIdx + 1}`,
+        rows: rowCount,
+        cols: colCount,
+        data: sheetData,
+      };
+    });
+  }
 
-  // Selection
-  const [selectedCell, setSelectedCell] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
-  const [editingCell, setEditingCell] = useState<{ row: number; col: number } | null>(null);
-  const [editValue, setEditValue] = useState<string>('');
-  const editInputRef = useRef<HTMLInputElement>(null);
+  // Default blank workbook
+  return [
+    {
+      id: 'sheet_1',
+      name: 'Sheet1',
+      rows: 40,
+      cols: 16,
+      data: {},
+    },
+  ];
+}
 
-  // Focus input when editing starts
-  useEffect(() => {
-    if (editingCell && editInputRef.current) {
-      editInputRef.current.focus();
-    }
-  }, [editingCell]);
+/**
+ * RFC 4180 compliant CSV parser supporting quoted fields, embedded commas, escaped quotes (""),
+ * and CRLF/LF newlines inside quoted strings.
+ */
+function parseCsvText(text: string): string[][] {
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentField = '';
+  let inQuotes = false;
 
-  // Selected cell key
-  const selectedKey = `${selectedCell.row}_${selectedCell.col}`;
-  const currentCellObj = activeSheet.data[selectedKey] || { raw: '' };
+  // Strip UTF-8 BOM if present
+  const input = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 
-  // Cell key coordinate helper
-  const getCellRaw = (r: number, c: number, sheet = activeSheet): any => {
-    return sheet.data[`${r}_${c}`]?.raw ?? null;
-  };
-
-  // Evaluate Formulas
-  const evaluateCellValue = (cell: SpreadsheetCell | undefined): string => {
-    if (!cell || cell.raw === null || cell.raw === undefined) return '';
-
-    const rawStr = String(cell.raw);
-    if (!rawStr.startsWith('=')) {
-      if (cell.formatType === 'currency') {
-        const num = Number(cell.raw);
-        return isNaN(num) ? rawStr : `$${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (input[i + 1] === '"') {
+          currentField += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentField += ch;
       }
-      if (cell.formatType === 'percent') {
-        const num = Number(cell.raw);
-        return isNaN(num) ? rawStr : `${(num * 100).toFixed(1)}%`;
-      }
-      return rawStr;
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      currentRow.push(currentField);
+      currentField = '';
+    } else if (ch === '\r') {
+      if (input[i + 1] === '\n') i += 1;
+      currentRow.push(currentField);
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = '';
+    } else if (ch === '\n') {
+      currentRow.push(currentField);
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = '';
+    } else {
+      currentField += ch;
     }
+  }
 
-    // Formula execution
-    try {
-      const formula = rawStr.slice(1).toUpperCase().trim();
+  // Push trailing row if non-empty
+  if (currentField !== '' || currentRow.length > 0) {
+    currentRow.push(currentField);
+    rows.push(currentRow);
+  }
 
-      // Range functions: SUM, AVERAGE, COUNT, MIN, MAX
-      const rangeMatch = formula.match(/^(SUM|AVERAGE|AVG|COUNT|MIN|MAX)\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)$/);
-      if (rangeMatch) {
-        const [, func, startColLetter, startRowStr, endColLetter, endRowStr] = rangeMatch;
-        const startC = letterToCol(startColLetter);
-        const endC = letterToCol(endColLetter);
-        const startR = parseInt(startRowStr, 10) - 1; // 1-based to 0-based
-        const endR = parseInt(endRowStr, 10) - 1;
+  return rows.filter((row) => row.some((cell) => cell.trim() !== ''));
+}
 
-        const numbers: number[] = [];
-        for (let r = Math.min(startR, endR); r <= Math.max(startR, endR); r++) {
-          for (let c = Math.min(startC, endC); c <= Math.max(startC, endC); c++) {
-            const val = getCellRaw(r, c);
-            const num = Number(val);
-            if (!isNaN(num) && val !== null && val !== '') {
-              numbers.push(num);
-            }
+type EvaluatedRawValue = number | string | null;
+
+/**
+ * Recursively evaluates a cell on a specific sheet, supporting chained formulas
+ * (e.g. =A6*1.2 where A6 is =SUM(A1:A5)) and detecting circular references (#CYCLE!).
+ */
+function evaluateCellRaw(
+  key: string,
+  sheet: SheetData,
+  visited: Set<string>,
+  memo: Map<string, EvaluatedRawValue>
+): EvaluatedRawValue {
+  if (memo.has(key)) return memo.get(key) ?? null;
+  if (visited.has(key)) return '#CYCLE!';
+
+  const cell = sheet.data[key];
+  if (!cell || cell.raw === null || cell.raw === undefined) {
+    memo.set(key, null);
+    return null;
+  }
+
+  const rawStr = String(cell.raw);
+  if (!rawStr.startsWith('=')) {
+    memo.set(key, cell.raw);
+    return cell.raw;
+  }
+
+  const nextVisited = new Set(visited);
+  nextVisited.add(key);
+
+  let computed: EvaluatedRawValue = '#VALUE!';
+  try {
+    const formula = rawStr.slice(1).toUpperCase().trim();
+
+    // 1. Range aggregate functions: SUM, AVERAGE, AVG, COUNT, MIN, MAX
+    const rangeMatch = formula.match(/^(SUM|AVERAGE|AVG|COUNT|MIN|MAX)\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)$/);
+    if (rangeMatch) {
+      const [, func, startColLetter, startRowStr, endColLetter, endRowStr] = rangeMatch;
+      const startC = letterToCol(startColLetter);
+      const endC = letterToCol(endColLetter);
+      const startR = parseInt(startRowStr, 10) - 1;
+      const endR = parseInt(endRowStr, 10) - 1;
+
+      const numbers: number[] = [];
+      let propagatedError: string | null = null;
+
+      outer: for (let r = Math.min(startR, endR); r <= Math.max(startR, endR); r++) {
+        for (let c = Math.min(startC, endC); c <= Math.max(startC, endC); c++) {
+          const depKey = `${r}_${c}`;
+          const depVal = evaluateCellRaw(depKey, sheet, nextVisited, memo);
+          if (typeof depVal === 'string' && depVal.startsWith('#')) {
+            propagatedError = depVal;
+            break outer;
+          }
+          const num = parseStrictNumeric(depVal);
+          if (num !== null) {
+            numbers.push(num);
           }
         }
+      }
 
+      if (propagatedError) {
+        computed = propagatedError;
+      } else {
         let result = 0;
         if (func === 'SUM') {
           result = numbers.reduce((a, b) => a + b, 0);
@@ -207,72 +281,190 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
         } else if (func === 'MAX') {
           result = numbers.length > 0 ? Math.max(...numbers) : 0;
         }
-
-        if (cell.formatType === 'currency') {
-          return `$${result.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-        }
-        return String(Math.round(result * 1000) / 1000);
+        computed = Math.round(result * 1000) / 1000;
       }
-
-      // Simple cell reference arithmetic like =A1+B1 or =A1*1.5
-      let parsedExpr = formula.replace(/([A-Z]+)(\d+)/g, (_match, colLet, rowStr) => {
+    } else {
+      // 2. Arithmetic expressions referencing other cells (supports chained formulas)
+      let propagatedError: string | null = null;
+      const parsedExpr = formula.replace(/([A-Z]+)(\d+)/g, (_match, colLet, rowStr) => {
         const c = letterToCol(colLet);
         const r = parseInt(rowStr, 10) - 1;
-        const val = getCellRaw(r, c);
-        const num = Number(val);
-        return isNaN(num) ? '0' : String(num);
+        const depVal = evaluateCellRaw(`${r}_${c}`, sheet, nextVisited, memo);
+        if (typeof depVal === 'string' && depVal.startsWith('#')) {
+          propagatedError = depVal;
+          return '0';
+        }
+        const num = parseStrictNumeric(depVal);
+        return num === null ? '0' : String(num);
       });
 
-      // Safely evaluate simple math expressions
-      if (/^[0-9+\-*/().\s]+$/.test(parsedExpr)) {
-        // eslint-disable-next-line no-eval
+      if (propagatedError) {
+        computed = propagatedError;
+      } else if (/^[0-9+\-*/().\s]+$/.test(parsedExpr)) {
+        // Safely evaluate validated arithmetic-only expression
         const calc = Function(`'use strict'; return (${parsedExpr})`)();
-        if (cell.formatType === 'currency') {
-          return `$${Number(calc).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const numCalc = Number(calc);
+        if (!Number.isFinite(numCalc)) {
+          computed = '#DIV/0!';
+        } else {
+          computed = Math.round(numCalc * 1000) / 1000;
         }
-        return String(Math.round(Number(calc) * 1000) / 1000);
+      } else {
+        computed = '#VALUE!';
       }
-
-      return '#VALUE!';
-    } catch (e) {
-      return '#ERR!';
     }
-  };
+  } catch {
+    computed = '#ERR!';
+  }
+
+  memo.set(key, computed);
+  return computed;
+}
+
+/**
+ * Formats an evaluated cell value according to its display formatType (currency, percent, etc.).
+ */
+function formatCellDisplay(cell: SpreadsheetCell | undefined, evaluated: EvaluatedRawValue): string {
+  if (evaluated === null || evaluated === undefined) return '';
+  if (typeof evaluated === 'string' && evaluated.startsWith('#')) return evaluated;
+
+  if (cell?.formatType === 'currency') {
+    const num = parseStrictNumeric(evaluated);
+    return num === null
+      ? String(evaluated)
+      : `$${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  if (cell?.formatType === 'percent') {
+    const num = parseStrictNumeric(evaluated);
+    return num === null ? String(evaluated) : `${(num * 100).toFixed(1)}%`;
+  }
+  return String(evaluated);
+}
+
+/**
+ * Evaluates all populated cells in a sheet once and returns both raw and formatted lookup maps.
+ */
+function evaluateSheet(sheet: SheetData): {
+  rawMap: Map<string, EvaluatedRawValue>;
+  displayMap: Map<string, string>;
+} {
+  const rawMap = new Map<string, EvaluatedRawValue>();
+  const displayMap = new Map<string, string>();
+  const keys = Object.keys(sheet.data);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const evaluated = evaluateCellRaw(key, sheet, new Set(), rawMap);
+    displayMap.set(key, formatCellDisplay(sheet.data[key], evaluated));
+  }
+  return { rawMap, displayMap };
+}
+
+/**
+ * Builds a safe .xlsx download filename from the active table or query name.
+ */
+function buildExportFileName(sourceName?: string): string {
+  if (!sourceName || !sourceName.trim()) return 'gaw_workbook.xlsx';
+  const cleaned = sourceName
+    .replace(/\.sql$/i, '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned ? `${cleaned}.xlsx` : 'gaw_workbook.xlsx';
+}
+
+export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
+  initialSheets,
+  sourceInfo,
+  onReturnToSource,
+  onClose,
+  theme = 'vs-dark',
+}) => {
+  const [sheets, setSheets] = useState<SheetData[]>(() => buildSheetsFromInitial(initialSheets));
+  const [activeSheetIndex, setActiveSheetIndex] = useState(0);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const isFirstMountRef = useRef(true);
+
+  // Selection & editing state
+  const [selectedCell, setSelectedCell] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
+  const [editingCell, setEditingCell] = useState<{ row: number; col: number } | null>(null);
+  const [editValue, setEditValue] = useState<string>('');
+  const editInputRef = useRef<HTMLInputElement>(null);
+  const gridContainerRef = useRef<HTMLDivElement>(null);
+
+  // Sync workbook whenever a new initialSheets prop is passed into an already-mounted SpreadsheetView
+  useEffect(() => {
+    if (isFirstMountRef.current) {
+      isFirstMountRef.current = false;
+      return;
+    }
+    if (initialSheets && initialSheets.length > 0) {
+      setSheets(buildSheetsFromInitial(initialSheets));
+      setActiveSheetIndex(0);
+      setSelectedCell({ row: 0, col: 0 });
+      setEditingCell(null);
+      setErrorBanner(null);
+    }
+  }, [initialSheets]);
+
+  const safeSheetIndex = Math.min(activeSheetIndex, Math.max(0, sheets.length - 1));
+  const activeSheet = sheets[safeSheetIndex] || sheets[0];
+
+  // Focus inline cell input when editing starts inside the grid
+  useEffect(() => {
+    if (editingCell && editInputRef.current) {
+      editInputRef.current.focus();
+    }
+  }, [editingCell]);
+
+  // Memoize evaluated display values for the active sheet so formula-bar typing or selection
+  // changes never re-evaluate the entire sheet on every keystroke.
+  const evaluatedDisplayMap = useMemo(() => {
+    return evaluateSheet(activeSheet).displayMap;
+  }, [activeSheet]);
+
+  // Selected cell metadata
+  const selectedKey = `${selectedCell.row}_${selectedCell.col}`;
+  const currentCellObj = activeSheet.data[selectedKey] || { raw: '' };
 
   // Commit Cell Edit
-  const commitEdit = (row: number, col: number, value: string) => {
-    const key = `${row}_${col}`;
-    setSheets((prev) => {
-      const next = [...prev];
-      const curSheet = { ...next[activeSheetIndex] };
-      const currentCell = curSheet.data[key] || {};
+  const commitEdit = useCallback(
+    (row: number, col: number, value: string) => {
+      const key = `${row}_${col}`;
+      setSheets((prev) => {
+        const next = [...prev];
+        const targetIdx = Math.min(activeSheetIndex, next.length - 1);
+        const curSheet = { ...next[targetIdx] };
+        const currentCell = curSheet.data[key] || { raw: '' };
 
-      let parsedRaw: any = value;
-      if (!value.startsWith('=')) {
-        const num = Number(value);
-        if (!isNaN(num) && value.trim() !== '') {
-          parsedRaw = num;
+        let parsedRaw: string | number = value;
+        if (!value.startsWith('=')) {
+          const num = parseStrictNumeric(value);
+          if (num !== null) {
+            parsedRaw = num;
+          }
         }
-      }
 
-      curSheet.data = {
-        ...curSheet.data,
-        [key]: {
-          ...currentCell,
-          raw: parsedRaw,
-        },
-      };
-      next[activeSheetIndex] = curSheet;
-      return next;
-    });
-    setEditingCell(null);
-  };
+        curSheet.data = {
+          ...curSheet.data,
+          [key]: {
+            ...currentCell,
+            raw: parsedRaw,
+          },
+        };
+        next[targetIdx] = curSheet;
+        return next;
+      });
+      setEditingCell(null);
+    },
+    [activeSheetIndex]
+  );
 
   // Format toggles
   const updateSelectedCellFormat = (updates: Partial<SpreadsheetCell>) => {
     setSheets((prev) => {
       const next = [...prev];
-      const curSheet = { ...next[activeSheetIndex] };
+      const targetIdx = Math.min(activeSheetIndex, next.length - 1);
+      const curSheet = { ...next[targetIdx] };
       const cur = curSheet.data[selectedKey] || { raw: '' };
 
       curSheet.data = {
@@ -282,13 +474,16 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
           ...updates,
         },
       };
-      next[activeSheetIndex] = curSheet;
+      next[targetIdx] = curSheet;
       return next;
     });
   };
 
   // Add sheet
   const addSheet = () => {
+    if (editingCell) {
+      commitEdit(editingCell.row, editingCell.col, editValue);
+    }
     const newIdx = sheets.length + 1;
     const newSheet: SheetData = {
       id: `sheet_${Date.now()}`,
@@ -299,14 +494,15 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
     };
     setSheets([...sheets, newSheet]);
     setActiveSheetIndex(sheets.length);
+    setSelectedCell({ row: 0, col: 0 });
   };
 
   // Add Row
   const addRow = () => {
     setSheets((prev) => {
       const next = [...prev];
-      const curSheet = { ...next[activeSheetIndex], rows: next[activeSheetIndex].rows + 5 };
-      next[activeSheetIndex] = curSheet;
+      const targetIdx = Math.min(activeSheetIndex, next.length - 1);
+      next[targetIdx] = { ...next[targetIdx], rows: next[targetIdx].rows + 5 };
       return next;
     });
   };
@@ -315,28 +511,83 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
   const addCol = () => {
     setSheets((prev) => {
       const next = [...prev];
-      const curSheet = { ...next[activeSheetIndex], cols: next[activeSheetIndex].cols + 3 };
-      next[activeSheetIndex] = curSheet;
+      const targetIdx = Math.min(activeSheetIndex, next.length - 1);
+      next[targetIdx] = { ...next[targetIdx], cols: next[targetIdx].cols + 3 };
       return next;
     });
   };
 
-  // Export to Excel (.xlsx)
+  // Keyboard navigation on the spreadsheet grid (Arrows, Tab, Enter, Delete/Backspace, type-to-edit)
+  const handleGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Let active inline cell input handle its own keys
+    if (editingCell) return;
+
+    const { row, col } = selectedCell;
+    const maxRow = activeSheet.rows - 1;
+    const maxCol = activeSheet.cols - 1;
+
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSelectedCell({ row: Math.max(0, row - 1), col });
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSelectedCell({ row: Math.min(maxRow, row + 1), col });
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setSelectedCell({ row, col: Math.max(0, col - 1) });
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setSelectedCell({ row, col: Math.min(maxCol, col + 1) });
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      const nextCol = e.shiftKey ? Math.max(0, col - 1) : Math.min(maxCol, col + 1);
+      setSelectedCell({ row, col: nextCol });
+    } else if (e.key === 'Enter' || e.key === 'F2') {
+      e.preventDefault();
+      setEditingCell({ row, col });
+      setEditValue(String(activeSheet.data[`${row}_${col}`]?.raw ?? ''));
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      commitEdit(row, col, '');
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Typing any printable character immediately begins editing with that character
+      e.preventDefault();
+      setEditingCell({ row, col });
+      setEditValue(e.key);
+    }
+  };
+
+  // Export to Excel (.xlsx) — evaluates each sheet against its OWN cell data
   const exportToExcel = async () => {
+    setErrorBanner(null);
+    if (editingCell) {
+      commitEdit(editingCell.row, editingCell.col, editValue);
+    }
     try {
       const sheetsData = sheets.map((sheet) => {
+        const { rawMap } = evaluateSheet(sheet);
         const rows: any[][] = [];
         for (let r = 0; r < sheet.rows; r++) {
           const row: any[] = [];
           let hasContent = false;
           for (let c = 0; c < sheet.cols; c++) {
-            const cell = sheet.data[`${r}_${c}`];
-            const val = evaluateCellValue(cell);
-            if (val !== '') hasContent = true;
-            const num = Number(val);
-            const isNum = !isNaN(num) && val !== '';
+            const key = `${r}_${c}`;
+            const cell = sheet.data[key];
+            const evaluated = rawMap.has(key) ? rawMap.get(key) ?? null : cell?.raw ?? null;
+            if (evaluated !== null && evaluated !== '') hasContent = true;
+
+            const num = parseStrictNumeric(evaluated);
+            let exportVal: string | number | null;
+            if (num !== null) {
+              exportVal = num;
+            } else if (evaluated !== null && evaluated !== '') {
+              exportVal = String(evaluated);
+            } else {
+              exportVal = null;
+            }
+
             row.push({
-              value: isNum ? num : (val || null),
+              value: exportVal,
               fontWeight: cell?.isBold ? 'bold' : undefined,
             });
           }
@@ -350,33 +601,34 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
         };
       });
 
-      await (writeXlsxFile as any)(sheetsData, {
-        fileName: 'gaw_workbook.xlsx',
-      });
-    } catch (err) {
-      console.error('Failed to export Excel:', err);
+      await writeXlsxFile(sheetsData).toFile(buildExportFileName(sourceInfo?.name));
+    } catch (err: any) {
+      setErrorBanner(`Export failed: ${err?.message || 'Unable to generate .xlsx workbook.'}`);
     }
   };
 
-  // Import Excel (.xlsx / .csv)
+  // Import Excel (.xlsx) or RFC 4180 CSV
   const importExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setErrorBanner(null);
 
     try {
-      if (file.name.toLowerCase().endsWith('.csv')) {
+      const lowerName = file.name.toLowerCase();
+
+      if (lowerName.endsWith('.csv')) {
         const text = await file.text();
-        const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
+        const parsedRows = parseCsvText(text);
         const sheetData: Record<string, SpreadsheetCell> = {};
         let maxCol = 12;
 
-        lines.forEach((line, rIdx) => {
-          const parts = line.split(',').map((p) => p.replace(/^"|"$/g, '').trim());
+        parsedRows.forEach((parts, rIdx) => {
           if (parts.length > maxCol) maxCol = parts.length;
           parts.forEach((cellVal, cIdx) => {
-            const num = Number(cellVal);
+            const trimmed = cellVal.trim();
+            const num = parseStrictNumeric(trimmed);
             sheetData[`${rIdx}_${cIdx}`] = {
-              raw: !isNaN(num) && cellVal !== '' ? num : cellVal,
+              raw: num !== null ? num : trimmed,
               isBold: rIdx === 0,
             };
           });
@@ -384,52 +636,89 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
 
         const newSheet: SheetData = {
           id: `sheet_imp_${Date.now()}`,
-          name: file.name.replace(/\.csv$/i, '').slice(0, 31),
-          rows: Math.max(lines.length + 10, 30),
+          name: file.name.replace(/\.csv$/i, '').slice(0, 31) || 'Imported CSV',
+          rows: Math.max(parsedRows.length + 10, 30),
           cols: Math.max(maxCol + 4, 16),
           data: sheetData,
         };
         setSheets([newSheet]);
         setActiveSheetIndex(0);
+        setSelectedCell({ row: 0, col: 0 });
+        setEditingCell(null);
         return;
       }
 
-      // Read .xlsx file - parses all sheets
-      const sheetList = await (readXlsxFile as any)(file);
+      if (lowerName.endsWith('.xls')) {
+        setErrorBanner(
+          'Legacy binary .xls files are not supported in the browser. Please re-save the file as .xlsx or .csv and import again.'
+        );
+        return;
+      }
+
+      // Read .xlsx file (read-excel-file/browser v9+ returns Sheet[] with { sheet, data })
+      const rawResult: unknown = await readXlsxFile(file);
       const importedSheets: SheetData[] = [];
 
-      sheetList.forEach((sheetObj: any, sIdx: number) => {
-        const sheetRows: any[][] = sheetObj.data || [];
-        const sheetData: Record<string, SpreadsheetCell> = {};
-        let maxCol = 12;
+      if (Array.isArray(rawResult) && rawResult.length > 0) {
+        const isMultiSheet =
+          typeof rawResult[0] === 'object' &&
+          rawResult[0] !== null &&
+          !Array.isArray(rawResult[0]) &&
+          'data' in (rawResult[0] as Record<string, unknown>);
 
-        sheetRows.forEach((row: any[], rIdx: number) => {
-          if (row.length > maxCol) maxCol = row.length;
-          row.forEach((cellVal: any, cIdx: number) => {
-            if (cellVal !== null && cellVal !== undefined) {
-              sheetData[`${rIdx}_${cIdx}`] = {
-                raw: cellVal instanceof Date ? cellVal.toISOString().split('T')[0] : cellVal,
-                isBold: rIdx === 0,
-              };
-            }
+        const normalizedList: Array<{ sheet: string; data: any[][] }> = isMultiSheet
+          ? (rawResult as Array<{ sheet?: string; data?: any[][] }>).map((item, idx) => ({
+              sheet: item.sheet || `Sheet ${idx + 1}`,
+              data: Array.isArray(item.data) ? item.data : [],
+            }))
+          : [
+              {
+                sheet: file.name.replace(/\.xlsx$/i, '').slice(0, 31) || 'Sheet 1',
+                data: rawResult as any[][],
+              },
+            ];
+
+        normalizedList.forEach((sheetObj, sIdx) => {
+          const sheetRows = sheetObj.data;
+          const sheetData: Record<string, SpreadsheetCell> = {};
+          let maxCol = 12;
+
+          sheetRows.forEach((row: any[], rIdx: number) => {
+            if (!Array.isArray(row)) return;
+            if (row.length > maxCol) maxCol = row.length;
+            row.forEach((cellVal: any, cIdx: number) => {
+              if (cellVal !== null && cellVal !== undefined) {
+                sheetData[`${rIdx}_${cIdx}`] = {
+                  raw: cellVal instanceof Date ? cellVal.toISOString().split('T')[0] : cellVal,
+                  isBold: rIdx === 0,
+                };
+              }
+            });
+          });
+
+          importedSheets.push({
+            id: `sheet_imp_${sIdx}_${Date.now()}`,
+            name: sheetObj.sheet.slice(0, 31),
+            rows: Math.max(sheetRows.length + 10, 30),
+            cols: Math.max(maxCol + 4, 16),
+            data: sheetData,
           });
         });
-
-        importedSheets.push({
-          id: `sheet_imp_${sIdx}_${Date.now()}`,
-          name: sheetObj.sheet || `Sheet ${sIdx + 1}`,
-          rows: Math.max(sheetRows.length + 10, 30),
-          cols: Math.max(maxCol + 4, 16),
-          data: sheetData,
-        });
-      });
+      }
 
       if (importedSheets.length > 0) {
         setSheets(importedSheets);
         setActiveSheetIndex(0);
+        setSelectedCell({ row: 0, col: 0 });
+        setEditingCell(null);
+      } else {
+        setErrorBanner('The selected spreadsheet file did not contain any readable sheets.');
       }
-    } catch (err) {
-      console.error('Failed to import Excel:', err);
+    } catch (err: any) {
+      setErrorBanner(`Import failed: ${err?.message || 'Unable to parse spreadsheet file.'}`);
+    } finally {
+      // Reset file input so selecting the same file again still fires onChange
+      e.target.value = '';
     }
   };
 
@@ -460,7 +749,7 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
           >
             <Italic className="w-3.5 h-3.5" />
           </button>
-          <div className="h-4 w-px bg-slate-700 mx-1" />
+          <div className={`h-4 w-px mx-1 ${isDark ? 'bg-slate-700' : 'bg-slate-300'}`} />
 
           {/* Number Formats */}
           <button
@@ -477,7 +766,7 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
           >
             <Percent className="w-3.5 h-3.5" />
           </button>
-          <div className="h-4 w-px bg-slate-700 mx-1" />
+          <div className={`h-4 w-px mx-1 ${isDark ? 'bg-slate-700' : 'bg-slate-300'}`} />
 
           {/* Add Rows / Columns */}
           <button
@@ -513,8 +802,8 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
 
           <label className={`flex items-center gap-1 px-2.5 py-1 rounded border text-xs cursor-pointer ${isDark ? 'border-slate-700 hover:bg-slate-800 text-slate-300' : 'border-slate-300 hover:bg-slate-200'}`}>
             <Upload className="w-3 h-3" />
-            <span>Import Excel</span>
-            <input type="file" accept=".xlsx,.xls,.csv" onChange={importExcel} className="hidden" />
+            <span>Import .xlsx / .csv</span>
+            <input type="file" accept=".xlsx,.csv" onChange={importExcel} className="hidden" />
           </label>
 
           <button
@@ -528,7 +817,7 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
           {onClose && (
             <button
               onClick={onClose}
-              className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 ml-1"
+              className={`p-1 rounded ml-1 ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200'}`}
               title="Close Spreadsheet"
             >
               <X className="w-4 h-4" />
@@ -537,9 +826,38 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
         </div>
       </div>
 
+      {/* Inline Import / Export Error Banner */}
+      {errorBanner && (
+        <div
+          role="alert"
+          className={`flex items-center justify-between gap-2 px-3 py-2 border-b text-xs ${
+            isDark
+              ? 'bg-red-950/60 border-red-800/70 text-red-200'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0" />
+            <span className="truncate">{errorBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorBanner(null)}
+            className={`p-0.5 rounded ${isDark ? 'hover:bg-red-900/60 text-red-300' : 'hover:bg-red-100 text-red-700'}`}
+            title="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Formula Bar */}
       <div className={`flex items-center gap-2 px-3 py-1.5 border-b text-xs ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-        <span className="font-mono font-bold w-12 text-blue-400 px-1 text-center bg-slate-800/80 py-0.5 rounded border border-slate-700">
+        <span
+          className={`font-mono font-bold w-12 text-blue-500 px-1 text-center py-0.5 rounded border ${
+            isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-white border-slate-300'
+          }`}
+        >
           {colToLetter(selectedCell.col)}{selectedCell.row + 1}
         </span>
         <span className="text-slate-500 font-mono">fx</span>
@@ -552,11 +870,18 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
             }
             setEditValue(e.target.value);
           }}
+          onBlur={() => {
+            if (editingCell) {
+              commitEdit(editingCell.row, editingCell.col, editValue);
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
-              commitEdit(selectedCell.row, selectedCell.col, editValue);
+              commitEdit(selectedCell.row, selectedCell.col, editingCell ? editValue : String(currentCellObj.raw ?? ''));
+              gridContainerRef.current?.focus();
             } else if (e.key === 'Escape') {
               setEditingCell(null);
+              gridContainerRef.current?.focus();
             }
           }}
           placeholder="Enter formula e.g. =SUM(A1:A10), =A1*1.2 or plain value"
@@ -564,8 +889,13 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
         />
       </div>
 
-      {/* Grid Canvas */}
-      <div className="flex-1 overflow-auto relative">
+      {/* Grid Canvas (focusable for Arrow/Tab/Enter/Delete keyboard navigation) */}
+      <div
+        ref={gridContainerRef}
+        tabIndex={0}
+        onKeyDown={handleGridKeyDown}
+        className="flex-1 overflow-auto relative focus:outline-none"
+      >
         <table className="border-collapse text-xs table-fixed">
           <thead>
             <tr className={`sticky top-0 z-20 ${isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-200 text-slate-700'}`}>
@@ -594,14 +924,21 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
                   const cell = activeSheet.data[key];
                   const isSelected = selectedCell.row === rIdx && selectedCell.col === cIdx;
                   const isEditing = editingCell?.row === rIdx && editingCell?.col === cIdx;
-                  const displayValue = evaluateCellValue(cell);
+                  const displayValue = evaluatedDisplayMap.get(key) ?? '';
 
                   return (
                     <td
                       key={cIdx}
                       onClick={() => {
+                        // Commit any pending edit in another cell before switching selection
+                        if (editingCell && (editingCell.row !== rIdx || editingCell.col !== cIdx)) {
+                          commitEdit(editingCell.row, editingCell.col, editValue);
+                        }
                         setSelectedCell({ row: rIdx, col: cIdx });
-                        setEditingCell(null);
+                        if (!editingCell || editingCell.row !== rIdx || editingCell.col !== cIdx) {
+                          setEditingCell(null);
+                        }
+                        gridContainerRef.current?.focus();
                       }}
                       onDoubleClick={() => {
                         setSelectedCell({ row: rIdx, col: cIdx });
@@ -610,7 +947,7 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
                       }}
                       className={`w-28 h-6 px-2 border-b border-r truncate relative transition-colors ${
                         isDark ? 'border-slate-800' : 'border-slate-200'
-                      } ${isSelected ? 'ring-2 ring-blue-500 z-10 bg-blue-950/30' : ''}`}
+                      } ${isSelected ? (isDark ? 'ring-2 ring-blue-500 z-10 bg-blue-950/30' : 'ring-2 ring-blue-500 z-10 bg-blue-50') : ''}`}
                       style={{
                         fontWeight: cell?.isBold ? 'bold' : 'normal',
                         fontStyle: cell?.isItalic ? 'italic' : 'normal',
@@ -627,10 +964,22 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
                           onBlur={() => commitEdit(rIdx, cIdx, editValue)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
+                              e.preventDefault();
                               commitEdit(rIdx, cIdx, editValue);
                               setSelectedCell({ row: Math.min(rIdx + 1, activeSheet.rows - 1), col: cIdx });
+                              gridContainerRef.current?.focus();
+                            } else if (e.key === 'Tab') {
+                              e.preventDefault();
+                              commitEdit(rIdx, cIdx, editValue);
+                              const nextCol = e.shiftKey
+                                ? Math.max(0, cIdx - 1)
+                                : Math.min(activeSheet.cols - 1, cIdx + 1);
+                              setSelectedCell({ row: rIdx, col: nextCol });
+                              gridContainerRef.current?.focus();
                             } else if (e.key === 'Escape') {
+                              e.preventDefault();
                               setEditingCell(null);
+                              gridContainerRef.current?.focus();
                             }
                           }}
                           className={`absolute inset-0 w-full h-full px-2 text-xs font-mono border-none outline-none ${isDark ? 'bg-slate-900 text-white' : 'bg-white text-black'}`}
@@ -654,12 +1003,15 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
             <button
               key={s.id}
               onClick={() => {
+                if (editingCell) {
+                  commitEdit(editingCell.row, editingCell.col, editValue);
+                }
                 setActiveSheetIndex(idx);
                 setSelectedCell({ row: 0, col: 0 });
                 setEditingCell(null);
               }}
               className={`px-3 py-1 rounded-t text-xs font-medium border-t border-x transition ${
-                activeSheetIndex === idx
+                safeSheetIndex === idx
                   ? isDark
                     ? 'bg-slate-900 text-white border-slate-700 shadow-sm'
                     : 'bg-white text-slate-900 border-slate-300 shadow-sm'
@@ -673,14 +1025,14 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({
           ))}
           <button
             onClick={addSheet}
-            className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white"
+            className={`p-1 rounded ${isDark ? 'hover:bg-slate-800 text-slate-400 hover:text-white' : 'hover:bg-slate-300 text-slate-600 hover:text-slate-900'}`}
             title="Add Sheet Tab"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="text-[11px] text-slate-400 font-mono pr-2">
+        <div className={`text-[11px] font-mono pr-2 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
           {activeSheet.rows} R × {activeSheet.cols} C
         </div>
       </div>

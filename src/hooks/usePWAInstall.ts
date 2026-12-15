@@ -1,3 +1,9 @@
+/**
+ * Official Documentation:
+ * - MDN BeforeInstallPromptEvent (PWA Install Flow): https://developer.mozilla.org/en-US/docs/Web/API/BeforeInstallPromptEvent
+ * - MDN Progressive Web Apps (Making PWAs installable): https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable
+ * - React Hooks (useEffect, useState): https://react.dev/reference/react
+ */
 import { useEffect, useState } from 'react';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -5,6 +11,9 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+/**
+ * Captures the browser's deferred PWA install prompt and detects standalone or iOS Safari environments.
+ */
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);

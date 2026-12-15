@@ -2024,8 +2024,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.56', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.56', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.57', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.57', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -2070,7 +2070,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.56', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.57', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -2148,7 +2148,7 @@ export default function App() {
 
           const packageJson = {
             name: 'gawkyy-studio-app',
-            version: '1.5.6',
+            version: '1.5.7',
             private: true,
             type: 'module',
             description:
@@ -2594,6 +2594,7 @@ export default function App() {
       {activeConflict && (
         <ConflictDialog
           conflict={activeConflict}
+          theme={theme}
           onKeepLocal={async () => {
             if (activeConflict.source === 'h2') {
               await h2Engine.resolveConflictKeepLocal();

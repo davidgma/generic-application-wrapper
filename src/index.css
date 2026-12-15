@@ -79,7 +79,9 @@ p, span, td, th, h1, h2, h3, h4, h5, h6, pre, code, blockquote, label, div, sect
     size: auto;
   }
 
-  body {
+  /* Unlock full-viewport clipping so multi-page reports flow naturally across printed pages */
+  html, body, #root {
+    height: auto !important;
     overflow: visible !important;
     background: white !important;
     color: black !important;

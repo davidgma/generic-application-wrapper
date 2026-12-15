@@ -1612,7 +1612,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         content = JSON.stringify(
           runtimePkg || {
             name: 'gawkyy-studio-app',
-            version: '1.5.6',
+            version: '1.5.7',
             private: true,
             type: 'module',
             description:
@@ -8725,7 +8725,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.56 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.57 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.1'}

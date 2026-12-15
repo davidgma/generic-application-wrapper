@@ -17,6 +17,9 @@ export interface ReportChartConfig {
   labelColumn: string;
   valueColumn: string;
   color?: string;
+  format?: 'currency' | 'number' | 'percent';
+  valuePrefix?: string;
+  valueSuffix?: string;
 }
 
 export interface ReportTableConfig {

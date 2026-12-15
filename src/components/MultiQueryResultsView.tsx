@@ -10,10 +10,8 @@ import {
   RefreshCw,
   CheckCircle2,
   AlertCircle,
-  FileSpreadsheet,
   Clock,
   Database,
-  Layers,
 } from 'lucide-react';
 import { QueryResult, SavedQuery } from '../types/sqlite';
 import { QueryGrid } from './QueryGrid';
@@ -180,13 +178,19 @@ export const MultiQueryResultsView: React.FC<MultiQueryResultsViewProps> = ({
                 <div className="flex-1 min-h-0">
                   {/* Case 1: Error Message */}
                   {hasError && (
-                    <div className="p-4 flex items-start gap-3 bg-red-950/20 text-red-400 border-l-4 border-red-500">
-                      <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-red-400" />
+                    <div
+                      className={`p-4 flex items-start gap-3 border-l-4 border-red-500 ${
+                        isDark ? 'bg-red-950/20 text-red-400' : 'bg-red-50 text-red-800'
+                      }`}
+                    >
+                      <AlertCircle className={`w-5 h-5 flex-shrink-0 mt-0.5 ${isDark ? 'text-red-400' : 'text-red-600'}`} />
                       <div className="space-y-1">
-                        <div className="font-semibold text-xs text-red-300">Statement Execution Error</div>
+                        <div className={`font-semibold text-xs ${isDark ? 'text-red-300' : 'text-red-900'}`}>
+                          Statement Execution Error
+                        </div>
                         <div className="text-xs font-mono break-all">{errorMessage}</div>
                         {res.sqlQuery && (
-                          <div className={`mt-2 p-2 rounded text-[11px] font-mono overflow-x-auto ${isDark ? 'bg-black/40 text-slate-400' : 'bg-slate-100 text-slate-700'}`}>
+                          <div className={`mt-2 p-2 rounded text-[11px] font-mono overflow-x-auto ${isDark ? 'bg-black/40 text-slate-400' : 'bg-white text-slate-700 border border-red-200'}`}>
                             {res.sqlQuery}
                           </div>
                         )}
@@ -196,11 +200,17 @@ export const MultiQueryResultsView: React.FC<MultiQueryResultsViewProps> = ({
 
                   {/* Case 2: Mutation / No Table Output (e.g. INSERT, UPDATE, DROP, CREATE) */}
                   {isMutationOnly && (
-                    <div className="p-4 flex items-center gap-3 bg-emerald-950/20 text-emerald-400 border-l-4 border-emerald-500">
-                      <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-emerald-400" />
+                    <div
+                      className={`p-4 flex items-center gap-3 border-l-4 border-emerald-500 ${
+                        isDark ? 'bg-emerald-950/20 text-emerald-400' : 'bg-emerald-50 text-emerald-800'
+                      }`}
+                    >
+                      <CheckCircle2 className={`w-5 h-5 flex-shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
                       <div className="space-y-0.5">
-                        <div className="font-semibold text-xs text-emerald-300">Executed Successfully</div>
-                        <div className="text-xs text-slate-400 font-mono">
+                        <div className={`font-semibold text-xs ${isDark ? 'text-emerald-300' : 'text-emerald-900'}`}>
+                          Executed Successfully
+                        </div>
+                        <div className={`text-xs font-mono ${isDark ? 'text-slate-400' : 'text-emerald-700'}`}>
                           {res.rowsAffected !== undefined ? `${res.rowsAffected} rows modified.` : 'Query completed with no rows returned.'}
                         </div>
                       </div>

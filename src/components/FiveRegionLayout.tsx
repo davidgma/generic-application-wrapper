@@ -1,3 +1,10 @@
+/**
+ * Official Documentation:
+ * - React Hooks (useState, useEffect, useRef, useCallback): https://react.dev/reference/react
+ * - MDN Pointer & Touch Events: https://developer.mozilla.org/en-US/docs/Web/API/Touch_events
+ * - CSS Container Queries (MDN): https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries
+ * - Tailwind CSS v4: https://tailwindcss.com/docs
+ */
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 
 export interface FiveRegionLayoutProps {
@@ -96,54 +103,65 @@ export const FiveRegionLayout: React.FC<FiveRegionLayoutProps> = ({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // References for mouse drag positioning
+  // Refs holding latest dimensions and callback so drag listeners never emit stale values
+  const dimsRef = useRef({ topHeight, bottomHeight, leftWidth, rightWidth });
+  dimsRef.current = { topHeight, bottomHeight, leftWidth, rightWidth };
+
+  const onDimensionsChangeRef = useRef(onDimensionsChange);
+  onDimensionsChangeRef.current = onDimensionsChange;
+
+  // References for mouse/touch drag starting position
   const dragRef = useRef<{
     startX: number;
     startY: number;
     startDimension: number;
   }>({ startX: 0, startY: 0, startDimension: 0 });
 
-  // Start drag handlers
+  // Start drag handlers (with defensive touch-list guards)
   const handleStartDragTop = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault();
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-    dragRef.current = { startX: 0, startY: clientY, startDimension: topHeight };
+    const clientY = 'touches' in e ? e.touches?.[0]?.clientY : e.clientY;
+    if (clientY === undefined) return;
+    dragRef.current = { startX: 0, startY: clientY, startDimension: dimsRef.current.topHeight };
     setActiveDrag('top');
-  }, [topHeight]);
+  }, []);
 
   const handleStartDragBottom = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault();
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-    dragRef.current = { startX: 0, startY: clientY, startDimension: bottomHeight };
+    const clientY = 'touches' in e ? e.touches?.[0]?.clientY : e.clientY;
+    if (clientY === undefined) return;
+    dragRef.current = { startX: 0, startY: clientY, startDimension: dimsRef.current.bottomHeight };
     setActiveDrag('bottom');
-  }, [bottomHeight]);
+  }, []);
 
   const handleStartDragLeft = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault();
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    dragRef.current = { startX: clientX, startY: 0, startDimension: leftWidth };
+    const clientX = 'touches' in e ? e.touches?.[0]?.clientX : e.clientX;
+    if (clientX === undefined) return;
+    dragRef.current = { startX: clientX, startY: 0, startDimension: dimsRef.current.leftWidth };
     setActiveDrag('left');
-  }, [leftWidth]);
+  }, []);
 
   const handleStartDragRight = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault();
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    dragRef.current = { startX: clientX, startY: 0, startDimension: rightWidth };
+    const clientX = 'touches' in e ? e.touches?.[0]?.clientX : e.clientX;
+    if (clientX === undefined) return;
+    dragRef.current = { startX: clientX, startY: 0, startDimension: dimsRef.current.rightWidth };
     setActiveDrag('right');
-  }, [rightWidth]);
+  }, []);
 
-  // Global mousemove & mouseup listeners during dragging
+  // Global mousemove & touchmove listeners during dragging
   useEffect(() => {
     if (!activeDrag) return;
 
     const handlePointerMove = (e: MouseEvent | TouchEvent) => {
-      const clientX = 'touches' in e ? e.touches[0].clientX : (e as MouseEvent).clientX;
-      const clientY = 'touches' in e ? e.touches[0].clientY : (e as MouseEvent).clientY;
+      const touch = 'touches' in e ? e.touches?.[0] : null;
+      if ('touches' in e && !touch) return;
+      const clientX = touch ? touch.clientX : (e as MouseEvent).clientX;
+      const clientY = touch ? touch.clientY : (e as MouseEvent).clientY;
 
-      let nextTop = topHeight;
-      let nextBottom = bottomHeight;
-      let nextLeft = leftWidth;
-      let nextRight = rightWidth;
+      let { topHeight: nextTop, bottomHeight: nextBottom, leftWidth: nextLeft, rightWidth: nextRight } =
+        dimsRef.current;
 
       if (activeDrag === 'top') {
         const deltaY = clientY - dragRef.current.startY;
@@ -163,12 +181,14 @@ export const FiveRegionLayout: React.FC<FiveRegionLayoutProps> = ({
         setRightWidth(nextRight);
       }
 
-      onDimensionsChange?.({
+      const nextDims = {
         topHeight: nextTop,
         bottomHeight: nextBottom,
         leftWidth: nextLeft,
         rightWidth: nextRight,
-      });
+      };
+      dimsRef.current = nextDims;
+      onDimensionsChangeRef.current?.(nextDims);
     };
 
     const handlePointerUp = () => {
