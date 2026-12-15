@@ -159,7 +159,7 @@ const clampSidebarWidth = (val: unknown): number => {
  * excluded because those live inside each app's SQLite database (t_gaw_settings).
  */
 export function getBuilderPreferencesSnapshot(
-  appVersion = '1.57',
+  appVersion = '1.58',
   fallbackToolbars?: BuilderToolbarsPrefs | null
 ): BuilderPreferencesFile {
   const rawTheme = safeStorage.getItem('gaw_theme');
@@ -221,7 +221,7 @@ export function getBuilderPreferencesSnapshot(
  * Serializes current Builder Preferences into a readable, indented JSON string.
  */
 export function serializeBuilderPreferencesJson(
-  appVersion = '1.57',
+  appVersion = '1.58',
   fallbackToolbars?: BuilderToolbarsPrefs | null
 ): string {
   return JSON.stringify(getBuilderPreferencesSnapshot(appVersion, fallbackToolbars), null, 2);
@@ -351,10 +351,14 @@ export function parseBuilderPreferencesJson(rawText: string): BuilderPreferences
               .map((item: any) => ({
                 id: String(item.id),
                 type: item.type === 'separator' ? 'separator' : 'action',
-                ...(typeof item.actionId === 'string' ? { actionId: item.actionId } : {}),
-                ...(typeof item.icon === 'string' ? { icon: item.icon } : {}),
-                ...(typeof item.color === 'string' ? { color: item.color } : {}),
-                ...(typeof item.tooltip === 'string' ? { tooltip: item.tooltip } : {}),
+                ...(typeof item.actionId === 'string' && item.actionId.trim()
+                  ? { actionId: item.actionId.trim() }
+                  : {}),
+                ...(typeof item.icon === 'string' && item.icon.trim() ? { icon: item.icon.trim() } : {}),
+                ...(typeof item.color === 'string' && item.color.trim() ? { color: item.color.trim() } : {}),
+                ...(typeof item.tooltip === 'string' && item.tooltip.trim()
+                  ? { tooltip: item.tooltip.trim() }
+                  : {}),
               }))
           : [],
       }));
@@ -411,13 +415,23 @@ export function applyBuilderPreferencesToStorage(
 
   if (selectedSet.has('editor') && data.sections.editor) {
     const ed = data.sections.editor;
+    // Re-validate and clamp editor settings so programmatic callers cannot persist invalid values
+    const rawFont = Number(ed.fontSize);
+    const fontSize = (VALID_FONT_SIZES.has(rawFont) ? rawFont : DEFAULT_BUILDER_PREFERENCES.editor.fontSize) as
+      | 12
+      | 13
+      | 14
+      | 16;
+    const tabSize: 2 | 4 = Number(ed.tabSize) === 4 ? 4 : 2;
+    const formatOnSave = ed.formatOnSave !== false;
+    const showMinimap = Boolean(ed.showMinimap);
     const defaultCodeView = ed.defaultCodeView !== false;
-    safeStorage.setItem('gaw_editor_font_size', String(ed.fontSize));
-    safeStorage.setItem('gaw_editor_tab_size', String(ed.tabSize));
-    safeStorage.setItem('gaw_format_on_save', String(ed.formatOnSave));
-    safeStorage.setItem('gaw_editor_minimap', String(ed.showMinimap));
+    safeStorage.setItem('gaw_editor_font_size', String(fontSize));
+    safeStorage.setItem('gaw_editor_tab_size', String(tabSize));
+    safeStorage.setItem('gaw_format_on_save', String(formatOnSave));
+    safeStorage.setItem('gaw_editor_minimap', String(showMinimap));
     safeStorage.setItem('gaw_default_code_view', String(defaultCodeView));
-    applied.editor = { ...ed, defaultCodeView };
+    applied.editor = { fontSize, tabSize, formatOnSave, showMinimap, defaultCodeView };
   }
 
   if (selectedSet.has('layout') && data.sections.layout) {
@@ -506,11 +520,16 @@ export function resetBuilderPreferencesInStorage(
  */
 export function downloadBuilderPreferencesJson(
   filename?: string,
-  appVersion = '1.57',
+  appVersion = '1.58',
   fallbackToolbars?: BuilderToolbarsPrefs | null
 ): string {
   const today = new Date().toISOString().slice(0, 10);
-  const resolvedName = filename?.trim() || `gawkyy-builder-preferences-${today}.json`;
+  // Sanitize custom filenames and always guarantee a .json extension
+  const rawName = (filename?.trim() || `gawkyy-builder-preferences-${today}.json`)
+    .replace(/[<>:"/\\|?*\u0000-\u001F]+/g, '_')
+    .replace(/^\.+/, '');
+  const baseName = rawName || `gawkyy-builder-preferences-${today}`;
+  const resolvedName = /\.json$/i.test(baseName) ? baseName : `${baseName}.json`;
   const jsonText = serializeBuilderPreferencesJson(appVersion, fallbackToolbars);
 
   if (typeof document !== 'undefined') {

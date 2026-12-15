@@ -1,3 +1,9 @@
+/**
+ * Official Documentation:
+ * - Web Storage API (MDN): https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API
+ * - Window.localStorage (MDN): https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage
+ * - Window.sessionStorage (MDN): https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage
+ */
 // Safe localStorage / sessionStorage wrapper with in-memory fallback
 // Prevents DOMException in sandboxed iframes, partitioned cookies, or private browsing modes.
 

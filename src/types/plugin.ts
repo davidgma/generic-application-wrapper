@@ -49,7 +49,7 @@ import type {
  * - Minor (1.x.0): backwards-compatible API additions (new methods or optional parameters).
  * - Major (x.0.0): breaking API changes.
  */
-export const GAW_API_VERSION = '1.0.1';
+export const GAW_API_VERSION = '1.0.2';
 
 export const SYSTEM_PLUGIN_IDS = new Set<string>([
   'plugin_clockie_h2',
@@ -99,8 +99,8 @@ export interface PluginRecord {
   updated_at?: string;
   is_system?: boolean;
   isSystem?: boolean;
-  target_area?: 'top' | 'bottom' | 'left' | 'right' | 'middle' | string;
-  targetArea?: 'top' | 'bottom' | 'left' | 'right' | 'middle' | string;
+  target_area?: 'top' | 'bottom' | 'left' | 'right' | 'middle' | 'not_shown' | string;
+  targetArea?: 'top' | 'bottom' | 'left' | 'right' | 'middle' | 'not_shown' | string;
 }
 
 export interface GAWToastApi {

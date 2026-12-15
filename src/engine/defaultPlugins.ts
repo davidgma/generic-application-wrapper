@@ -56,6 +56,23 @@ export default function CustomerCrmPlugin({ gaw }) {
     }
   };
 
+  const formatStatusLabel = (st) => {
+    if (st === 'ALL') return 'All';
+    if (st === 'ACTIVE') return 'Active';
+    if (st === 'VIP') return 'Vip';
+    if (st === 'HOLD') return 'Hold';
+    return st || 'Active';
+  };
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setIsModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModalOpen]);
+
   useEffect(() => {
     loadCustomers();
     const unsub = gaw.eventBus.on('db_changed', loadCustomers);
@@ -219,7 +236,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                   : 'bg-slate-200 text-slate-600 hover:text-slate-900'
               )}
             >
-              {st}
+              {formatStatusLabel(st)}
             </button>
           ))}
         </div>
@@ -267,7 +284,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                         ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
                         : 'bg-red-500/20 text-red-500'
                     )}>
-                      {c.status}
+                      {formatStatusLabel(c.status)}
                     </span>
                   </td>
                   <td className="py-2 px-3 text-right">
@@ -333,7 +350,7 @@ export default function CustomerCrmPlugin({ gaw }) {
                 </div>
                 <div className={'flex justify-between py-1 border-b ' + (isDark ? 'border-slate-700/50' : 'border-slate-100')}>
                   <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Account Status:</span>
-                  <span className="font-semibold text-blue-500">{selectedCustomer.status}</span>
+                  <span className="font-semibold text-blue-500">{formatStatusLabel(selectedCustomer.status)}</span>
                 </div>
               </div>
             </div>
@@ -341,9 +358,10 @@ export default function CustomerCrmPlugin({ gaw }) {
             <div className={'mt-6 pt-3 border-t space-y-2 ' + (isDark ? 'border-slate-700' : 'border-slate-200')}>
               <button
                 onClick={() => {
+                  const safeCustomerId = String(selectedCustomer.id || '').replace(/'/g, "''");
                   gaw.navigation.openQuery(
                     "SELECT o.id, o.order_date, o.ship_country, o.total_amount, o.status FROM orders o WHERE o.customer_id = '" +
-                      selectedCustomer.id +
+                      safeCustomerId +
                       "' ORDER BY o.order_date DESC;"
                   );
                 }}
@@ -358,10 +376,16 @@ export default function CustomerCrmPlugin({ gaw }) {
 
       {/* New Customer Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className={'w-full max-w-md rounded-xl p-6 shadow-2xl border ' + (
-            isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
-          )}>
+        <div
+          onClick={() => setIsModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={'w-full max-w-md rounded-xl p-6 shadow-2xl border ' + (
+              isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
+            )}
+          >
             <h2 className={'text-lg font-bold mb-4 ' + (isDark ? 'text-white' : 'text-slate-900')}>Create New Customer</h2>
             <form onSubmit={handleCreateCustomer} className="space-y-3 text-xs">
               <div>
@@ -445,9 +469,9 @@ export default function CustomerCrmPlugin({ gaw }) {
                       isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'
                     )}
                   >
-                    <option value="ACTIVE">ACTIVE</option>
-                    <option value="VIP">VIP</option>
-                    <option value="HOLD">HOLD</option>
+                    <option value="ACTIVE">Active</option>
+                    <option value="VIP">Vip</option>
+                    <option value="HOLD">Hold</option>
                   </select>
                 </div>
               </div>
@@ -582,7 +606,7 @@ export default function InventoryValuatorPlugin({ gaw }) {
             onClick={() => {
               const res = gaw.db.query(
                 'SELECT p.name, c.name as category, p.unit_price, p.units_in_stock, (p.unit_price * p.units_in_stock) as inventory_value ' +
-                'FROM products p JOIN categories c ON p.category_id = c.id;'
+                'FROM products p LEFT JOIN categories c ON p.category_id = c.id;'
               );
               gaw.navigation.openSpreadsheet(res, 'Inventory Valuation');
             }}
@@ -639,7 +663,7 @@ export default function InventoryValuatorPlugin({ gaw }) {
             )}
           >
             {categories.map((c) => (
-              <option key={c} value={c}>{c}</option>
+              <option key={c} value={c}>{c === 'ALL' ? 'All Categories' : c}</option>
             ))}
           </select>
         </div>
@@ -679,23 +703,27 @@ export default function InventoryValuatorPlugin({ gaw }) {
           </thead>
           <tbody className={'divide-y ' + (isDark ? 'divide-slate-800/60 text-slate-300' : 'divide-slate-200 text-slate-700')}>
             {filtered.map((p) => {
-              const isCritical = p.units_in_stock <= (p.reorder_level || 15);
+              const qty = Number(p.units_in_stock);
+              const price = Number(p.unit_price);
+              const safeQty = Number.isFinite(qty) ? qty : 0;
+              const safePrice = Number.isFinite(price) ? price : 0;
+              const isCritical = safeQty <= (p.reorder_level || 15);
               return (
                 <tr key={p.id} className={'transition ' + (isDark ? 'hover:bg-slate-800/50' : 'hover:bg-slate-50')}>
                   <td className={'py-2.5 px-3 font-medium ' + (isDark ? 'text-white' : 'text-slate-900')}>{p.name}</td>
                   <td className={'py-2.5 px-3 font-mono ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>{p.sku}</td>
-                  <td className="py-2.5 px-3 text-blue-500 font-medium">{p.category}</td>
-                  <td className={'py-2.5 px-3 font-mono ' + (isDark ? 'text-slate-200' : 'text-slate-700')}>{'$' + Number(p.unit_price).toFixed(2)}</td>
+                  <td className="py-2.5 px-3 text-blue-500 font-medium">{p.category || 'Uncategorized'}</td>
+                  <td className={'py-2.5 px-3 font-mono ' + (isDark ? 'text-slate-200' : 'text-slate-700')}>{'$' + safePrice.toFixed(2)}</td>
                   <td className="py-2.5 px-3">
                     <span className={'inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-bold ' + (
                       isCritical ? 'bg-red-500/20 text-red-500 border border-red-500/30' : (isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-700')
                     )}>
-                      {p.units_in_stock}
+                      {safeQty}
                       {isCritical && <span className="text-[10px]">⚠️ Low</span>}
                     </span>
                   </td>
                   <td className="py-2.5 px-3 font-mono text-emerald-500 font-semibold">
-                    {'$' + (p.units_in_stock * p.unit_price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {'$' + (safeQty * safePrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                   <td className="py-2.5 px-3 text-right">
                     <button
@@ -708,6 +736,13 @@ export default function InventoryValuatorPlugin({ gaw }) {
                 </tr>
               );
             })}
+            {filtered.length === 0 && (
+              <tr>
+                <td colSpan={7} className={'py-8 text-center text-xs ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                  No products match the current category and stock threshold filters.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -804,8 +839,8 @@ export default function ExecutivePulsePlugin({ gaw }) {
             : 'bg-gradient-to-br from-blue-50 to-white border-blue-200'
         )}>
           <span className="text-[11px] font-semibold text-blue-500 ">Gross Revenue</span>
-          <div className={'text-3xl font-extrabold mt-1 ' + (isDark ? 'text-white' : 'text-slate-900')}>{'$' + metrics.revenue.toLocaleString()}</div>
-          <span className="text-[11px] text-emerald-500 mt-1 block">▲ +14.2% vs previous period</span>
+          <div className={'text-3xl font-extrabold mt-1 ' + (isDark ? 'text-white' : 'text-slate-900')}>{'$' + Number(metrics.revenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+          <span className={'text-[11px] mt-1 block ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Across {metrics.orders} recorded orders</span>
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200')}>
           <span className={'text-[11px] font-semibold  ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Total Orders</span>
@@ -814,7 +849,7 @@ export default function ExecutivePulsePlugin({ gaw }) {
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200')}>
           <span className={'text-[11px] font-semibold  ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Average Ticket</span>
-          <div className="text-3xl font-extrabold text-blue-500 mt-1">{'$' + metrics.avgOrder}</div>
+          <div className="text-3xl font-extrabold text-blue-500 mt-1">{'$' + Number(metrics.avgOrder || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
           <span className={'text-[11px] mt-1 block ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>Per closed order</span>
         </div>
         <div className={'p-4 rounded-xl border shadow-sm ' + (isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200')}>
@@ -848,7 +883,7 @@ export default function ExecutivePulsePlugin({ gaw }) {
                   <td className={'py-2.5 px-3 font-medium ' + (isDark ? 'text-white' : 'text-slate-900')}>{o.company_name}</td>
                   <td className={'py-2.5 px-3 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>{o.order_date}</td>
                   <td className="py-2.5 px-3">{o.ship_country}</td>
-                  <td className="py-2.5 px-3 font-mono text-emerald-500 font-semibold">{'$' + Number(o.total_amount).toFixed(2)}</td>
+                  <td className="py-2.5 px-3 font-mono text-emerald-500 font-semibold">{'$' + Number(o.total_amount || 0).toFixed(2)}</td>
                   <td className="py-2.5 px-3">
                     <span className={'px-2 py-0.5 rounded text-[10px] font-bold border ' + (
                       isDark ? 'bg-slate-800 text-slate-200 border-slate-700' : 'bg-slate-100 text-slate-700 border-slate-300'
@@ -858,6 +893,13 @@ export default function ExecutivePulsePlugin({ gaw }) {
                   </td>
                 </tr>
               ))}
+              {metrics.recentOrders.length === 0 && (
+                <tr>
+                  <td colSpan={6} className={'py-8 text-center text-xs ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
+                    No recent orders found in the database.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -1057,15 +1099,30 @@ import {
   Download,
   RotateCcw,
   Table as TableIcon,
-  Sparkles,
-  RefreshCw,
-  HardDrive,
-  Layers,
-  Code2
+  RefreshCw
 } from 'lucide-react';
 
 export default function DatabaseManagementPlugin({ gaw }) {
-  const isDark = gaw.theme === 'vs-dark';
+  const [currentTheme, setCurrentTheme] = useState(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return gaw.theme || 'vs-dark';
+  });
+
+  useEffect(() => {
+    const unsub = gaw.eventBus?.on('theme_changed', (th) => {
+      if (th === 'vs-light' || th === 'vs-dark') setCurrentTheme(th);
+    });
+    return () => { if (unsub) unsub(); };
+  }, [gaw.eventBus]);
+
+  const isDark = currentTheme === 'vs-dark';
   const [tables, setTables] = useState(() => {
     try {
       return gaw.db.getSchema() || [];
@@ -1098,7 +1155,7 @@ export default function DatabaseManagementPlugin({ gaw }) {
   };
 
   useEffect(() => {
-    const unsub = gaw.eventBus?.on('db:change', () => refreshState());
+    const unsub = gaw.eventBus?.on('db_changed', () => refreshState());
     return () => {
       if (unsub) unsub();
     };
@@ -1145,7 +1202,7 @@ export default function DatabaseManagementPlugin({ gaw }) {
           <button
             onClick={refreshState}
             className={'flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold shadow-sm transition active:scale-95 ' + (
-              isDark ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-750' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+              isDark ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
             )}
             title="Refresh database schema and telemetry"
           >
@@ -1324,7 +1381,7 @@ export default function DatabaseManagementPlugin({ gaw }) {
             <div>
               <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>Database Name: </span>
               <span className={'font-bold ' + (isDark ? 'text-slate-100' : 'text-slate-800')}>
-                {gaw.storage?.getMetadata?.()?.activeFileName || 'sqlite.db'}
+                {gaw.storage?.getMetadata?.()?.fileName || 'sqlite.db'}
               </span>
             </div>
             <div>
@@ -1357,7 +1414,7 @@ export default function DatabaseManagementPlugin({ gaw }) {
 }
 `;
 
-export const DEFAULT_CLOCKIE_H2_PLUGIN_CODE = `import React, { useState, useEffect, useCallback } from 'react';
+export const DEFAULT_CLOCKIE_H2_PLUGIN_CODE = `import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Cloud,
   HardDrive,
@@ -1378,26 +1435,45 @@ import {
   FileSearch
 } from 'lucide-react';
 
+// Shared helper to determine whether a Clockie H2 tree entry represents a folder/directory
+const isH2FolderNode = (node) => {
+  if (!node || typeof node !== 'object') return false;
+  const types = [node.type, node.itemType, node.kind, node.entryType]
+    .filter((v) => typeof v === 'string')
+    .map((v) => v.trim().toLowerCase());
+  if (types.some((t) => t === 'folder' || t === 'directory' || t === 'dir')) return true;
+  if (node.isFolder === true || node.isDirectory === true || node.isDir === true) return true;
+  if (String(node.mimeType || '').trim().toLowerCase() === 'application/vnd.google-apps.folder') return true;
+  const isExplicitFile = types.includes('file') || node.isFile === true;
+  if (!isExplicitFile && ((Boolean(node.folderId) && !node.fileId) || Array.isArray(node.children))) return true;
+  return false;
+};
+
 export default function ClockieH2Plugin({ gaw }) {
   const [bridgeState, setBridgeState] = useState(() => gaw.bridge.getState());
   const [storageMeta, setStorageMeta] = useState(() => gaw.storage.getMetadata());
   // Honour any drive provider requested via IDE File -> Open Drive -> (pCloud / Google Drive / Dropbox / Local)
-  const initialRequestedProvider = (() => {
+  const [selectedProvider, setSelectedProvider] = useState(() => {
     const pending = gaw?.clockieH2PendingProvider;
-    if (pending && ['pcloud', 'gdrive', 'dropbox', 'local'].includes(pending)) {
-      gaw.clockieH2PendingProvider = null;
-      return pending;
-    }
-    return null;
-  })();
-  const [selectedProvider, setSelectedProvider] = useState(initialRequestedProvider || 'pcloud');
-  const explicitProviderRef = React.useRef(Boolean(initialRequestedProvider));
+    return pending && ['pcloud', 'gdrive', 'dropbox', 'local'].includes(pending) ? pending : 'pcloud';
+  });
+  const explicitProviderRef = useRef(
+    Boolean(gaw?.clockieH2PendingProvider && ['pcloud', 'gdrive', 'dropbox', 'local'].includes(gaw.clockieH2PendingProvider))
+  );
+  // Sequence counter prevents stale async folder responses from overwriting newer selections
+  const loadSeqRef = useRef(0);
   const [currentPath, setCurrentPath] = useState('');
   const [currentFolderId, setCurrentFolderId] = useState(undefined);
   const [pathStack, setPathStack] = useState([]);
   const [entries, setEntries] = useState([]);
   const [loadingFolder, setLoadingFolder] = useState(false);
   const [folderError, setFolderError] = useState(null);
+
+  useEffect(() => {
+    if (gaw?.clockieH2PendingProvider) {
+      gaw.clockieH2PendingProvider = null;
+    }
+  }, [gaw]);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isCheckingStat, setIsCheckingStat] = useState(false);
@@ -1493,6 +1569,7 @@ export default function ClockieH2Plugin({ gaw }) {
 
   const loadFolder = useCallback(async (provider, basePath, baseFolderId) => {
     if (!isConnected) return;
+    const reqSeq = ++loadSeqRef.current;
     setLoadingFolder(true);
     setFolderError(null);
     try {
@@ -1503,6 +1580,7 @@ export default function ClockieH2Plugin({ gaw }) {
         baseFolderId: baseFolderId || undefined,
         maxDepth: 1
       });
+      if (reqSeq !== loadSeqRef.current) return;
       const rawChildren = Array.isArray(res?.nodes)
         ? res.nodes
         : Array.isArray(res?.tree?.children)
@@ -1515,31 +1593,21 @@ export default function ClockieH2Plugin({ gaw }) {
         ? res.items
         : [];
 
-      const isH2Folder = (node) => {
-        if (!node || typeof node !== 'object') return false;
-        const types = [node.type, node.itemType, node.kind, node.entryType]
-          .filter((v) => typeof v === 'string')
-          .map((v) => v.trim().toLowerCase());
-        if (types.some((t) => t === 'folder' || t === 'directory' || t === 'dir')) return true;
-        if (node.isFolder === true || node.isDirectory === true || node.isDir === true) return true;
-        if (String(node.mimeType || '').trim().toLowerCase() === 'application/vnd.google-apps.folder') return true;
-        const isExplicitFile = types.includes('file') || node.isFile === true;
-        if (!isExplicitFile && ((node.folderId && !node.fileId) || Array.isArray(node.children))) return true;
-        return false;
-      };
-
       const sorted = [...rawChildren].sort((a, b) => {
-        const aIsDir = isH2Folder(a);
-        const bIsDir = isH2Folder(b);
+        const aIsDir = isH2FolderNode(a);
+        const bIsDir = isH2FolderNode(b);
         if (aIsDir !== bIsDir) return aIsDir ? -1 : 1;
         return (a.name || '').localeCompare(b.name || '');
       });
       setEntries(sorted);
     } catch (err) {
+      if (reqSeq !== loadSeqRef.current) return;
       setEntries([]);
       setFolderError(err?.message || 'Unable to list folder contents.');
     } finally {
-      setLoadingFolder(false);
+      if (reqSeq === loadSeqRef.current) {
+        setLoadingFolder(false);
+      }
     }
   }, [isConnected]);
 
@@ -2085,17 +2153,7 @@ export default function ClockieH2Plugin({ gaw }) {
             isDark ? 'divide-slate-800/80 border-slate-800' : 'divide-slate-200 border-slate-200'
           )}>
             {entries.map((node, idx) => {
-              const nodeTypes = [node.type, node.itemType, node.kind, node.entryType]
-                .filter((v) => typeof v === 'string')
-                .map((v) => v.trim().toLowerCase());
-              const isExplicitFile = nodeTypes.includes('file') || node.isFile === true;
-              const isDir =
-                nodeTypes.some((t) => t === 'folder' || t === 'directory' || t === 'dir') ||
-                node.isFolder === true ||
-                node.isDirectory === true ||
-                node.isDir === true ||
-                String(node.mimeType || '').trim().toLowerCase() === 'application/vnd.google-apps.folder' ||
-                (!isExplicitFile && ((Boolean(node.folderId) && !node.fileId) || Array.isArray(node.children)));
+              const isDir = isH2FolderNode(node);
               const isSqlite = !isDir && /\\.(db|sqlite|sqlite3)$/i.test(node.name || '');
               return (
                 <div
@@ -2248,17 +2306,24 @@ export default function LocalStoragePlugin({ gaw }) {
   const isDark = currentTheme === 'vs-dark';
 
   useEffect(() => {
-    const unsub = gaw.storage.onStatusChange((newMeta) => {
+    const refreshTableCount = () => {
+      try {
+        const res = gaw.db.queryObjects("SELECT count(*) as count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';");
+        setTableCount(res[0]?.count || 0);
+      } catch (e) {}
+    };
+
+    const unsubStorage = gaw.storage.onStatusChange((newMeta) => {
       setMeta(newMeta);
     });
+    const unsubDb = gaw.eventBus?.on('db_changed', refreshTableCount);
+    refreshTableCount();
 
-    try {
-      const res = gaw.db.queryObjects("SELECT count(*) as count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';");
-      setTableCount(res[0]?.count || 0);
-    } catch (e) {}
-
-    return unsub;
-  }, []);
+    return () => {
+      unsubStorage();
+      if (unsubDb) unsubDb();
+    };
+  }, [gaw.eventBus]);
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -2465,7 +2530,7 @@ export default function LocalStoragePlugin({ gaw }) {
 }
 `;
 
-export const DEFAULT_HELP_PLUGIN_CODE = `import React, { useState, useEffect } from 'react';
+export const DEFAULT_HELP_PLUGIN_CODE = `import React, { useState, useEffect, useRef } from 'react';
 import {
   HelpCircle,
   Sparkles,
@@ -2473,7 +2538,6 @@ import {
   Smartphone,
   Keyboard,
   Cloud,
-  Shield,
   ExternalLink,
   Code2,
   Database,
@@ -2483,31 +2547,23 @@ import {
   Terminal,
   FileCode,
   CheckCircle2,
-  Puzzle,
-  Table,
   FileSpreadsheet,
   BarChart3,
   Github,
   Info,
-  FolderOpen,
   HardDrive,
-  Save,
-  RefreshCw,
-  Play,
   Copy,
   Check,
-  Settings,
   Zap,
   Globe,
-  FileText,
   Lightbulb,
-  Workflow,
-  ListOrdered
+  Workflow
 } from 'lucide-react';
 
 export default function HelpPlugin({ gaw }) {
   const [activeTab, setActiveTab] = useState('overview');
   const [copiedCode, setCopiedCode] = useState(false);
+  const copyTimerRef = useRef(null);
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -2620,11 +2676,28 @@ export default function HelpPlugin({ gaw }) {
     'ORDER BY menu_category, name;'
   ].join(String.fromCharCode(10));
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const handleCopyCode = () => {
-    navigator.clipboard.writeText(sampleBoilerplate);
-    setCopiedCode(true);
-    gaw.toast.success('Plugin boilerplate copied to clipboard!');
-    setTimeout(() => setCopiedCode(false), 2000);
+    if (!navigator.clipboard?.writeText) {
+      gaw.toast.warning('Clipboard API is unavailable in this browser context.');
+      return;
+    }
+    navigator.clipboard
+      .writeText(sampleBoilerplate)
+      .then(() => {
+        setCopiedCode(true);
+        gaw.toast.success('Plugin boilerplate copied to clipboard!');
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopiedCode(false), 2000);
+      })
+      .catch(() => {
+        gaw.toast.error('Failed to copy boilerplate to clipboard.');
+      });
   };
 
   const technologies = [
@@ -2897,8 +2970,10 @@ export default function HelpPlugin({ gaw }) {
                     </p>
                   </div>
                 </div>
-                <div className="mt-4 p-2.5 rounded-xl border bg-slate-900/50 border-slate-800 flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-slate-400">PWA Desktop / Mobile Standalone</span>
+                <div className={'mt-4 p-2.5 rounded-xl border flex items-center justify-between gap-2 ' + (
+                  isDark ? 'bg-slate-900/50 border-slate-800' : 'bg-slate-50 border-slate-200'
+                )}>
+                  <span className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>PWA Desktop / Mobile Standalone</span>
                   <button
                     onClick={() => gaw.toast.info('Click the browser install icon in the URL bar, or choose "Install Gawkyy" from browser settings.')}
                     className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow transition active:scale-95 flex items-center gap-1.5"
@@ -2923,8 +2998,10 @@ export default function HelpPlugin({ gaw }) {
                 <div className="space-y-1">
                   <h3 className={'text-base font-bold flex items-center gap-2 ' + (isDark ? 'text-sky-300' : 'text-blue-700')}>
                     <span>Gawkyy — Generic Application Wrapper</span>
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono font-normal">
-                      v1.57
+                    <span className={'text-xs px-2 py-0.5 rounded-full border font-mono font-normal ' + (
+                      isDark ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    )}>
+                      v1.58
                     </span>
                   </h3>
                   <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
@@ -2980,7 +3057,9 @@ export default function HelpPlugin({ gaw }) {
                     )}
                   >
                     <span className={'text-[11px] ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>{desc}</span>
-                    <kbd className="px-2 py-1 rounded bg-black/40 text-sky-300 font-mono text-[10px] font-bold border border-white/10 flex-shrink-0">
+                    <kbd className={'px-2 py-1 rounded font-mono text-[10px] font-bold border flex-shrink-0 ' + (
+                      isDark ? 'bg-black/40 text-sky-300 border-white/10' : 'bg-slate-200 text-blue-900 border-slate-300'
+                    )}>
                       {shortcut}
                     </kbd>
                   </div>
@@ -3101,7 +3180,7 @@ export default function HelpPlugin({ gaw }) {
                 <h3 className={'text-sm font-bold ' + (isDark ? 'text-white' : 'text-slate-900')}>Plugin Architecture & Execution Model</h3>
               </div>
               <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-400' : 'text-slate-700')}>
-                In Gawkyy, plugins are first-class applications stored directly inside the SQLite database in the <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-blue-300 bg-slate-900' : 'text-blue-800 bg-slate-100 border border-slate-200')}>t_gaw_plugins</code> table.
+                In Gawkyy, plugins are first-class applications stored directly inside the SQLite database in the <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-blue-300 bg-slate-900' : 'text-blue-800 bg-slate-100 border border-slate-200')}>t_gaw_ext_plugins</code> (or legacy <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-blue-300 bg-slate-900' : 'text-blue-800 bg-slate-100 border border-slate-200')}>t_gaw_plugins</code>) table.
                 Each plugin is written in React (TSX) and receives the global <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-sky-300 bg-slate-900' : 'text-sky-800 bg-slate-100 border border-slate-200')}>gaw</code> context object.
                 Plugins are dynamically compiled client-side in milliseconds via Sucrase, hot-reloaded automatically, and isolated inside React Error Boundaries (Plugin Safe Mode).
               </p>
@@ -3145,7 +3224,7 @@ export default function HelpPlugin({ gaw }) {
                 {[
                   ['gaw.db.query(sql, params)', 'Executes a SQL query and returns { columns: string[], values: any[][] }.'],
                   ['gaw.db.queryObjects(sql, params)', 'Executes SQL and returns typed array of JavaScript objects [ { id: 1, ... } ].'],
-                  ['gaw.db.execute(sql)', 'Executes multi-statement SQL scripts (DDL/DML) and notifies subscribers of mutations.'],
+                  ['gaw.db.run(sql, params) / gaw.db.exec(sql)', 'Executes parameterized DML or multi-statement DDL/DML SQL scripts and notifies subscribers of mutations.'],
                   ['gaw.db.getTables()', 'Returns array of user table names in the active SQLite database.'],
                   ['gaw.db.getSchema()', 'Returns detailed table column metadata, primary keys, and types.'],
                   ['gaw.toast.success(msg) / .error / .warning / .info', 'Displays floating non-blocking notification alerts.'],
@@ -3160,7 +3239,7 @@ export default function HelpPlugin({ gaw }) {
                   ['gaw.storage.save() / .saveAs()', 'Manual local disk save with pre-save timestamp conflict guard.'],
                   ['gaw.bridge.pickFile() / .pickSaveFile()', 'Reusable Clockie H2 cloud file browser and save destination modals returning Promise<H2PickedFile | null> or Promise<H2PickedSaveTarget | null>.'],
                   ['gaw.bridge.readFile() / .readBinaryFile() / .saveFile() / .observeFile()', 'Clockie H2 Bridge v1.6 multi-drive read, clash-free save, live observation, and auto-recovering sessions.'],
-                  ['gaw.apiVersion / gaw.theme', 'Semantic component API contract version (e.g. "1.0.1") and current theme ("vs-dark" | "vs-light").'],
+                  ['gaw.apiVersion / gaw.theme', 'Semantic component API contract version (e.g. "1.0.2") and current theme ("vs-dark" | "vs-light").'],
                 ].map(([api, desc], i) => (
                   <div key={i} className="py-2.5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
                     <code className={'font-mono text-[11px] font-semibold ' + (isDark ? 'text-sky-300' : 'text-blue-900')}>{api}</code>
@@ -3276,7 +3355,7 @@ export default function HelpPlugin({ gaw }) {
                 </p>
                 <p className={'text-xs leading-relaxed ' + (isDark ? 'text-slate-300' : 'text-slate-800')}>
                   Every report is fully reactive: opening a report or clicking <strong>Refresh Data</strong> re-executes the underlying SQL against the active SQLite database in real time.
-                  Reports are stored as structured JSON configurations inside the SQLite database itself (<code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-emerald-300 bg-slate-900' : 'text-emerald-800 bg-slate-100 border border-slate-200')}>t_gaw_reports</code>), so every visual report travels seamlessly across devices inside your portable <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-emerald-300 bg-slate-900' : 'text-emerald-800 bg-slate-100 border border-slate-200')}>.sqlite</code> file.
+                  Reports are stored as structured JSON configurations inside the SQLite database itself (<code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-emerald-300 bg-slate-900' : 'text-emerald-800 bg-slate-100 border border-slate-200')}>t_gaw_ext_reports</code> / <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-emerald-300 bg-slate-900' : 'text-emerald-800 bg-slate-100 border border-slate-200')}>t_gaw_reports</code>), so every visual report travels seamlessly across devices inside your portable <code className={'font-mono px-1 py-0.5 rounded text-[11px] ' + (isDark ? 'text-emerald-300 bg-slate-900' : 'text-emerald-800 bg-slate-100 border border-slate-200')}>.sqlite</code> file.
                 </p>
               </div>
 
@@ -3599,19 +3678,43 @@ export default function PluginManagerPlugin({ gaw }) {
     return Array.from(set).sort();
   }, [plugins]);
 
+  // Complete registry of core Gawkyy system plugin IDs matching host SYSTEM_PLUGIN_IDS
+  const ALL_SYSTEM_PLUGIN_IDS = new Set([
+    'plugin_clockie_h2',
+    'plugin_local_storage',
+    'plugin_manager',
+    'plugin_file_manager',
+    'plugin_database_management',
+    'plugin_help',
+    'plugin_header_navbar',
+    'plugin_components_list',
+    'plugin_footer_status',
+    'plugin_settings',
+    'plugin_shortcuts',
+    'plugin_toolbars',
+    'plugin_new_component',
+    'plugin_debugging',
+    'plugin_ai_spec_generator',
+    'plugin_spreadsheet_studio',
+  ]);
+
   const isSysPlugin = (p) => {
     return (
-      p.id === 'plugin_clockie_h2' ||
-      p.id === 'plugin_local_storage' ||
-      p.id === 'plugin_manager' ||
-      p.id === 'plugin_file_manager' ||
-      p.id === 'plugin_database_management' ||
-      p.id === 'plugin_help' ||
+      ALL_SYSTEM_PLUGIN_IDS.has(p.id) ||
       Boolean(p.is_system) ||
       Boolean(p.isSystem) ||
       (Boolean(p.menu_category) && p.menu_category.startsWith('System'))
     );
   };
+
+  useEffect(() => {
+    if (!deleteModalPlugin) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setDeleteModalPlugin(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deleteModalPlugin]);
 
   const filteredPlugins = useMemo(() => {
     return plugins.filter((p) => {
@@ -3661,7 +3764,7 @@ export default function PluginManagerPlugin({ gaw }) {
   }, [plugins]);
 
   const handleToggleActive = (plugin) => {
-    if (plugin.id === 'plugin_manager' || plugin.id === 'plugin_local_storage' || plugin.id === 'plugin_clockie_h2' || plugin.id === 'plugin_file_manager' || plugin.id === 'plugin_database_management') {
+    if (isSysPlugin(plugin)) {
       gaw.toast.warning('Core system plugin "' + plugin.name + '" must remain active to keep the application operational.');
       return;
     }
@@ -3721,7 +3824,7 @@ export default function PluginManagerPlugin({ gaw }) {
 
   const handleConfirmDelete = () => {
     if (!deleteModalPlugin) return;
-    if (deleteModalPlugin.id === 'plugin_manager' || deleteModalPlugin.id === 'plugin_local_storage' || deleteModalPlugin.id === 'plugin_clockie_h2' || deleteModalPlugin.id === 'plugin_file_manager' || deleteModalPlugin.id === 'plugin_database_management') {
+    if (isSysPlugin(deleteModalPlugin)) {
       gaw.toast.warning('Core system plugins cannot be removed.');
       setDeleteModalPlugin(null);
       return;
@@ -3737,6 +3840,9 @@ export default function PluginManagerPlugin({ gaw }) {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
+    reader.onerror = () => {
+      gaw.toast.error('Failed to read file "' + file.name + '". Please check file permissions and try again.');
+    };
     reader.onload = (event) => {
       try {
         const text = event.target?.result || '';
@@ -4006,7 +4112,7 @@ export default function PluginManagerPlugin({ gaw }) {
         {filteredPlugins.map((p) => {
           const isActive = p.enabled !== 0;
           const isSystem = isSysPlugin(p);
-          const isProtected = p.id === 'plugin_manager' || p.id === 'plugin_local_storage' || p.id === 'plugin_clockie_h2' || p.id === 'plugin_file_manager' || p.id === 'plugin_database_management';
+          const isProtected = isSystem;
           return (
             <div
               key={p.id}
@@ -4030,7 +4136,7 @@ export default function PluginManagerPlugin({ gaw }) {
                   <div>
                     <div className="flex items-center gap-2">
                       <h3 className={'font-bold text-sm ' + (isDark ? 'text-white' : 'text-slate-900')}>{p.name}</h3>
-                      <span className={'text-[10px] font-mono px-1.5 py-0.2 rounded border ' + (
+                      <span className={'text-[10px] font-mono px-1.5 py-0.5 rounded border ' + (
                         isDark ? 'bg-slate-900 border-slate-700 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-600'
                       )}>
                         v{p.version || '1.0.0'}
@@ -4175,10 +4281,16 @@ export default function PluginManagerPlugin({ gaw }) {
 
       {/* Delete Confirmation Modal */}
       {deleteModalPlugin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-          <div className={'w-full max-w-md border rounded-2xl shadow-2xl p-6 space-y-4 ' + (
-            isDark ? 'bg-slate-900 border-red-800/80 text-slate-100' : 'bg-white border-red-200 text-slate-900'
-          )}>
+        <div
+          onClick={() => setDeleteModalPlugin(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={'w-full max-w-md border rounded-2xl shadow-2xl p-6 space-y-4 ' + (
+              isDark ? 'bg-slate-900 border-red-800/80 text-slate-100' : 'bg-white border-red-200 text-slate-900'
+            )}
+          >
             <div className="flex items-center gap-3 text-red-500">
               <div className={'w-10 h-10 rounded-full border flex items-center justify-center flex-shrink-0 ' + (
                 isDark ? 'bg-red-950/80 border-red-800/80' : 'bg-red-50 border-red-200'
@@ -4196,7 +4308,7 @@ export default function PluginManagerPlugin({ gaw }) {
             )}>
               <p className="font-semibold text-red-500">Safe Deletion Guarantee:</p>
               <p className="leading-relaxed">
-                Only the plugin record inside this application's SQLite database (<code className={'font-mono ' + (isDark ? 'text-slate-100' : 'text-slate-900')}>t_gaw_plugins</code>) will be removed.
+                Only the plugin record inside this application's SQLite database (<code className={'font-mono ' + (isDark ? 'text-slate-100' : 'text-slate-900')}>t_gaw_ext_plugins</code> / <code className={'font-mono ' + (isDark ? 'text-slate-100' : 'text-slate-900')}>t_gaw_plugins</code>) will be removed.
               </p>
               <p className={'text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
                 Your original source file on local disk or Clockie H2 Drives will <strong>not</strong> be deleted or touched.
@@ -4324,10 +4436,18 @@ export default function FileManagerPlugin({ gaw }) {
     return p || 'Clockie H2';
   };
 
+  // Unified Application Title reader (prefers app_name, falls back to legacy app_title)
+  const readUnifiedAppTitle = () => {
+    if (!gaw.workspace?.getSetting) return 'New Application';
+    const fromName = gaw.workspace.getSetting('app_name', '');
+    if (fromName && fromName.trim()) return fromName;
+    const fromTitle = gaw.workspace.getSetting('app_title', '');
+    if (fromTitle && fromTitle.trim()) return fromTitle;
+    return 'New Application';
+  };
+
   // Active Database Information (Editable)
-  const [appTitle, setAppTitle] = useState(() =>
-    gaw.workspace?.getSetting ? gaw.workspace.getSetting('app_title', 'New Application') : 'New Application'
-  );
+  const [appTitle, setAppTitle] = useState(() => readUnifiedAppTitle());
   const [companyName, setCompanyName] = useState(() =>
     gaw.workspace?.getSetting ? gaw.workspace.getSetting('company_name', 'None') : 'None'
   );
@@ -4359,6 +4479,15 @@ export default function FileManagerPlugin({ gaw }) {
     return () => { if (unsub) unsub(); };
   }, [gaw.eventBus]);
 
+  useEffect(() => {
+    if (!showClearConfirm) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowClearConfirm(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showClearConfirm]);
+
   const isDark = currentTheme === 'vs-dark';
 
   const syncLocalMetadataFromHost = () => {
@@ -4368,7 +4497,7 @@ export default function FileManagerPlugin({ gaw }) {
       setDbName(meta.fileName);
     }
     if (gaw.workspace?.getSetting) {
-      setAppTitle(gaw.workspace.getSetting('app_title', 'New Application'));
+      setAppTitle(readUnifiedAppTitle());
       setCompanyName(gaw.workspace.getSetting('company_name', 'None'));
     }
     setRecentFiles(gaw.workspace.getRecentFiles());
@@ -4638,12 +4767,47 @@ export default function FileManagerPlugin({ gaw }) {
     }
   };
 
+  // Explicit Save handlers for the Saving tab cards with busy state, error handling, and metadata sync
+  const handleSaveBridgeDirect = async () => {
+    if (isSavingDb || !isDbActive || !hasBridgeFile) return;
+    setIsSavingDb(true);
+    try {
+      const ok = await gaw.bridge.saveDatabase();
+      if (ok) {
+        syncLocalMetadataFromHost();
+        gaw.toast.success('Database saved to Clockie H2.');
+      }
+    } catch (err) {
+      gaw.toast.error('Failed to save to Clockie H2: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsSavingDb(false);
+    }
+  };
+
+  const handleSaveLocalDirect = async () => {
+    if (isSavingDb || !isDbActive || !hasLocalFile) return;
+    setIsSavingDb(true);
+    try {
+      const ok = await gaw.storage.save();
+      if (ok) {
+        syncLocalMetadataFromHost();
+        gaw.toast.success('Database saved to local disk.');
+      }
+    } catch (err) {
+      gaw.toast.error('Failed to save local database: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsSavingDb(false);
+    }
+  };
+
   // Save handler for Application Title and Organization / Company inline editors
   const handleSaveMetadataEdit = () => {
     const clean = tempValue.trim();
     if (editingField === 'appTitle') {
       const titleVal = clean || 'New Application';
       if (gaw.workspace?.setSetting) {
+        // Keep canonical app_name and legacy app_title synchronized across App Preferences and header
+        gaw.workspace.setSetting('app_name', titleVal);
         gaw.workspace.setSetting('app_title', titleVal);
       }
       setAppTitle(titleVal);
@@ -5213,7 +5377,7 @@ export default function FileManagerPlugin({ gaw }) {
                       {appTitle}
                     </p>
                     <p className={'text-[11px] mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-                      Saved in database settings (app_title).
+                      Saved in database settings (app_name / app_title).
                     </p>
                   </div>
                 )}
@@ -5810,7 +5974,7 @@ export default function FileManagerPlugin({ gaw }) {
                 : (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm')
             )}>
               <div className="space-y-4">
-                <div className="flex items-center justify-between border-b pb-3 border-slate-800/60">
+                <div className={'flex items-center justify-between border-b pb-3 ' + (isDark ? 'border-slate-800/60' : 'border-slate-200')}>
                   <div className="flex items-center gap-3">
                     <div className={'w-10 h-10 rounded-xl flex items-center justify-center ' + (
                       isDark ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30' : 'bg-blue-50 text-blue-700 border border-blue-200'
@@ -5828,19 +5992,27 @@ export default function FileManagerPlugin({ gaw }) {
                   </div>
 
                   {!isDbActive ? (
-                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                    <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                      isDark ? 'bg-slate-800 text-slate-400 border-slate-700' : 'bg-slate-100 text-slate-600 border-slate-300'
+                    )}>
                       No Database Loaded
                     </span>
                   ) : !hasBridgeFile ? (
-                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                    <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                      isDark ? 'bg-slate-800 text-slate-400 border-slate-700' : 'bg-slate-100 text-slate-600 border-slate-300'
+                    )}>
                       Not Bound
                     </span>
                   ) : storageMeta.syncStatus === 'dirty' ? (
-                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-red-500/20 text-red-300 border border-red-500/30">
+                    <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                      isDark ? 'bg-red-500/20 text-red-300 border-red-500/30' : 'bg-red-50 text-red-700 border-red-200'
+                    )}>
                       Unsaved
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                      isDark ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    )}>
                       Synchronized
                     </span>
                   )}
@@ -5865,7 +6037,7 @@ export default function FileManagerPlugin({ gaw }) {
                       <span className={'block font-semibold text-[11px] ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
                         Bound Drive & File Path:
                       </span>
-                      <span className={'font-mono font-semibold block truncate mt-0.5 ' + (hasBridgeFile ? 'text-blue-400' : (isDark ? 'text-slate-500' : 'text-slate-400'))}>
+                      <span className={'font-mono font-semibold block truncate mt-0.5 ' + (hasBridgeFile ? 'text-blue-500' : (isDark ? 'text-slate-500' : 'text-slate-400'))}>
                         {hasBridgeFile
                           ? formatProv(bridgeState.activeFile?.provider) + ': ' + bridgeState.activeFile?.relativePath
                           : 'No Clockie H2 file bound yet'}
@@ -5884,19 +6056,19 @@ export default function FileManagerPlugin({ gaw }) {
                 )}
               </div>
 
-              <div className="pt-6 border-t border-slate-800/60 flex items-center gap-2">
+              <div className={'pt-6 border-t flex items-center gap-2 ' + (isDark ? 'border-slate-800/60' : 'border-slate-200')}>
                 <button
                   type="button"
-                  disabled={!isDbActive || !hasBridgeFile}
-                  onClick={() => void gaw.bridge.saveDatabase()}
+                  disabled={!isDbActive || !hasBridgeFile || isSavingDb}
+                  onClick={() => void handleSaveBridgeDirect()}
                   className={'flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition ' + (
-                    !isDbActive || !hasBridgeFile
+                    !isDbActive || !hasBridgeFile || isSavingDb
                       ? (isDark ? 'bg-slate-800 text-slate-500 border border-slate-700/50 cursor-not-allowed opacity-50' : 'bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed opacity-50')
                       : 'bg-blue-600 hover:bg-blue-500 text-white shadow-md active:scale-95 cursor-pointer'
                   )}
                 >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Save</span>
+                  {isSavingDb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>{isSavingDb ? 'Saving...' : 'Save'}</span>
                 </button>
 
                 <button
@@ -5919,7 +6091,7 @@ export default function FileManagerPlugin({ gaw }) {
                 : (isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm')
             )}>
               <div className="space-y-4">
-                <div className="flex items-center justify-between border-b pb-3 border-slate-800/60">
+                <div className={'flex items-center justify-between border-b pb-3 ' + (isDark ? 'border-slate-800/60' : 'border-slate-200')}>
                   <div className="flex items-center gap-3">
                     <div className={'w-10 h-10 rounded-xl flex items-center justify-center ' + (
                       isDark ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -5937,19 +6109,27 @@ export default function FileManagerPlugin({ gaw }) {
                   </div>
 
                   {!isDbActive ? (
-                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                    <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                      isDark ? 'bg-slate-800 text-slate-400 border-slate-700' : 'bg-slate-100 text-slate-600 border-slate-300'
+                    )}>
                       No Database Loaded
                     </span>
                   ) : !hasLocalFile ? (
-                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                    <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                      isDark ? 'bg-slate-800 text-slate-400 border-slate-700' : 'bg-slate-100 text-slate-600 border-slate-300'
+                    )}>
                       Not Bound
                     </span>
                   ) : storageMeta.syncStatus === 'dirty' ? (
-                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-red-500/20 text-red-300 border border-red-500/30">
+                    <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                      isDark ? 'bg-red-500/20 text-red-300 border-red-500/30' : 'bg-red-50 text-red-700 border-red-200'
+                    )}>
                       Unsaved
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    <span className={'px-2 py-0.5 rounded text-[11px] font-semibold border ' + (
+                      isDark ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    )}>
                       Saved
                     </span>
                   )}
@@ -5982,19 +6162,19 @@ export default function FileManagerPlugin({ gaw }) {
                 )}
               </div>
 
-              <div className="pt-6 border-t border-slate-800/60 flex items-center gap-2">
+              <div className={'pt-6 border-t flex items-center gap-2 ' + (isDark ? 'border-slate-800/60' : 'border-slate-200')}>
                 <button
                   type="button"
-                  disabled={!isDbActive || !hasLocalFile}
-                  onClick={() => void gaw.storage.save()}
+                  disabled={!isDbActive || !hasLocalFile || isSavingDb}
+                  onClick={() => void handleSaveLocalDirect()}
                   className={'flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition ' + (
-                    !isDbActive || !hasLocalFile
+                    !isDbActive || !hasLocalFile || isSavingDb
                       ? (isDark ? 'bg-slate-800 text-slate-500 border border-slate-700/50 cursor-not-allowed opacity-50' : 'bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed opacity-50')
                       : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-md active:scale-95 cursor-pointer'
                   )}
                 >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Save</span>
+                  {isSavingDb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>{isSavingDb ? 'Saving...' : 'Save'}</span>
                 </button>
 
                 <button
@@ -6015,10 +6195,16 @@ export default function FileManagerPlugin({ gaw }) {
 
       {/* Confirmation Modal: Delete Recent Files Log */}
       {showClearConfirm && (
-        <div className='fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4'>
-          <div className={'max-w-md w-full rounded-2xl p-6 shadow-2xl space-y-4 border ' + (
-            isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
-          )}>
+        <div
+          onClick={() => setShowClearConfirm(false)}
+          className='fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4'
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={'max-w-md w-full rounded-2xl p-6 shadow-2xl space-y-4 border ' + (
+              isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+            )}
+          >
             <div className='flex items-center gap-3'>
               <div className={'w-10 h-10 rounded-xl flex items-center justify-center text-red-500 ' + (
                 isDark ? 'bg-red-600/20 border border-red-500/30' : 'bg-red-50 border border-red-200'
@@ -6070,7 +6256,7 @@ export const DEFAULT_HEADER_NAVBAR_PLUGIN_CODE = `import React, { useState, useE
 import * as LucideIcons from 'lucide-react';
 
 export default function HeaderNavbarPlugin({ gaw }) {
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     const forceUpdate = () => setTick(t => t + 1);
@@ -6094,6 +6280,7 @@ export default function HeaderNavbarPlugin({ gaw }) {
   const brandTitle = mode === 'app' ? (appName || 'App') : 'Gawkyy';
   const brandSubtitle = mode === 'app' ? appDescription : 'Generic Application Wrapper';
 
+  // Include tick so userPlugins recomputes whenever db_changed or settings_changed fires
   const userPlugins = useMemo(() => {
     try {
       const all = gaw.plugins?.getAll() || [];
@@ -6101,7 +6288,7 @@ export default function HeaderNavbarPlugin({ gaw }) {
     } catch (e) {
       return [];
     }
-  }, [gaw.plugins, gaw.plugins?.getAll]);
+  }, [gaw.plugins, gaw.plugins?.getAll, tick]);
 
   const devNavItems = [];
 
@@ -6159,7 +6346,7 @@ export default function HeaderNavbarPlugin({ gaw }) {
           <div className="flex flex-col">
             <span className={'text-xs font-bold leading-tight flex items-center gap-1.5 ' + (isDark ? 'text-white' : 'text-slate-900')}>
               {brandTitle}
-              <span className={'text-[9px] font-mono font-semibold px-1.5 py-0.2 rounded border ' + (
+              <span className={'text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded border ' + (
                 mode === 'ide'
                   ? (isDark ? 'bg-blue-500/15 border-blue-400/40 text-blue-300' : 'bg-blue-50 border-blue-300 text-blue-700')
                   : (isDark ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300' : 'bg-emerald-50 border-emerald-300 text-emerald-700')
@@ -6288,7 +6475,7 @@ export const DEFAULT_COMPONENTS_LIST_PLUGIN_CODE = `import React, { useState, us
 import * as LucideIcons from 'lucide-react';
 
 export default function ComponentsListPlugin({ gaw }) {
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   const [search, setSearch] = useState('');
   const [collapsed, setCollapsed] = useState({
     plugins: false,
@@ -6322,6 +6509,7 @@ export default function ComponentsListPlugin({ gaw }) {
   const isDark = (gaw.theme || 'vs-dark') === 'vs-dark';
   const activeView = gaw.activeView || '';
 
+  // Include tick so cached lists refresh immediately after SQLite mutations or database loads
   const schemas = useMemo(() => {
     try {
       if (gaw.workspace?.getTables) return gaw.workspace.getTables();
@@ -6329,7 +6517,7 @@ export default function ComponentsListPlugin({ gaw }) {
     } catch (e) {
       return [];
     }
-  }, [gaw.workspace, gaw.db]);
+  }, [gaw.workspace, gaw.db, tick]);
 
   const queries = useMemo(() => {
     try {
@@ -6337,7 +6525,7 @@ export default function ComponentsListPlugin({ gaw }) {
     } catch (e) {
       return [];
     }
-  }, [gaw.workspace, gaw.db]);
+  }, [gaw.workspace, gaw.db, tick]);
 
   const reports = useMemo(() => {
     try {
@@ -6345,7 +6533,7 @@ export default function ComponentsListPlugin({ gaw }) {
     } catch (e) {
       return [];
     }
-  }, [gaw.workspace, gaw.db]);
+  }, [gaw.workspace, gaw.db, tick]);
 
   const plugins = useMemo(() => {
     try {
@@ -6353,29 +6541,36 @@ export default function ComponentsListPlugin({ gaw }) {
     } catch (e) {
       return [];
     }
-  }, [gaw.plugins]);
+  }, [gaw.plugins, tick]);
 
   const GAWKYY_SYSTEM_TABLES = new Set([
     't_gaw_settings',
     't_gaw_plugins',
     't_gaw_sql_queries',
     't_gaw_reports',
+    't_gaw_ext_settings',
+    't_gaw_ext_plugins',
+    't_gaw_ext_sql_queries',
+    't_gaw_ext_reports',
     't_settings',
     't_plugins',
     't_sql_queries',
     't_reports',
   ]);
-  const isGawkyySystemItem = (name) => {
-    if (!name) return false;
-    const lower = name.toLowerCase();
-    return GAWKYY_SYSTEM_TABLES.has(lower) || lower.startsWith('sqlite_');
+  const isGawkyySystemItem = (itemOrName) => {
+    if (!itemOrName) return false;
+    if (typeof itemOrName === 'object' && itemOrName.isSystem) return true;
+    const rawName = typeof itemOrName === 'string' ? itemOrName : itemOrName.name;
+    if (!rawName) return false;
+    const lower = String(rawName).toLowerCase();
+    return GAWKYY_SYSTEM_TABLES.has(lower) || lower.startsWith('t_gaw_') || lower.startsWith('sqlite_');
   };
 
-  const userTables = useMemo(() => [...schemas].filter(t => t.type !== 'view' && !isGawkyySystemItem(t.name)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [schemas]);
-  const userViews = useMemo(() => [...schemas].filter(t => t.type === 'view' && !isGawkyySystemItem(t.name)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [schemas]);
+  const userTables = useMemo(() => [...schemas].filter(t => t.type !== 'view' && !isGawkyySystemItem(t)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [schemas]);
+  const userViews = useMemo(() => [...schemas].filter(t => t.type === 'view' && !isGawkyySystemItem(t)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [schemas]);
 
-  const systemTables = useMemo(() => [...schemas].filter(t => t.type !== 'view' && isGawkyySystemItem(t.name)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [schemas]);
-  const systemViews = useMemo(() => [...schemas].filter(t => t.type === 'view' && isGawkyySystemItem(t.name)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [schemas]);
+  const systemTables = useMemo(() => [...schemas].filter(t => t.type !== 'view' && isGawkyySystemItem(t)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [schemas]);
+  const systemViews = useMemo(() => [...schemas].filter(t => t.type === 'view' && isGawkyySystemItem(t)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [schemas]);
 
   const userPlugins = useMemo(() => [...plugins].filter(p => !p.is_system && !p.isSystem).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [plugins]);
   const systemPlugins = useMemo(() => [...plugins].filter(p => p.is_system || p.isSystem).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [plugins]);
@@ -6471,7 +6666,7 @@ export default function ComponentsListPlugin({ gaw }) {
                       </div>
                       <div className="flex items-center gap-1">
                         <span className="text-[9px] px-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono font-medium">
-                          USER
+                          User
                         </span>
                         <span className="text-[10px] text-slate-400 font-mono">{t.columns?.length || 0}c</span>
                       </div>
@@ -6520,7 +6715,7 @@ export default function ComponentsListPlugin({ gaw }) {
                       </div>
                       <div className="flex items-center gap-1">
                         <span className="text-[9px] px-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono font-medium">
-                          VIEW
+                          View
                         </span>
                         <span className="text-[10px] text-slate-400 font-mono">{v.columns?.length || 0}c</span>
                       </div>
@@ -6574,7 +6769,7 @@ export default function ComponentsListPlugin({ gaw }) {
                         <span className="truncate">{q.name}</span>
                       </div>
                       <span className="text-[9px] px-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono font-medium">
-                        USER
+                        User
                       </span>
                     </button>
                   );
@@ -6618,7 +6813,7 @@ export default function ComponentsListPlugin({ gaw }) {
                         <span className="truncate">{r.name}</span>
                       </div>
                       <span className="text-[9px] px-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono font-medium">
-                        USER
+                        User
                       </span>
                     </button>
                   );
@@ -6656,7 +6851,7 @@ export default function ComponentsListPlugin({ gaw }) {
                       <span className="truncate">{p.name}</span>
                     </div>
                     <span className="text-[9px] px-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono font-medium">
-                      USER
+                      User
                     </span>
                   </button>
                 );
@@ -6704,7 +6899,7 @@ export default function ComponentsListPlugin({ gaw }) {
                       <LucideIcons.Puzzle className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" />
                       <span className="truncate">{p.name}</span>
                     </div>
-                    <span className="text-[9px] px-1 py-0.2 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">SYS</span>
+                    <span className="text-[9px] px-1 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">Sys</span>
                   </button>
                 );
               })}
@@ -6726,7 +6921,7 @@ export default function ComponentsListPlugin({ gaw }) {
                       <LucideIcons.Table className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" />
                       <span className="truncate">{t.name}</span>
                     </div>
-                    <span className="text-[9px] px-1 py-0.2 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">SYS</span>
+                    <span className="text-[9px] px-1 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">Sys</span>
                   </button>
                 );
               })}
@@ -6748,7 +6943,7 @@ export default function ComponentsListPlugin({ gaw }) {
                       <LucideIcons.Eye className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" />
                       <span className="truncate">{v.name}</span>
                     </div>
-                    <span className="text-[9px] px-1 py-0.2 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">SYS</span>
+                    <span className="text-[9px] px-1 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">Sys</span>
                   </button>
                 );
               })}
@@ -6847,13 +7042,13 @@ export default function FooterStatusPlugin({ gaw }) {
           <span>SQLite Wasm</span>
         </div>
 
-        <div className="flex items-center gap-1 text-slate-300">
+        <div className={'flex items-center gap-1 ' + (isDark ? 'text-slate-300' : 'text-slate-700')}>
           <LucideIcons.HardDrive className="w-3 h-3 text-slate-500" />
           <span className={'font-semibold ' + (isDark ? 'text-white' : 'text-slate-900')}>{meta.fileName}</span>
           <span className="text-slate-500">({(meta.fileSize / 1024).toFixed(1)} KB)</span>
         </div>
 
-        <div className="hidden sm:flex items-center gap-1 text-slate-400">
+        <div className={'hidden sm:flex items-center gap-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
           <span>{tableCount} tables</span>
           <span>•</span>
           <span>{pluginCount} plugins</span>
@@ -6876,7 +7071,7 @@ export default function FooterStatusPlugin({ gaw }) {
       <div className="flex items-center gap-3">
         <button
           onClick={() => gaw.navigation?.openPlugin('plugin_clockie_h2')}
-          className="flex items-center gap-1 hover:text-white transition cursor-pointer"
+          className={'flex items-center gap-1 transition cursor-pointer ' + (isDark ? 'hover:text-white' : 'hover:text-slate-900')}
           title="Open Clockie H2 Drives"
         >
           <LucideIcons.Cloud className={'w-3 h-3 ' + (bridge?.status === 'connected' ? 'text-emerald-400' : 'text-slate-500')} />
@@ -6965,6 +7160,7 @@ export default function SettingsPlugin({ gaw }) {
   const [appDescription, setAppDescription] = useState('');
   const [initialPlugin, setInitialPlugin] = useState('main');
   const [savedAppSuccess, setSavedAppSuccess] = useState(false);
+  const savedAppTimerRef = useRef(null);
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     gaw.workspace?.isSidebarOpen ? gaw.workspace.isSidebarOpen() : false
   );
@@ -7100,6 +7296,9 @@ export default function SettingsPlugin({ gaw }) {
     const unsubAppLayout = gaw.eventBus?.on('app_layout_dims_changed', (dims) => {
       if (dims && typeof dims === 'object') setAppLayoutDims(dims);
     });
+    const unsubSidebar = gaw.eventBus?.on('sidebar_changed', (open) => {
+      if (typeof open === 'boolean') setSidebarOpen(open);
+    });
 
     return () => {
       if (unsubTab) unsubTab();
@@ -7109,6 +7308,8 @@ export default function SettingsPlugin({ gaw }) {
       if (unsubShortcuts) unsubShortcuts();
       if (unsubBuilder) unsubBuilder();
       if (unsubAppLayout) unsubAppLayout();
+      if (unsubSidebar) unsubSidebar();
+      if (savedAppTimerRef.current) clearTimeout(savedAppTimerRef.current);
     };
   }, [gaw.eventBus, gaw.shortcuts]);
 
@@ -7124,6 +7325,7 @@ export default function SettingsPlugin({ gaw }) {
     }
     return 't_gaw_ext_settings';
   };
+  const activeSettingsTable = resolveSettingsTable();
 
   const loadAppSettings = () => {
     try {
@@ -7175,21 +7377,23 @@ export default function SettingsPlugin({ gaw }) {
       if (gaw.workspace?.setSetting) {
         gaw.workspace.setSetting('app_name', nameVal);
         gaw.workspace.setSetting('app_description', descVal);
-        gaw.workspace.setSetting('app_descripton', descVal);
         gaw.workspace.setSetting('initial_plugin', initVal);
       } else {
         const now = new Date().toISOString();
         const tbl = resolveSettingsTable();
         gaw.db.run("INSERT OR REPLACE INTO " + tbl + " (key, value, updated_at) VALUES ('app_name', ?, ?);", [nameVal, now]);
         gaw.db.run("INSERT OR REPLACE INTO " + tbl + " (key, value, updated_at) VALUES ('app_description', ?, ?);", [descVal, now]);
-        gaw.db.run("INSERT OR REPLACE INTO " + tbl + " (key, value, updated_at) VALUES ('app_descripton', ?, ?);", [descVal, now]);
         gaw.db.run("INSERT OR REPLACE INTO " + tbl + " (key, value, updated_at) VALUES ('initial_plugin', ?, ?);", [initVal, now]);
         gaw.eventBus?.emit('db_changed');
       }
 
       setSavedAppSuccess(true);
       gaw.toast?.success('Updated app preferences in SQLite.');
-      setTimeout(() => setSavedAppSuccess(false), 2500);
+      if (savedAppTimerRef.current) clearTimeout(savedAppTimerRef.current);
+      savedAppTimerRef.current = setTimeout(() => {
+        setSavedAppSuccess(false);
+        savedAppTimerRef.current = null;
+      }, 2500);
     } catch (err) {
       gaw.toast?.error('Failed to save app preferences: ' + err.message);
     }
@@ -7478,7 +7682,7 @@ export default function SettingsPlugin({ gaw }) {
             >
               <Database className="w-4 h-4 text-emerald-500 flex-shrink-0 mt-0.5" />
               <div className="text-[11px] leading-relaxed">
-                <strong>Saved per application:</strong> These values are stored inside your active SQLite database (<code className="font-mono">t_gaw_settings</code>). Changing them affects the app you are building and travels with the database file.
+                <strong>Saved per application:</strong> These values are stored inside your active SQLite database (<code className="font-mono">{activeSettingsTable}</code>). Changing them affects the app you are building and travels with the database file.
               </div>
             </div>
 
@@ -7496,7 +7700,7 @@ export default function SettingsPlugin({ gaw }) {
                     Application Identity & Startup
                   </h2>
                 </div>
-                <span className="text-[10px] font-mono text-slate-400">table: t_gaw_settings</span>
+                <span className="text-[10px] font-mono text-slate-400">table: {activeSettingsTable}</span>
               </div>
 
               <form onSubmit={handleSaveAppSettings} className="space-y-4">
@@ -7581,7 +7785,7 @@ export default function SettingsPlugin({ gaw }) {
               </div>
 
               <p className={isDark ? 'text-slate-400' : 'text-slate-600'}>
-                Configure the region dimensions (in pixels) used by your application in App Mode. When a database file is open, these dimensions are persisted in <code className="font-mono">t_gaw_settings</code>.
+                Configure the region dimensions (in pixels) used by your application in App Mode. When a database file is open, these dimensions are persisted in <code className="font-mono">{activeSettingsTable}</code>.
               </p>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -8606,7 +8810,7 @@ export default function ShortcutsPlugin({ gaw }) {
                 <Sliders className="w-3.5 h-3.5" />
                 <span>Custom shortcuts</span>
                 {customOverrideCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-600 text-white font-bold">
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-600 text-white font-bold">
                     {customOverrideCount}
                   </span>
                 )}
@@ -8750,12 +8954,12 @@ export default function ShortcutsPlugin({ gaw }) {
                                 {def.label}
                               </span>
                               {isOverridden && (
-                                <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-600/20 text-emerald-500 border border-emerald-500/30">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-600/20 text-emerald-500 border border-emerald-500/30">
                                   Customized
                                 </span>
                               )}
                               {hasConflict && (
-                                <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-red-600/20 text-red-400 border border-red-500/30">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-600/20 text-red-400 border border-red-500/30">
                                   Conflict
                                 </span>
                               )}
@@ -8996,6 +9200,8 @@ export default function NewComponentPlugin({ gaw }) {
   const [h2Loading, setH2Loading] = useState(false);
   const [h2Error, setH2Error] = useState('');
   const [importingPath, setImportingPath] = useState(null);
+  // Sequence counter ensures out-of-order async H2 folder responses never overwrite a newer selection
+  const h2LoadSeqRef = useRef(0);
 
   useEffect(() => {
     if (!gaw.bridge) return;
@@ -9023,6 +9229,7 @@ export default function NewComponentPlugin({ gaw }) {
   // Browse folder contents via Clockie H2 v1.6 (handles both 'folder' and 'directory' types)
   const loadH2Folder = useCallback(async (provider, basePath, baseFolderId) => {
     if (!isConnected || !gaw.bridge) return;
+    const seq = ++h2LoadSeqRef.current;
     setH2Loading(true);
     setH2Error('');
     try {
@@ -9033,6 +9240,7 @@ export default function NewComponentPlugin({ gaw }) {
         baseFolderId: baseFolderId || undefined,
         maxDepth: 1,
       });
+      if (seq !== h2LoadSeqRef.current) return;
 
       const rawNodes = Array.isArray(res?.nodes)
         ? res.nodes
@@ -9053,10 +9261,11 @@ export default function NewComponentPlugin({ gaw }) {
 
       setEntries(sorted);
     } catch (err) {
+      if (seq !== h2LoadSeqRef.current) return;
       setEntries([]);
       setH2Error(err?.message || 'Failed to browse Clockie H2 folder.');
     } finally {
-      setH2Loading(false);
+      if (seq === h2LoadSeqRef.current) setH2Loading(false);
     }
   }, [isConnected, gaw.bridge]);
 
@@ -9167,10 +9376,10 @@ export default function NewComponentPlugin({ gaw }) {
       '          <div>',
       '            <h1 className="text-lg font-bold flex items-center gap-2">',
       '              <Sparkles className="w-5 h-5 text-blue-500" />',
-      '              <span>' + finalName + '</span>',
+      '              <span>{' + JSON.stringify(finalName) + '}</span>',
       '            </h1>',
       "            <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>",
-      '              ' + (blankDescription.trim() || 'Dynamic TSX component running against embedded SQLite and Clockie H2.'),
+      '              {' + JSON.stringify(blankDescription.trim() || 'Dynamic TSX component running against embedded SQLite and Clockie H2.') + '}',
       '            </p>',
       '          </div>',
       '          <button',
@@ -9979,7 +10188,7 @@ export default function NewComponentPlugin({ gaw }) {
 `;
 
 export const DEFAULT_DEBUGGING_PLUGIN_CODE = `import React, { useState, useEffect, useRef } from 'react';
-import { Bug, Activity, Clock, Zap, RotateCcw, Copy, Check, Trash2, Sliders, Shield, FileText, CheckCircle2 } from 'lucide-react';
+import { Bug, Activity, Clock, Zap, Copy, Check, Trash2, Sliders } from 'lucide-react';
 
 export default function DebuggingPlugin({ gaw }) {
   const [isDebugEnabled, setIsDebugEnabled] = useState(() => {
@@ -10000,6 +10209,7 @@ export default function DebuggingPlugin({ gaw }) {
   const [copied, setCopied] = useState(false);
   // Tracks the last rendered log signature so the poll skips state updates when no new logs arrived
   const lastLogSigRef = useRef('');
+  const copyTimerRef = useRef(null);
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -10037,7 +10247,10 @@ export default function DebuggingPlugin({ gaw }) {
   useEffect(() => {
     loadLogs();
     const interval = setInterval(loadLogs, 500);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
   }, []);
 
   const handleToggleDebug = (enabled) => {
@@ -10070,10 +10283,24 @@ export default function DebuggingPlugin({ gaw }) {
 
   const handleCopyLogs = () => {
     const summaryText = logs.map(l => \`[\${l.durationSecFormatted}] \${l.stage} (\${l.durationMs}ms) - \${l.details || 'N/A'}\`).join('\\n');
-    navigator.clipboard.writeText(\`Gawkyy Startup Performance Diagnostics Log:\\n\${summaryText}\`);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-    gaw.toast?.success?.('Performance log copied to clipboard!');
+    const payload = \`Gawkyy Startup Performance Diagnostics Log:\\n\${summaryText}\`;
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      gaw.toast?.error?.('Clipboard API is unavailable in this browser context.');
+      return;
+    }
+    navigator.clipboard.writeText(payload)
+      .then(() => {
+        setCopied(true);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => {
+          setCopied(false);
+          copyTimerRef.current = null;
+        }, 2000);
+        gaw.toast?.success?.('Performance log copied to clipboard!');
+      })
+      .catch(() => {
+        gaw.toast?.error?.('Failed to copy performance log to clipboard.');
+      });
   };
 
   const filteredLogs = logs.filter(l => filterCategory === 'all' || l.category === filterCategory);
@@ -10108,8 +10335,8 @@ export default function DebuggingPlugin({ gaw }) {
           <div className="flex items-center gap-2">
             <span className={'px-3 py-1 rounded-full text-xs font-mono font-bold flex items-center gap-1.5 ' + (
               isDebugEnabled
-                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                : 'bg-slate-800 text-slate-400 border border-slate-700'
+                ? 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/30'
+                : (isDark ? 'bg-slate-800 text-slate-400 border border-slate-700' : 'bg-slate-200 text-slate-600 border border-slate-300')
             )}>
               <span className={'w-2 h-2 rounded-full ' + (isDebugEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500')} />
               {isDebugEnabled ? 'Debugging Active' : 'Debugging Inactive'}
@@ -10122,12 +10349,12 @@ export default function DebuggingPlugin({ gaw }) {
           isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200'
         )}>
           <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-bold text-red-400">
+            <div className="flex items-center gap-2 text-xs font-bold text-red-500">
               <Sliders className="w-4 h-4" />
               <span>Startup Diagnostics Setting</span>
             </div>
-            <p className={'text-xs ' + (isDark ? 'text-slate-400' : 'text-slate-500')}>
-              Controls whether startup timing logs are collected. Setting is saved in browser local storage (<code className="font-mono text-red-300">gaw_debugging_enabled</code>).
+            <p className={'text-xs ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+              Controls whether startup timing logs are collected. Setting is saved in browser local storage (<code className={'font-mono ' + (isDark ? 'text-red-300' : 'text-red-700')}>gaw_debugging_enabled</code>).
             </p>
           </div>
 
@@ -10138,11 +10365,11 @@ export default function DebuggingPlugin({ gaw }) {
               className={'px-4 py-2 rounded-xl text-xs font-bold transition shadow-md flex items-center gap-2 cursor-pointer active:scale-95 ' + (
                 isDebugEnabled
                   ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
+                  : (isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border border-slate-300')
               )}
             >
               <Bug className="w-4 h-4" />
-              <span>{isDebugEnabled ? 'Startup Debugging: ON' : 'Startup Debugging: OFF'}</span>
+              <span>{isDebugEnabled ? 'Startup Debugging: On' : 'Startup Debugging: Off'}</span>
             </button>
           </div>
         </div>
@@ -10216,18 +10443,26 @@ export default function DebuggingPlugin({ gaw }) {
             <button
               type="button"
               onClick={handleCopyLogs}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer active:scale-95"
+              className={'px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer active:scale-95 border ' + (
+                isDark
+                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+              )}
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-slate-400" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}
               <span>{copied ? 'Copied!' : 'Copy Summary'}</span>
             </button>
 
             <button
               type="button"
               onClick={handleClearLogs}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-950/80 text-rose-300 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer active:scale-95 border border-rose-900/30"
+              className={'px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer active:scale-95 border ' + (
+                isDark
+                  ? 'bg-slate-800 hover:bg-red-950/80 text-red-300 border-red-900/40'
+                  : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200'
+              )}
             >
-              <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+              <Trash2 className="w-3.5 h-3.5 text-red-500" />
               <span>Clear Log</span>
             </button>
           </div>
@@ -10237,8 +10472,8 @@ export default function DebuggingPlugin({ gaw }) {
         <div className={'rounded-2xl border shadow-xl overflow-hidden ' + (
           isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         )}>
-          <div className="p-4 border-b border-slate-800/40 flex items-center justify-between">
-            <h3 className="text-xs font-bold tracking-wide text-slate-400">
+          <div className={'p-4 border-b flex items-center justify-between ' + (isDark ? 'border-slate-800' : 'border-slate-200')}>
+            <h3 className={'text-xs font-bold tracking-wide ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
               Startup Stage Timing Logs (Nearest 0.1s)
             </h3>
             <span className="text-[10px] text-slate-500 font-mono">
@@ -10247,31 +10482,35 @@ export default function DebuggingPlugin({ gaw }) {
           </div>
 
           {filteredLogs.length === 0 ? (
-            <div className="p-12 text-center text-slate-500 space-y-2">
-              <Bug className="w-8 h-8 mx-auto text-slate-600 mb-2" />
+            <div className={'p-12 text-center space-y-2 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
+              <Bug className={'w-8 h-8 mx-auto mb-2 ' + (isDark ? 'text-slate-600' : 'text-slate-400')} />
               <p className="text-xs font-semibold">No startup timing logs recorded yet.</p>
-              <p className="text-[11px] text-slate-600">Ensure startup debugging is enabled and reload the app to record subsystem timing logs.</p>
+              <p className="text-[11px] text-slate-500">Ensure startup debugging is enabled and reload the app to record subsystem timing logs.</p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-800/40">
+            <div className={'divide-y ' + (isDark ? 'divide-slate-800/60' : 'divide-slate-200')}>
               {filteredLogs.map((log, idx) => (
-                <div key={log.id || idx} className="p-4 hover:bg-slate-800/20 transition space-y-2">
+                <div key={log.id || idx} className={'p-4 transition space-y-2 ' + (isDark ? 'hover:bg-slate-800/30' : 'hover:bg-slate-50')}>
                   <div className="flex items-center justify-between gap-4">
                     <div className="flex items-center gap-2">
                       <span className={'px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider ' + (
-                        log.category === 'wasm' ? 'bg-red-500/20 text-red-300 border border-red-500/30' :
-                        log.category === 'database' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' :
-                        log.category === 'plugins' ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30' :
-                        log.category === 'app' ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30' :
-                        'bg-slate-800 text-slate-400 border border-slate-700'
+                        log.category === 'wasm'
+                          ? (isDark ? 'bg-red-500/20 text-red-300 border border-red-500/30' : 'bg-red-50 text-red-700 border border-red-200')
+                          : log.category === 'database'
+                          ? (isDark ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border border-emerald-200')
+                          : log.category === 'plugins' || log.category === 'app'
+                          ? (isDark ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30' : 'bg-blue-50 text-blue-700 border border-blue-200')
+                          : (isDark ? 'bg-slate-800 text-slate-400 border border-slate-700' : 'bg-slate-100 text-slate-700 border border-slate-300')
                       )}>
                         {log.category}
                       </span>
-                      <span className="text-xs font-bold text-slate-100">{log.stage}</span>
+                      <span className={'text-xs font-bold ' + (isDark ? 'text-slate-100' : 'text-slate-900')}>{log.stage}</span>
                     </div>
 
                     <div className="flex items-center gap-3">
-                      <span className="text-xs font-bold font-mono text-red-400 bg-red-500/10 px-2 py-0.5 rounded border border-red-500/20">
+                      <span className={'text-xs font-bold font-mono px-2 py-0.5 rounded border ' + (
+                        isDark ? 'text-red-400 bg-red-500/10 border-red-500/20' : 'text-red-700 bg-red-50 border-red-200'
+                      )}>
                         {log.durationSecFormatted}
                       </span>
                       <span className="text-[11px] font-mono text-slate-500">
@@ -10281,7 +10520,9 @@ export default function DebuggingPlugin({ gaw }) {
                   </div>
 
                   {/* Relative timeline visual bar */}
-                  <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden p-0.5 border border-slate-800/80">
+                  <div className={'w-full h-2 rounded-full overflow-hidden p-0.5 border ' + (
+                    isDark ? 'bg-slate-950 border-slate-800/80' : 'bg-slate-200 border-slate-300'
+                  )}>
                     <div
                       className={'h-full rounded-full transition-all duration-500 ' + (
                         log.category === 'wasm' ? 'bg-red-500' :
@@ -10318,12 +10559,12 @@ export const DEFAULT_AI_SPEC_GENERATOR_PLUGIN_CODE = `/**
  * - sql.js (SQLite WebAssembly): https://sql.js.org/
  * - TypeScript Declaration Files (.d.ts): https://www.typescriptlang.org/docs/handbook/declaration-files/introduction.html
  */
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Copy, Check, Database, Sparkles, FileCode, Package, Search, X } from 'lucide-react';
 
 const FALLBACK_RUNTIME_INFO = {
   name: 'gawkyy-studio-app',
-  version: '1.5.7',
+  version: '1.5.8',
   description:
     'Gawkyy Studio in-browser SQLite and React TSX runtime environment for dynamic components.',
   runtimeStack: [
@@ -10337,7 +10578,7 @@ const FALLBACK_RUNTIME_INFO = {
   ],
   packageJson: {
     name: 'gawkyy-studio-app',
-    version: '1.5.7',
+    version: '1.5.8',
     private: true,
     type: 'module',
     dependencies: {
@@ -10374,6 +10615,13 @@ export default function AISpecGeneratorPlugin({ gaw }) {
   const [schemaVersion, setSchemaVersion] = useState(0);
   const [typesSearch, setTypesSearch] = useState('');
   const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
+  const copyTimerRef = useRef<any>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const [currentTheme, setCurrentTheme] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -10424,7 +10672,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
     } catch {
       // Fall back below if unavailable
     }
-    return '1.0.1';
+    return '1.0.2';
   }, [gaw?.reference, gaw?.apiVersion]);
 
   // Read live gaw.d.ts declarations directly from the host IDE runtime so docs never drift
@@ -10477,7 +10725,8 @@ export default function AISpecGeneratorPlugin({ gaw }) {
         .map((table) => {
           const sampleRows: Record<string, any>[] = [];
           try {
-            const res = gaw.db.query('SELECT * FROM "' + table.name + '" LIMIT 2;');
+            const safeTableName = String(table.name || '').replace(/"/g, '""');
+            const res = gaw.db.query('SELECT * FROM "' + safeTableName + '" LIMIT 2;');
             if (res && Array.isArray(res.values) && Array.isArray(res.columns)) {
               res.values.forEach((row) => {
                 const obj: Record<string, any> = {};
@@ -10520,7 +10769,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
       '### Objective',
       customGoal || 'Build a high-performance React component for Gawkyy.',
       '',
-      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.5.7') + ', API v' + apiVersion + ')',
+      '### Host Environment and Runtime Stack (Runtime v' + (runtimeInfo.version || '1.5.8') + ', API v' + apiVersion + ')',
       stackSummary,
       '- Components are compiled in-browser at runtime using Sucrase (no server restart required).',
       '- Standard React hooks (useState, useEffect, useMemo, useCallback, useRef) and Lucide icons (from lucide-react) are available.',
@@ -10613,14 +10862,23 @@ export default function AISpecGeneratorPlugin({ gaw }) {
   }, [customGoal, includeSchema, includeLiveApiTypes, liveGawTypes, runtimeInfo, schemaDetails, apiVersion]);
 
   const copyText = (text: string, targetId: string, toastLabel: string) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text);
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      gaw.toast?.error?.('Clipboard API is unavailable in this browser context.');
+      return;
     }
-    setCopiedTarget(targetId);
-    gaw.toast?.success(toastLabel + ' copied to clipboard.');
-    setTimeout(() => {
-      setCopiedTarget((prev) => (prev === targetId ? null : prev));
-    }, 2500);
+    navigator.clipboard.writeText(text)
+      .then(() => {
+        setCopiedTarget(targetId);
+        gaw.toast?.success(toastLabel + ' copied to clipboard.');
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => {
+          setCopiedTarget((prev) => (prev === targetId ? null : prev));
+          copyTimerRef.current = null;
+        }, 2500);
+      })
+      .catch(() => {
+        gaw.toast?.error?.('Failed to copy ' + toastLabel + ' to clipboard.');
+      });
   };
 
   const tabs = [
@@ -10665,7 +10923,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
               ? 'bg-blue-500/20 text-sky-300 border-blue-500/30'
               : 'bg-blue-100 text-blue-800 border-blue-300'
           )}>
-            Runtime v{runtimeInfo.version || '1.5.7'}
+            Runtime v{runtimeInfo.version || '1.5.8'}
           </span>
         </div>
       </div>
@@ -10964,7 +11222,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
                   Runtime Manifest (package.json)
                 </h2>
                 <p className={'text-xs mt-1 ' + (isDark ? 'text-slate-400' : 'text-slate-600')}>
-                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.5.7'}).
+                  Read-only JSON summary synced with the current Gawkyy runtime version ({runtimeInfo.version || '1.5.8'}).
                 </p>
               </div>
               <button
@@ -10992,7 +11250,7 @@ export default function AISpecGeneratorPlugin({ gaw }) {
 }
 `;
 
-export const DEFAULT_SPREADSHEET_STUDIO_PLUGIN_CODE = `import React, { useState, useEffect, useMemo, useRef } from 'react';
+export const DEFAULT_SPREADSHEET_STUDIO_PLUGIN_CODE = `import React, { useState, useEffect, useMemo } from 'react';
 
 export default function SpreadsheetStudioPlugin({ gaw }) {
   const [currentTheme, setCurrentTheme] = useState(() => {
@@ -11006,14 +11264,21 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
     }
     return gaw?.theme || 'vs-dark';
   });
+  const [dbVersion, setDbVersion] = useState(0);
 
   const isDark = currentTheme === 'vs-dark';
 
   useEffect(() => {
-    const unsub = gaw?.eventBus?.on('theme_changed', (th) => {
+    const unsubTheme = gaw?.eventBus?.on('theme_changed', (th) => {
       if (th === 'vs-light' || th === 'vs-dark') setCurrentTheme(th);
     });
-    return () => { if (unsub) unsub?.(); };
+    const unsubDb = gaw?.eventBus?.on('db_changed', () => {
+      setDbVersion((v) => v + 1);
+    });
+    return () => {
+      if (unsubTheme) unsubTheme();
+      if (unsubDb) unsubDb();
+    };
   }, [gaw?.eventBus]);
 
   // Convert 0-based column index to letter (A, B, ..., Z, AA, AB...)
@@ -11099,19 +11364,20 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
     }
   }, [gaw]);
 
-  // Load database tables
+  // Load database tables (refreshes automatically when db_changed fires)
   const tables = useMemo(() => {
     try {
       return gaw?.db?.getTables() || gaw?.db?.getSchema()?.map(s => s.name) || ['customers', 'products', 'orders'];
     } catch (e) {
       return ['customers', 'products', 'orders'];
     }
-  }, [gaw?.db]);
+  }, [gaw?.db, dbVersion]);
 
   // Populate sheet from selected database table
   const loadTableIntoSheet = (tableName) => {
     try {
-      const res = gaw?.db?.getTableData ? gaw.db.getTableData(tableName, 50) : gaw.db.query('SELECT * FROM "' + tableName + '" LIMIT 50;');
+      const safeTable = String(tableName || '').replace(/"/g, '""');
+      const res = gaw?.db?.getTableData ? gaw.db.getTableData(tableName, 50) : gaw.db.query('SELECT * FROM "' + safeTable + '" LIMIT 50;');
       if (!res || !res.columns) return;
 
       const sheetData = {};
@@ -11154,53 +11420,200 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
   const selectedKey = selectedCell.row + '_' + selectedCell.col;
   const currentCellObj = activeSheet.data[selectedKey] || { raw: '' };
 
-  // Evaluate cell values & formulas
-  const evaluateCellValue = (cell) => {
+  // Safe recursive-descent arithmetic evaluator for spreadsheet formulas (no eval or Function)
+  const evaluateArithmeticExpr = (exprStr, visited) => {
+    const tokens = [];
+    let i = 0;
+    while (i < exprStr.length) {
+      const ch = exprStr[i];
+      if (/\\s/.test(ch)) {
+        i += 1;
+        continue;
+      }
+      if (/[0-9.]/.test(ch)) {
+        let numStr = '';
+        while (i < exprStr.length && /[0-9.]/.test(exprStr[i])) {
+          numStr += exprStr[i];
+          i += 1;
+        }
+        const parsed = Number(numStr);
+        if (!Number.isFinite(parsed)) return '#ERROR!';
+        tokens.push({ type: 'num', value: parsed });
+        continue;
+      }
+      if (/[A-Z]/.test(ch)) {
+        let letters = '';
+        while (i < exprStr.length && /[A-Z]/.test(exprStr[i])) {
+          letters += exprStr[i];
+          i += 1;
+        }
+        let digits = '';
+        while (i < exprStr.length && /[0-9]/.test(exprStr[i])) {
+          digits += exprStr[i];
+          i += 1;
+        }
+        if (!digits) return '#ERROR!';
+        const refKey = (parseInt(digits, 10) - 1) + '_' + letterToCol(letters);
+        const resolved = evaluateRawNumeric(refKey, visited);
+        if (typeof resolved === 'string') return resolved;
+        tokens.push({ type: 'num', value: resolved });
+        continue;
+      }
+      if ('+-*/()'.includes(ch)) {
+        tokens.push({ type: 'op', value: ch });
+        i += 1;
+        continue;
+      }
+      return '#ERROR!';
+    }
+
+    let pos = 0;
+    const parseExpr = () => {
+      let left = parseTerm();
+      if (typeof left === 'string') return left;
+      while (pos < tokens.length && tokens[pos].type === 'op' && (tokens[pos].value === '+' || tokens[pos].value === '-')) {
+        const op = tokens[pos++].value;
+        const right = parseTerm();
+        if (typeof right === 'string') return right;
+        left = op === '+' ? left + right : left - right;
+      }
+      return left;
+    };
+    const parseTerm = () => {
+      let left = parseFactor();
+      if (typeof left === 'string') return left;
+      while (pos < tokens.length && tokens[pos].type === 'op' && (tokens[pos].value === '*' || tokens[pos].value === '/')) {
+        const op = tokens[pos++].value;
+        const right = parseFactor();
+        if (typeof right === 'string') return right;
+        if (op === '/') {
+          if (right === 0) return '#DIV/0!';
+          left = left / right;
+        } else {
+          left = left * right;
+        }
+      }
+      return left;
+    };
+    const parseFactor = () => {
+      if (pos >= tokens.length) return '#ERROR!';
+      const tok = tokens[pos];
+      if (tok.type === 'op' && (tok.value === '+' || tok.value === '-')) {
+        pos += 1;
+        const inner = parseFactor();
+        if (typeof inner === 'string') return inner;
+        return tok.value === '-' ? -inner : inner;
+      }
+      if (tok.type === 'op' && tok.value === '(') {
+        pos += 1;
+        const inner = parseExpr();
+        if (typeof inner === 'string') return inner;
+        if (pos >= tokens.length || tokens[pos].type !== 'op' || tokens[pos].value !== ')') return '#ERROR!';
+        pos += 1;
+        return inner;
+      }
+      if (tok.type === 'num') {
+        pos += 1;
+        return tok.value;
+      }
+      return '#ERROR!';
+    };
+
+    const result = parseExpr();
+    if (typeof result === 'string') return result;
+    if (pos !== tokens.length || !Number.isFinite(result)) return '#ERROR!';
+    return result;
+  };
+
+  // Resolve a cell key recursively to a numeric value (or error string) with cycle protection
+  const evaluateRawNumeric = (cellKey, visited) => {
+    if (visited.has(cellKey)) return '#CYCLE!';
+    const target = activeSheet.data[cellKey];
+    if (!target || target.raw === null || target.raw === undefined || target.raw === '') return 0;
+    const rawStr = String(target.raw).trim();
+    if (!rawStr.startsWith('=')) {
+      const n = Number(rawStr);
+      return Number.isFinite(n) ? n : 0;
+    }
+    const nextVisited = new Set(visited);
+    nextVisited.add(cellKey);
+    const val = evaluateFormulaNumeric(rawStr.slice(1).toUpperCase().trim(), nextVisited);
+    return val;
+  };
+
+  const evaluateFormulaNumeric = (formula, visited) => {
+    const rangeMatch = formula.match(/^(SUM|AVERAGE|AVG|COUNT|MIN|MAX)\\(([A-Z]+)(\\d+):([A-Z]+)(\\d+)\\)$/);
+    if (rangeMatch) {
+      const [, func, startColLet, startRowStr, endColLet, endRowStr] = rangeMatch;
+      const startC = letterToCol(startColLet);
+      const endC = letterToCol(endColLet);
+      const startR = parseInt(startRowStr, 10) - 1;
+      const endR = parseInt(endRowStr, 10) - 1;
+
+      const numbers = [];
+      for (let r = Math.min(startR, endR); r <= Math.max(startR, endR); r++) {
+        for (let c = Math.min(startC, endC); c <= Math.max(startC, endC); c++) {
+          const refKey = r + '_' + c;
+          const refCell = activeSheet.data[refKey];
+          if (!refCell || refCell.raw === null || refCell.raw === undefined || refCell.raw === '') continue;
+          const refStr = String(refCell.raw).trim();
+          if (refStr.startsWith('=')) {
+            const evaluated = evaluateRawNumeric(refKey, visited);
+            if (typeof evaluated === 'string') return evaluated;
+            if (Number.isFinite(evaluated)) numbers.push(evaluated);
+          } else {
+            const num = Number(refStr);
+            if (Number.isFinite(num)) numbers.push(num);
+          }
+        }
+      }
+
+      if (func === 'SUM') return numbers.reduce((a, b) => a + b, 0);
+      if (func === 'AVERAGE' || func === 'AVG') return numbers.length ? numbers.reduce((a, b) => a + b, 0) / numbers.length : 0;
+      if (func === 'COUNT') return numbers.length;
+      if (func === 'MIN') return numbers.length ? Math.min(...numbers) : 0;
+      if (func === 'MAX') return numbers.length ? Math.max(...numbers) : 0;
+      return 0;
+    }
+
+    // Support cell-reference arithmetic formulas such as =A1+B1, =(A2*B2)-C2
+    if (/^[0-9A-Z.+\\-*/()\\s]+$/.test(formula)) {
+      return evaluateArithmeticExpr(formula, visited);
+    }
+    return null;
+  };
+
+  // Evaluate cell values & formulas (supports nested formulas, arithmetic, and cycle detection)
+  const evaluateCellValue = (cell, currentCellKey) => {
     if (!cell || cell.raw === null || cell.raw === undefined) return '';
     const rawStr = String(cell.raw);
-    if (!rawStr.startsWith('=')) {
+
+    const formatNumber = (numVal, fallbackText) => {
+      if (!Number.isFinite(numVal)) return fallbackText;
       if (cell.formatType === 'currency') {
-        const num = Number(cell.raw);
-        return isNaN(num) ? rawStr : '$' + num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return '$' + numVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       }
       if (cell.formatType === 'percent') {
-        const num = Number(cell.raw);
-        return isNaN(num) ? rawStr : (num * 100).toFixed(1) + '%';
+        return (numVal * 100).toFixed(1) + '%';
+      }
+      return String(numVal);
+    };
+
+    if (!rawStr.startsWith('=')) {
+      if (cell.formatType === 'currency' || cell.formatType === 'percent') {
+        return formatNumber(Number(cell.raw), rawStr);
       }
       return rawStr;
     }
 
     try {
+      const visited = new Set();
+      if (currentCellKey) visited.add(currentCellKey);
       const formula = rawStr.slice(1).toUpperCase().trim();
-      const rangeMatch = formula.match(/^(SUM|AVERAGE|AVG|COUNT|MIN|MAX)\\(([A-Z]+)(\\d+):([A-Z]+)(\\d+)\\)$/);
-      if (rangeMatch) {
-        const [, func, startColLet, startRowStr, endColLet, endRowStr] = rangeMatch;
-        const startC = letterToCol(startColLet);
-        const endC = letterToCol(endColLet);
-        const startR = parseInt(startRowStr, 10) - 1;
-        const endR = parseInt(endRowStr, 10) - 1;
-
-        const numbers = [];
-        for (let r = Math.min(startR, endR); r <= Math.max(startR, endR); r++) {
-          for (let c = Math.min(startC, endC); c <= Math.max(startC, endC); c++) {
-            const rawVal = activeSheet.data[r + '_' + c]?.raw;
-            const num = Number(rawVal);
-            if (!isNaN(num) && rawVal !== null && rawVal !== '') {
-              numbers.push(num);
-            }
-          }
-        }
-
-        let res = 0;
-        if (func === 'SUM') res = numbers.reduce((a, b) => a + b, 0);
-        else if (func === 'AVERAGE' || func === 'AVG') res = numbers.length ? numbers.reduce((a, b) => a + b, 0) / numbers.length : 0;
-        else if (func === 'COUNT') res = numbers.length;
-        else if (func === 'MIN') res = numbers.length ? Math.min(...numbers) : 0;
-        else if (func === 'MAX') res = numbers.length ? Math.max(...numbers) : 0;
-
-        return String(res);
-      }
-      return rawStr;
+      const result = evaluateFormulaNumeric(formula, visited);
+      if (result === null) return rawStr;
+      if (typeof result === 'string') return result;
+      return formatNumber(result, String(result));
     } catch (e) {
       return '#ERROR!';
     }
@@ -11235,7 +11648,8 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
       const rowVals = [];
       let rowHasData = false;
       for (let c = 0; c < activeSheet.cols; c++) {
-        const val = evaluateCellValue(activeSheet.data[r + '_' + c]);
+        const cellKey = r + '_' + c;
+        const val = evaluateCellValue(activeSheet.data[cellKey], cellKey);
         if (val) rowHasData = true;
         rowVals.push('"' + String(val).replace(/"/g, '""') + '"');
       }
@@ -11342,7 +11756,7 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
         />
 
         {/* Formatting Controls */}
-        <div className="flex items-center gap-1 border-l pl-2 border-slate-700">
+        <div className={'flex items-center gap-1 border-l pl-2 ' + (isDark ? 'border-slate-700' : 'border-slate-300')}>
           <button
             onClick={() => updateSelectedCellFormat({ isBold: !currentCellObj.isBold })}
             className={'px-2 py-1 rounded font-bold border cursor-pointer ' + (
@@ -11382,13 +11796,17 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
         </div>
 
         {/* Formula Helper Shortcuts */}
-        <div className="flex items-center gap-1 border-l pl-2 border-slate-700 text-[11px] font-mono text-slate-400">
+        <div className={'flex items-center gap-1 border-l pl-2 text-[11px] font-mono ' + (isDark ? 'border-slate-700 text-slate-400' : 'border-slate-300 text-slate-600')}>
           <span>Formulas:</span>
           {['=SUM(A1:A10)', '=AVG(B1:B10)', '=COUNT(A1:A10)'].map((fStr) => (
             <button
               key={fStr}
               onClick={() => updateSelectedCell(fStr)}
-              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
+              className={'px-1.5 py-0.5 rounded border cursor-pointer transition ' + (
+                isDark
+                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                  : 'bg-white hover:bg-slate-200 text-slate-700 border-slate-300'
+              )}
             >
               {fStr.split('(')[0]}
             </button>
@@ -11401,9 +11819,9 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
         <table className="w-full border-collapse text-xs select-text">
           <thead className="sticky top-0 z-10">
             <tr className={isDark ? 'bg-slate-950 text-slate-400 border-b border-slate-800' : 'bg-slate-200 text-slate-700 border-b border-slate-300'}>
-              <th className="w-12 py-1.5 px-2 text-center font-mono font-bold border-r border-slate-800 bg-slate-950">#</th>
+              <th className={'w-12 py-1.5 px-2 text-center font-mono font-bold border-r ' + (isDark ? 'border-slate-800 bg-slate-950 text-slate-400' : 'border-slate-300 bg-slate-200 text-slate-700')}>#</th>
               {Array.from({ length: activeSheet.cols }).map((_, colIdx) => (
-                <th key={colIdx} className="py-1.5 px-3 min-w-[100px] text-center font-mono font-bold border-r border-slate-800/60">
+                <th key={colIdx} className={'py-1.5 px-3 min-w-[100px] text-center font-mono font-bold border-r ' + (isDark ? 'border-slate-800/60' : 'border-slate-300')}>
                   {colToLetter(colIdx)}
                 </th>
               ))}
@@ -11413,8 +11831,8 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
             {Array.from({ length: activeSheet.rows }).map((_, rowIdx) => (
               <tr key={rowIdx} className={isDark ? 'hover:bg-slate-800/30' : 'hover:bg-slate-100/50'}>
                 {/* Row Header Number */}
-                <td className={'py-1 px-2 text-center font-mono text-[10px] font-bold border-r border-slate-800/80 sticky left-0 z-10 ' + (
-                  isDark ? 'bg-slate-950 text-slate-500' : 'bg-slate-100 text-slate-600'
+                <td className={'py-1 px-2 text-center font-mono text-[10px] font-bold border-r sticky left-0 z-10 ' + (
+                  isDark ? 'bg-slate-950 text-slate-500 border-slate-800/80' : 'bg-slate-100 text-slate-600 border-slate-300'
                 )}>
                   {rowIdx + 1}
                 </td>
@@ -11423,7 +11841,7 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
                 {Array.from({ length: activeSheet.cols }).map((_, colIdx) => {
                   const cellKey = rowIdx + '_' + colIdx;
                   const cellObj = activeSheet.data[cellKey];
-                  const evaluated = evaluateCellValue(cellObj);
+                  const evaluated = evaluateCellValue(cellObj, cellKey);
                   const isSelected = selectedCell.row === rowIdx && selectedCell.col === colIdx;
 
                   const cellStyle: Record<string, any> = {};
@@ -11437,7 +11855,9 @@ export default function SpreadsheetStudioPlugin({ gaw }) {
                       key={colIdx}
                       onClick={() => setSelectedCell({ row: rowIdx, col: colIdx })}
                       style={cellStyle}
-                      className={'py-1 px-2 border-r border-slate-800/40 font-mono text-xs cursor-pointer overflow-hidden max-w-[150px] truncate transition ' + (
+                      className={'py-1 px-2 border-r font-mono text-xs cursor-pointer overflow-hidden max-w-[150px] truncate transition ' + (
+                        isDark ? 'border-slate-800/40 ' : 'border-slate-200 '
+                      ) + (
                         isSelected ? (isDark ? 'ring-2 ring-blue-500 bg-blue-950/40' : 'ring-2 ring-blue-600 bg-blue-50') : ''
                       )}
                     >
@@ -11560,7 +11980,27 @@ function isValidLucideIconName(name) {
 }
 
 export default function ToolbarManagerPlugin({ gaw }) {
-  const isDark = gaw.theme === 'vs-dark';
+  // Track theme in local state and subscribe to theme_changed so Light/Dark switches apply live
+  const [currentTheme, setCurrentTheme] = useState(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem('gaw_theme');
+        if (stored === 'vs-light' || stored === 'vs-dark') return stored;
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return gaw?.theme || 'vs-dark';
+  });
+
+  useEffect(() => {
+    const unsub = gaw.eventBus?.on('theme_changed', (th) => {
+      if (th === 'vs-light' || th === 'vs-dark') setCurrentTheme(th);
+    });
+    return () => { if (unsub) unsub(); };
+  }, [gaw.eventBus]);
+
+  const isDark = currentTheme === 'vs-dark';
   const ideActions = gaw.ideActions;
 
   // Load shared action catalogue and colour presets from the host IDE bridge

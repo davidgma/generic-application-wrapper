@@ -127,7 +127,7 @@ export interface H2ConnectResponse {
 
 export interface H2TreeNode {
   name: string;
-  type: 'file' | 'folder';
+  type: 'file' | 'folder' | 'directory';
   provider?: H2Provider;
   relativePath: string;
   fileId?: string;

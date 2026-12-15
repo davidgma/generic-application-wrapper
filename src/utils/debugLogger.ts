@@ -8,8 +8,8 @@ import { safeStorage } from './storage';
 export interface DebugLogEntry {
   id: string;
   stage: string;
-  startTimeMs: number; // relative to app start in ms
-  endTimeMs: number;   // relative to app start in ms
+  startTimeMs: number; // elapsed ms since page navigation start (performance.now())
+  endTimeMs: number;   // elapsed ms since page navigation start (performance.now())
   durationMs: number;  // duration in ms
   durationSecFormatted: string; // e.g. "0.2s" (nearest tenth of a second)
   details?: string;
@@ -63,6 +63,7 @@ function notifyListeners(): void {
 
 if (typeof window !== 'undefined') {
   (window as any).__GAW_DEBUG_LOGS__ = IN_MEMORY_LOGS;
+  (window as any).__GAW_IS_DEBUGGING_ENABLED__ = isDebuggingEnabled();
   (window as any).__GAW_SET_DEBUGGING_ENABLED__ = setDebuggingEnabled;
   (window as any).__GAW_CLEAR_DEBUG_LOGS__ = clearDebugLogs;
 }
@@ -103,7 +104,7 @@ export function logDebugStage(
   const durationSecFormatted = durationSecNum.toFixed(1) + 's';
 
   const entry: DebugLogEntry = {
-    id: `log_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+    id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     stage,
     startTimeMs: Math.round(startTimeMs * 10) / 10,
     endTimeMs: Math.round(endTimeMs * 10) / 10,
@@ -146,9 +147,11 @@ export function startDebugTimer(
   stage: string,
   category: DebugLogEntry['category'] = 'system'
 ): (details?: string) => DebugLogEntry | null {
-  const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const nowRelative = () =>
+    typeof performance !== 'undefined' ? performance.now() : Math.max(0, Date.now() - APP_START_TIME);
+  const startMs = nowRelative();
   return (details?: string) => {
-    const endMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const endMs = nowRelative();
     return logDebugStage(stage, startMs, endMs, category, details);
   };
 }

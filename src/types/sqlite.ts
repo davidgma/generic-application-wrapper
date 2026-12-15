@@ -1,3 +1,9 @@
+/**
+ * Official Documentation:
+ * - sql.js (SQLite compiled to WebAssembly): https://sql.js.org/
+ * - SQLite PRAGMA table_info: https://www.sqlite.org/pragma.html#pragma_table_info
+ * - TypeScript Interfaces: https://www.typescriptlang.org/docs/handbook/2/objects.html
+ */
 export interface ColumnInfo {
   cid: number;
   name: string;

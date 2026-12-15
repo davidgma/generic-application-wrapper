@@ -37,7 +37,7 @@ declare global {
     name: string;
     type: 'table' | 'view';
     columns: ColumnInfo[];
-    rowCount: number;
+    rowCount?: number;
     isSystem: boolean;
   }
 
@@ -555,6 +555,36 @@ declare global {
     setSetting?: (key: string, value: string) => void;
   }
 
+  interface GAWShortcutDefinition {
+    id: string;
+    label: string;
+    description: string;
+    category: 'File' | 'Edit' | 'Bridge' | 'View' | 'Go' | 'Help' | 'IDE' | string;
+    defaultBindings: string[];
+    customizable: boolean;
+  }
+
+  interface GAWShortcutsApi {
+    /** Returns the full list of built-in IDE keyboard shortcut definitions */
+    getSystemShortcuts: () => GAWShortcutDefinition[];
+    /** Loads the user's saved custom keyboard shortcut overrides */
+    getCustomOverrides: () => Record<string, string[]>;
+    /** Persists custom keyboard shortcut overrides and notifies the IDE */
+    saveCustomOverrides: (next: Record<string, string[]>) => void;
+    /** Clears all custom keyboard shortcut overrides back to defaults */
+    resetCustomOverrides: () => void;
+    /** Resolves effective bindings for a specific shortcut action ID */
+    getEffectiveBindings: (actionId: string, overrides?: Record<string, string[]>) => string[];
+    /** Detects conflicting key bindings across all active IDE actions */
+    detectConflicts: (overrides?: Record<string, string[]>) => Array<{ binding: string; actionIds: string[] }>;
+    /** Formats a browser KeyboardEvent into a normalized shortcut step string */
+    keyboardEventToStepString: (e: KeyboardEvent) => string | null;
+    /** Normalizes a shortcut or two-step chord string */
+    normalizeBinding: (binding: string) => string;
+    /** Pauses or resumes global IDE shortcut dispatch while recording a key combo */
+    setRecording: (isRecording: boolean) => void;
+  }
+
   interface GAWPreferencesApi {
     /** Capture a JSON-ready snapshot of all Gawkyy Builder Preferences */
     getSnapshot: () => any;
@@ -646,7 +676,7 @@ declare global {
     appDescription?: string;
     plugin?: PluginRecord;
     /** IDE Keyboard Shortcuts inspection and customization API */
-    shortcuts?: any;
+    shortcuts?: GAWShortcutsApi;
     /** Builder Preferences export/import/reset and App Layout API */
     preferences?: GAWPreferencesApi;
     /** Shared IDE Main Menu Action Catalogue and Toolbar Manager API */
@@ -658,12 +688,19 @@ declare global {
   }
 
   interface GAWDebugLogEntry {
-    id?: string | number;
-    timestamp?: string;
-    elapsedMs?: number;
-    category?: string;
-    message?: string;
-    details?: any;
+    id: string;
+    stage: string;
+    /** Elapsed milliseconds since page navigation start (performance.now()) */
+    startTimeMs: number;
+    /** Elapsed milliseconds since page navigation start (performance.now()) */
+    endTimeMs: number;
+    /** Stage execution duration in milliseconds */
+    durationMs: number;
+    /** Rounded duration formatted to the nearest 0.1s (e.g. "0.2s") */
+    durationSecFormatted: string;
+    category: 'wasm' | 'database' | 'storage' | 'plugins' | 'app' | 'system' | string;
+    details?: string;
+    timestampISO: string;
     [key: string]: any;
   }
 
@@ -672,9 +709,13 @@ declare global {
    * File System Access API helpers so Monaco does not flag valid runtime globals.
    */
   interface Window {
+    /** High-resolution timestamp captured at initial bootstrap */
+    __GAW_START_TIME__?: number;
+    /** Whether startup performance debugging is currently active */
+    __GAW_IS_DEBUGGING_ENABLED__?: boolean;
     /** Toggle startup and runtime performance debugging telemetry */
     __GAW_SET_DEBUGGING_ENABLED__?: (enabled: boolean) => void;
-    /** In-memory startup/runtime debug log buffer populated by index.html */
+    /** In-memory startup/runtime debug log buffer populated by debugLogger */
     __GAW_DEBUG_LOGS__?: GAWDebugLogEntry[];
     /** Clear the in-memory debug log buffer */
     __GAW_CLEAR_DEBUG_LOGS__?: () => void;
@@ -731,6 +772,8 @@ export type {
   GAWBridgeApi,
   GAWPluginsApi,
   GAWWorkspaceApi,
+  GAWShortcutDefinition,
+  GAWShortcutsApi,
   GAWPreferencesApi,
   GAWIDEActionsApi,
   GAWRuntimePackageEntry,

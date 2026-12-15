@@ -10,7 +10,7 @@ import { FileStorageEngine } from './engine/fileStorage';
 import { H2BridgeEngine, formatProviderLabel } from './engine/h2Bridge';
 import { PluginEngine } from './engine/pluginEngine';
 import { TableSchema, SavedQuery, QueryResult } from './types/sqlite';
-import { PluginRecord, GAWContext, GAW_API_VERSION, isSystemPlugin } from './types/plugin';
+import { PluginRecord, GAWContext, GAW_API_VERSION, SYSTEM_PLUGIN_IDS, isSystemPlugin } from './types/plugin';
 import { SavedReport } from './types/report';
 import {
   ConflictDetails,
@@ -434,6 +434,11 @@ export default function App() {
     }),
     [storageEngine]
   );
+
+  // Broadcast sidebar visibility changes so embedded components (e.g. Settings) stay in sync
+  useEffect(() => {
+    eventBusApi.emit('sidebar_changed', sidebarOpen);
+  }, [sidebarOpen, eventBusApi]);
 
   const handleToggleTheme = useCallback(
     (forcedTheme?: 'vs-dark' | 'vs-light' | unknown) => {
@@ -961,12 +966,13 @@ export default function App() {
           return;
         }
       }
-      if (
-        type === 'plugin' &&
-        (id === 'plugin_manager' || id === 'plugin_local_storage' || id === 'plugin_file_manager' || id === 'plugin_clockie_h2')
-      ) {
-        toastApi.warning(`"${name}" is a core system plugin and cannot be removed to maintain application operation.`);
-        return;
+      if (type === 'plugin') {
+        const engine = SQLiteEngine.getInstance();
+        const targetPlugin = engine.getPlugins().find((p) => p.id === id);
+        if (SYSTEM_PLUGIN_IDS.has(id) || (targetPlugin && isSystemPlugin(targetPlugin))) {
+          toastApi.warning(`"${name}" is a core system component and cannot be removed to maintain application operation.`);
+          return;
+        }
       }
       if (type === 'query') {
         const engine = SQLiteEngine.getInstance();
@@ -999,15 +1005,15 @@ export default function App() {
   const executeDeleteObject = useCallback(() => {
     if (!deleteTarget) return;
     const { type, id, name } = deleteTarget;
-    if (
-      type === 'plugin' &&
-      (id === 'plugin_manager' || id === 'plugin_local_storage' || id === 'plugin_file_manager' || id === 'plugin_clockie_h2')
-    ) {
-      toastApi.warning(`Cannot delete core system plugin "${name}".`);
-      setDeleteTarget(null);
-      return;
-    }
     const engine = SQLiteEngine.getInstance();
+    if (type === 'plugin') {
+      const targetPlugin = engine.getPlugins().find((p) => p.id === id);
+      if (SYSTEM_PLUGIN_IDS.has(id) || (targetPlugin && isSystemPlugin(targetPlugin))) {
+        toastApi.warning(`Cannot delete core system component "${name}".`);
+        setDeleteTarget(null);
+        return;
+      }
+    }
 
     try {
       if (type === 'table') {
@@ -1807,18 +1813,15 @@ export default function App() {
           eventBusApi.emit('db_changed');
         },
         delete: (pluginId) => {
-          if (
-            pluginId === 'plugin_manager' ||
-            pluginId === 'plugin_local_storage' ||
-            pluginId === 'plugin_file_manager' ||
-            pluginId === 'plugin_clockie_h2'
-          ) {
-            toastApi.warning('Core system plugins cannot be deleted.');
+          const engine = SQLiteEngine.getInstance();
+          const targetPlugin = engine.getPlugins().find((p) => p.id === pluginId);
+          if (SYSTEM_PLUGIN_IDS.has(pluginId) || (targetPlugin && isSystemPlugin(targetPlugin))) {
+            toastApi.warning('Core system components cannot be deleted.');
             return;
           }
-          SQLiteEngine.getInstance().deletePlugin(pluginId);
+          engine.deletePlugin(pluginId);
           refreshDatabaseState();
-          eventBusApi.emit('object_deleted', { type: 'plugin', id: pluginId, name: pluginId });
+          eventBusApi.emit('object_deleted', { type: 'plugin', id: pluginId, name: targetPlugin?.name || pluginId });
           eventBusApi.emit('db_changed');
         },
         importPlugin: (plugin) => {
@@ -2024,8 +2027,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.57', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.57', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.58', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.58', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -2070,7 +2073,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.57', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.58', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -2148,7 +2151,7 @@ export default function App() {
 
           const packageJson = {
             name: 'gawkyy-studio-app',
-            version: '1.5.7',
+            version: '1.5.8',
             private: true,
             type: 'module',
             description:
