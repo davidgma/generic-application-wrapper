@@ -338,22 +338,22 @@ export const BridgeInteractionsModal: React.FC<BridgeInteractionsModalProps> = (
                       </span>
 
                       {entry.direction === 'outgoing' ? (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-blue-600/20 text-blue-400 border border-blue-500/30 flex-shrink-0">
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-600/20 text-blue-400 border border-blue-500/30 flex-shrink-0">
                           <ArrowUpRight className="w-3 h-3" />
                           <span>Sent</span>
                         </span>
                       ) : entry.direction === 'event' ? (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-sky-600/20 text-sky-400 border border-sky-500/30 flex-shrink-0">
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-600/20 text-sky-400 border border-sky-500/30 flex-shrink-0">
                           <Radio className="w-3 h-3" />
                           <span>Push</span>
                         </span>
                       ) : isError ? (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-red-600/20 text-red-400 border border-red-500/30 flex-shrink-0">
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-600/20 text-red-400 border border-red-500/30 flex-shrink-0">
                           <ArrowDownLeft className="w-3 h-3" />
                           <span>Error</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 flex-shrink-0">
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 flex-shrink-0">
                           <ArrowDownLeft className="w-3 h-3" />
                           <span>Reply</span>
                         </span>
@@ -364,7 +364,7 @@ export const BridgeInteractionsModal: React.FC<BridgeInteractionsModalProps> = (
                       </span>
 
                       {entry.reasonCode && (
-                        <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-red-600/25 text-red-300 border border-red-500/40 flex-shrink-0">
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-600/25 text-red-300 border border-red-500/40 flex-shrink-0">
                           {entry.reasonCode}
                         </span>
                       )}

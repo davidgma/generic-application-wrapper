@@ -22,18 +22,6 @@
     <script>
       window.__GAW_START_TIME__ = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
       (function() {
-        try {
-          if (window.opener && window.location.search && window.location.search.includes('code=')) {
-            var params = new URLSearchParams(window.location.search);
-            var code = params.get('code');
-            if (code) {
-              window.opener.postMessage({ type: 'DROPBOX_OAUTH_CODE', code: code }, '*');
-              window.close();
-            }
-          }
-        } catch (e) {
-          // Ignore cross-origin opener errors in iframe
-        }
         // Unregister any stale dev-sw on localhost or preview
         try {
           if ('serviceWorker' in navigator) {

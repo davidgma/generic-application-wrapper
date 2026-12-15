@@ -67,7 +67,6 @@ import { FiveRegionLayout } from './components/FiveRegionLayout';
 const GAWIDE = lazy(() => import('./components/IDE/GAWIDE').then((m) => ({ default: m.GAWIDE })));
 const SpreadsheetView = lazy(() => import('./components/SpreadsheetView').then((m) => ({ default: m.SpreadsheetView })));
 const ReportViewer = lazy(() => import('./components/ReportViewer').then((m) => ({ default: m.ReportViewer })));
-const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 
 import {
   AlertCircle,
@@ -255,9 +254,6 @@ export default function App() {
   const h2Engine = useMemo(() => H2BridgeEngine.getInstance(), []);
   const [storageMeta, setStorageMeta] = useState<StorageMetadata>(storageEngine.getMetadata());
   const [activeConflict, setActiveConflict] = useState<ConflictDetails | null>(null);
-
-  // Modals
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
 
   // Target tab to open and edit in IDE
   const [ideTargetTab, setIdeTargetTab] = useState<TargetTabInfo | null>(null);
@@ -639,7 +635,7 @@ export default function App() {
       const title = engine.getSetting('app_title', 'New Application');
       setAppTitle(title);
 
-      const name = engine.getSetting('app_name', 'New App');
+      const name = engine.getSetting('app_name') || engine.getSetting('app_title', 'New App') || 'New App';
       const desc = engine.getSetting('app_description') || engine.getSetting('app_descripton', '');
       const initPlugin = engine.getSetting('initial_plugin', 'main');
       setAppSettings({ appName: name, appDescription: desc, initialPlugin: initPlugin });
@@ -2027,8 +2023,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.58', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.58', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.59', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.59', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -2073,7 +2069,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.58', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.59', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -2151,7 +2147,7 @@ export default function App() {
 
           const packageJson = {
             name: 'gawkyy-studio-app',
-            version: '1.5.8',
+            version: '1.5.9',
             private: true,
             type: 'module',
             description:
@@ -2634,26 +2630,7 @@ export default function App() {
         />
       )}
 
-      {/* 2. Settings Modal */}
-      {showSettingsModal && (
-        <Suspense fallback={null}>
-          <SettingsModal
-            onClose={() => setShowSettingsModal(false)}
-            theme={theme}
-            onThemeChange={(newTheme) => {
-              setTheme(newTheme);
-              safeStorage.setItem('gaw_theme', newTheme);
-              eventBusApi.emit('theme_changed', newTheme);
-            }}
-            onSettingsSaved={() => {
-              refreshDatabaseState();
-              toastApi.success('Updated application settings.');
-            }}
-          />
-        </Suspense>
-      )}
-
-      {/* 3. Two-Stage Deletion Confirmation Modal */}
+      {/* 2. Two-Stage Deletion Confirmation Modal */}
       {deleteTarget && (
         <div
           onClick={() => setDeleteTarget(null)}

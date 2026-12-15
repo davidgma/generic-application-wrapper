@@ -734,11 +734,10 @@ export class SQLiteEngine {
     // 2. Insert Settings
     const now = new Date().toISOString();
     const settings = [
-      ['app_name', 'New App', now],
+      ['app_name', appTitle || 'New App', now],
       ['app_description', '', now],
-      ['app_descripton', '', now],
       ['initial_plugin', 'main', now],
-      ['app_title', appTitle, now],
+      ['app_title', appTitle || 'New App', now],
       ['auto_sync_interval', '0', now],
       ['version', '1.0.0', now],
       ['company_name', companyName, now],
@@ -785,7 +784,6 @@ export class SQLiteEngine {
     const settings = [
       ['app_name', 'Northwind Modern Commerce', now],
       ['app_description', 'Modern Sales & Inventory Suite', now],
-      ['app_descripton', 'Modern Sales & Inventory Suite', now],
       ['initial_plugin', 'plugin_crm', now],
       ['app_title', 'Northwind Modern Commerce', now],
       ['auto_sync_interval', '0', now],
@@ -1809,11 +1807,11 @@ export class SQLiteEngine {
         "UPDATE t_gaw_ext_settings SET value = 'plugin_clockie_h2' WHERE key = 'initial_plugin' AND value = 'plugin_dropbox_sync';"
       );
 
-      // Ensure default settings exist
+      // Ensure default settings exist (read-fallbacks still support legacy typo key app_descripton)
       const now = new Date().toISOString();
       this.db.run(
-        "INSERT OR IGNORE INTO t_gaw_ext_settings (key, value, updated_at) VALUES ('app_name', 'New App', ?), ('app_description', '', ?), ('app_descripton', '', ?), ('initial_plugin', 'main', ?);",
-        [now, now, now, now]
+        "INSERT OR IGNORE INTO t_gaw_ext_settings (key, value, updated_at) VALUES ('app_name', 'New App', ?), ('app_description', '', ?), ('initial_plugin', 'main', ?);",
+        [now, now, now]
       );
 
       const checkStarter = this.db.exec("SELECT id FROM t_gaw_ext_plugins WHERE id = 'plugin_hello_world';");

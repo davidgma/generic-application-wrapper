@@ -49,7 +49,7 @@ import type {
  * - Minor (1.x.0): backwards-compatible API additions (new methods or optional parameters).
  * - Major (x.0.0): breaking API changes.
  */
-export const GAW_API_VERSION = '1.0.2';
+export const GAW_API_VERSION = '1.0.3';
 
 export const SYSTEM_PLUGIN_IDS = new Set<string>([
   'plugin_clockie_h2',
@@ -130,7 +130,8 @@ export interface GAWNavigationApi {
   navigate: (route: string) => void;
   selectView?: (view: string) => void;
   openQuery: (sql: string) => void;
-  openSpreadsheet: (data: { columns: string[]; values: any[][] }, sheetName?: string) => void;
+  openSpreadsheet: (data?: { columns: string[]; values: any[][] }, sheetName?: string) => void;
+  openPreviousTab?: () => void;
   openReport: (reportId: string) => void;
   openPlugin: (pluginId: string) => void;
   openIDE: (tab?: { type: 'plugin' | 'table' | 'query' | 'report' | 'sql'; id?: string; name?: string }) => void;
@@ -428,7 +429,7 @@ export interface GAWRuntimePackageInfo {
 }
 
 export interface GAWReferenceApi {
-  /** Returns the semantic API version of the gaw.d.ts contract (e.g. '1.0.0'). */
+  /** Returns the semantic API version of the gaw.d.ts contract (e.g. '1.0.3'). */
   getApiVersion: () => string;
   /** Returns the live TypeScript declaration source (gaw.d.ts) injected into Monaco IDE. */
   getGawTypesDeclaration: () => string;
@@ -437,7 +438,7 @@ export interface GAWReferenceApi {
 }
 
 export interface GAWContext {
-  /** Semantic version of the Gawkyy component API contract exposed by this host (e.g. '1.0.0'). */
+  /** Semantic version of the Gawkyy component API contract exposed by this host (e.g. '1.0.3'). */
   readonly apiVersion: string;
   db: GAWDatabaseApi;
   toast: GAWToastApi;

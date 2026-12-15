@@ -409,8 +409,10 @@ declare global {
     selectView?: (view: string) => void;
     /** Open a SQL query in the IDE */
     openQuery: (sql: string) => void;
-    /** Open data in the embedded interactive spreadsheet */
-    openSpreadsheet: (data: { columns: string[]; values: any[][] }, sheetName?: string) => void;
+    /** Open data in the embedded interactive spreadsheet (data is optional when opening an empty workbook) */
+    openSpreadsheet: (data?: { columns: string[]; values: any[][] }, sheetName?: string) => void;
+    /** Return to the previously active IDE tab (for example from Spreadsheet Studio) */
+    openPreviousTab?: () => void;
     /** Open a publication report by ID */
     openReport: (reportId: string) => void;
     /** Open a dynamic plugin view by ID */
@@ -428,7 +430,7 @@ declare global {
   }
 
   interface GAWEventBusApi {
-    /** Subscribe to internal application events ('db_changed', 'theme_changed', etc.) */
+    /** Subscribe to internal application events ('db_changed', 'theme_changed', 'sidebar_changed', etc.) */
     on: (event: string, callback: (...args: any[]) => void) => () => void;
     /** Emit an internal application event */
     emit: (event: string, ...args: any[]) => void;

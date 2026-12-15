@@ -1612,7 +1612,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         content = JSON.stringify(
           runtimePkg || {
             name: 'gawkyy-studio-app',
-            version: '1.5.8',
+            version: '1.5.9',
             private: true,
             type: 'module',
             description:
@@ -6569,7 +6569,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
               <span className="truncate">gaw-workspace &gt; {activeTab?.title || 'search...'}</span>
             </div>
             <kbd
-              className={`px-1.5 py-0.2 rounded text-[10px] font-mono border ${
+              className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
                 isDark
                   ? 'bg-[#2d2d2d] border-[#3e3e3e] text-slate-300'
                   : 'bg-slate-100 border-slate-300 text-slate-600'
@@ -8384,7 +8384,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     onClick={() => {
                       void handleDatabaseSave();
                     }}
-                    className="inline-flex items-center gap-1 ml-1 px-1.5 py-0.2 rounded bg-red-600 hover:bg-red-500 text-white font-semibold transition cursor-pointer"
+                    className="inline-flex items-center gap-1 ml-1 px-1.5 py-0.5 rounded bg-red-600 hover:bg-red-500 text-white font-semibold transition cursor-pointer"
                     title="Unsaved database changes — click to flush modified tabs and save database file"
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
@@ -8725,10 +8725,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.58 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.59 (Gawkyy Studio Edition)
               </p>
               <p>
-                <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.2'}
+                <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.3'}
               </p>
               <p>
                 <strong>Editor Engine</strong>: Monaco IDE (Browser-based code editor engine)
