@@ -4,7 +4,7 @@
  * - Clipboard API (MDN): https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText
  * - React Hooks: https://react.dev/reference/react
  */
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Activity,
   X,
@@ -43,6 +43,29 @@ export const BridgeInteractionsModal: React.FC<BridgeInteractionsModalProps> = (
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Close cleanly on Escape even if mounted outside a parent Escape handler
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [onClose]);
+
+  // Clear pending "Copied" reset timer when unmounting to prevent state updates after unmount
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const unsubState = engine.subscribe((st) => setBridgeState(st));
@@ -85,7 +108,13 @@ export const BridgeInteractionsModal: React.FC<BridgeInteractionsModalProps> = (
     try {
       await navigator.clipboard.writeText(JSON.stringify(filteredLogs, null, 2));
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copiedTimerRef.current = null;
+      }, 2000);
     } catch {
       // ignore clipboard errors
     }

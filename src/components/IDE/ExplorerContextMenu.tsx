@@ -91,6 +91,13 @@ export const ExplorerContextMenu: React.FC<ExplorerContextMenuProps> = ({
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
+  // Tracks which menu item is highlighted via keyboard arrows or mouse hover (-1 = none)
+  const [focusedIndex, setFocusedIndex] = useState<number>(-1);
+
+  // Reset keyboard focus whenever the menu opens at a new coordinate or with new items
+  useEffect(() => {
+    setFocusedIndex(-1);
+  }, [x, y, items]);
 
   // Measure rendered menu size and clamp within the viewport so it never clips off-screen
   useLayoutEffect(() => {
@@ -109,33 +116,89 @@ export const ExplorerContextMenu: React.FC<ExplorerContextMenuProps> = ({
     });
   }, [x, y, items.length]);
 
-  // Dismiss on outside click, Escape, resize, or wheel/scroll outside the menu
+  // Dismiss on outside click, outside scroll/wheel, Escape, resize, or blur; support Arrow/Home/End/Enter/Space navigation
   useEffect(() => {
+    const findNextEnabledIndex = (start: number, delta: 1 | -1): number => {
+      if (items.length === 0) return -1;
+      for (let step = 0; step < items.length; step++) {
+        const idx = (start + delta * (step + 1) + items.length * 2) % items.length;
+        if (!items[idx].disabled) return idx;
+      }
+      return -1;
+    };
+
     const handleMouseDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
       }
     };
+
+    // Dismiss when scrolling or wheeling anywhere outside the menu itself
+    const handleOutsideScroll = (e: Event) => {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+        return;
+      }
+      onClose();
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         onClose();
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFocusedIndex((prev) => findNextEnabledIndex(prev < 0 ? -1 : prev, 1));
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFocusedIndex((prev) => findNextEnabledIndex(prev < 0 ? 0 : prev, -1));
+        return;
+      }
+      if (e.key === 'Home') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFocusedIndex(findNextEnabledIndex(-1, 1));
+        return;
+      }
+      if (e.key === 'End') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFocusedIndex(findNextEnabledIndex(0, -1));
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === ' ') && focusedIndex >= 0 && focusedIndex < items.length) {
+        const chosen = items[focusedIndex];
+        if (chosen && !chosen.disabled) {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+          chosen.onSelect();
+        }
       }
     };
     const handleDismiss = () => onClose();
 
     document.addEventListener('mousedown', handleMouseDown, true);
+    window.addEventListener('scroll', handleOutsideScroll, true);
+    window.addEventListener('wheel', handleOutsideScroll, { capture: true, passive: true });
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('resize', handleDismiss);
     window.addEventListener('blur', handleDismiss);
     return () => {
       document.removeEventListener('mousedown', handleMouseDown, true);
+      window.removeEventListener('scroll', handleOutsideScroll, true);
+      window.removeEventListener('wheel', handleOutsideScroll, true);
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('resize', handleDismiss);
       window.removeEventListener('blur', handleDismiss);
     };
-  }, [onClose]);
+  }, [onClose, items, focusedIndex]);
 
   return (
     <div
@@ -165,53 +228,71 @@ export const ExplorerContextMenu: React.FC<ExplorerContextMenuProps> = ({
       </div>
 
       {/* Action buttons */}
-      {items.map((item) => (
-        <React.Fragment key={item.id}>
-          {item.dividerBefore && (
-            <div
-              className={`my-1 border-t ${isDark ? 'border-[#3a3a3d]' : 'border-slate-200'}`}
-            />
-          )}
-          <button
-            type="button"
-            role="menuitem"
-            disabled={item.disabled}
-            title={item.tooltip || item.label}
-            onClick={() => {
-              if (item.disabled) return;
-              onClose();
-              item.onSelect();
-            }}
-            className={`w-full flex items-center justify-between gap-3 px-3 py-1.5 text-left transition ${
-              item.disabled
-                ? isDark
-                  ? 'text-slate-500 opacity-50 cursor-not-allowed'
-                  : 'text-slate-400 opacity-60 cursor-not-allowed'
-                : item.danger
-                ? isDark
-                  ? 'text-red-400 hover:bg-red-950/60 hover:text-red-200 cursor-pointer'
-                  : 'text-red-600 hover:bg-red-50 hover:text-red-700 cursor-pointer'
-                : isDark
-                ? 'text-slate-200 hover:bg-[#094771] hover:text-white cursor-pointer'
-                : 'text-slate-800 hover:bg-blue-50 hover:text-blue-900 cursor-pointer'
-            }`}
-          >
-            <span className="flex items-center gap-2 min-w-0 truncate">
-              {renderActionIcon(item.icon, item.danger && !item.disabled)}
-              <span className="truncate">{item.label}</span>
-            </span>
-            {item.shortcut && (
-              <span
-                className={`text-[10px] font-mono flex-shrink-0 ${
-                  isDark ? 'text-slate-400' : 'text-slate-500'
-                }`}
-              >
-                {item.shortcut}
-              </span>
+      {items.map((item, idx) => {
+        const isFocused = !item.disabled && idx === focusedIndex;
+        return (
+          <React.Fragment key={item.id}>
+            {item.dividerBefore && (
+              <div
+                className={`my-1 border-t ${isDark ? 'border-[#3a3a3d]' : 'border-slate-200'}`}
+              />
             )}
-          </button>
-        </React.Fragment>
-      ))}
+            <button
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              title={item.tooltip || item.label}
+              onMouseEnter={() => {
+                if (!item.disabled) setFocusedIndex(idx);
+              }}
+              onClick={() => {
+                if (item.disabled) return;
+                onClose();
+                item.onSelect();
+              }}
+              className={`w-full flex items-center justify-between gap-3 px-3 py-1.5 text-left transition ${
+                item.disabled
+                  ? isDark
+                    ? 'text-slate-500 opacity-50 cursor-not-allowed'
+                    : 'text-slate-400 opacity-60 cursor-not-allowed'
+                  : item.danger
+                  ? isFocused
+                    ? isDark
+                      ? 'bg-red-950/60 text-red-200 cursor-pointer'
+                      : 'bg-red-50 text-red-700 cursor-pointer'
+                    : isDark
+                    ? 'text-red-400 hover:bg-red-950/60 hover:text-red-200 cursor-pointer'
+                    : 'text-red-600 hover:bg-red-50 hover:text-red-700 cursor-pointer'
+                  : isFocused
+                  ? isDark
+                    ? 'bg-[#094771] text-white cursor-pointer'
+                    : 'bg-blue-50 text-blue-900 cursor-pointer'
+                  : isDark
+                  ? 'text-slate-200 hover:bg-[#094771] hover:text-white cursor-pointer'
+                  : 'text-slate-800 hover:bg-blue-50 hover:text-blue-900 cursor-pointer'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0 truncate">
+                {renderActionIcon(item.icon, item.danger && !item.disabled)}
+                <span className="truncate">{item.label}</span>
+              </span>
+              {item.shortcut && (
+                <span
+                  className={`text-[10px] font-mono flex-shrink-0 ${
+                    isFocused && !item.danger && isDark
+                      ? 'text-blue-100'
+                      : isDark
+                      ? 'text-slate-400'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {item.shortcut}
+                </span>
+              )}
+            </button>
+          </React.Fragment>
+        );
+      })}
     </div>
   );
 };

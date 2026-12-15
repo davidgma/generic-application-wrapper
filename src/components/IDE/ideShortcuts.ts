@@ -2,8 +2,9 @@
  * Official Documentation:
  * - KeyboardEvent.code (MDN): https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/code
  * - UI Events KeyboardEvent Key Values (MDN): https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values
- * - Window.localStorage (MDN): https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage
+ * - Web Storage API (MDN): https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API
  */
+import { safeStorage } from '../../utils/storage';
 
 export type ShortcutCategory = 'File' | 'Edit' | 'Bridge' | 'View' | 'Go' | 'Help' | 'IDE';
 
@@ -503,14 +504,45 @@ export function keyboardEventToKeyToken(e: KeyboardEvent): string | null {
     case 'Enter':
     case 'NumpadEnter':
       return 'Enter';
+    case 'Backspace':
+      return 'Backspace';
+    case 'Delete':
+      return 'Delete';
+    case 'Tab':
+      return 'Tab';
+    case 'Home':
+      return 'Home';
+    case 'End':
+      return 'End';
+    case 'PageUp':
+      return 'PageUp';
+    case 'PageDown':
+      return 'PageDown';
     case 'Slash':
       return '/';
+    case 'Backslash':
+      return '\\';
     case 'Backquote':
       return '`';
     case 'Comma':
       return ',';
     case 'Period':
       return '.';
+    case 'Minus':
+    case 'NumpadSubtract':
+      return '-';
+    case 'Equal':
+      return '=';
+    case 'NumpadAdd':
+      return '+';
+    case 'BracketLeft':
+      return '[';
+    case 'BracketRight':
+      return ']';
+    case 'Semicolon':
+      return ';';
+    case 'Quote':
+      return "'";
     case 'Space':
       return 'Space';
     case 'ArrowLeft':
@@ -553,14 +585,23 @@ export function keyboardEventToStepString(e: KeyboardEvent): string | null {
 }
 
 /**
- * Parses one step string (e.g. "Shift+Alt+F" or "Alt+N" or "C") into a canonical order.
+ * Parses one step string (e.g. "Shift+Alt+F", "Ctrl++", "Alt+N", or "C") into a canonical order.
+ * Preserves a trailing literal '+' key token so bindings like "Ctrl++" survive normalization intact.
  */
 export function normalizeStepString(step: string): string {
-  const tokens = step
-    .trim()
+  const trimmed = step.trim();
+  if (!trimmed) return '';
+
+  // Handle a literal '+' key (either standalone "+" or after a modifier separator like "Ctrl++")
+  const hasLiteralPlus = trimmed === '+' || trimmed.endsWith('++');
+  const rawBase = hasLiteralPlus ? trimmed.slice(0, -1) : trimmed;
+  const tokens = rawBase
     .split('+')
     .map((s) => s.trim())
     .filter(Boolean);
+  if (hasLiteralPlus) {
+    tokens.push('+');
+  }
 
   let ctrl = false;
   let alt = false;
@@ -581,6 +622,16 @@ export function normalizeStepString(step: string): string {
       key = 'Space';
     } else if (lower === 'esc' || lower === 'escape') {
       key = 'Escape';
+    } else if (lower === 'pageup') {
+      key = 'PageUp';
+    } else if (lower === 'pagedown') {
+      key = 'PageDown';
+    } else if (lower === 'backspace') {
+      key = 'Backspace';
+    } else if (lower === 'delete' || lower === 'del') {
+      key = 'Delete';
+    } else if (lower === 'plus') {
+      key = '+';
     } else if (/^f([1-9]|1[0-2])$/i.test(t)) {
       key = t.toUpperCase();
     } else if (t.length === 1) {
@@ -620,12 +671,11 @@ export function splitBindingSteps(binding: string): string[] {
 }
 
 /**
- * Loads user-defined custom shortcut overrides from localStorage.
+ * Loads user-defined custom shortcut overrides via safeStorage (handles sandboxed/iframe environments).
  */
 export function loadCustomShortcuts(): CustomShortcutOverrides {
-  if (typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem(CUSTOM_SHORTCUTS_STORAGE_KEY);
+    const raw = safeStorage.getItem(CUSTOM_SHORTCUTS_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
@@ -644,12 +694,11 @@ export function loadCustomShortcuts(): CustomShortcutOverrides {
 }
 
 /**
- * Saves custom shortcut overrides to localStorage.
+ * Saves custom shortcut overrides via safeStorage.
  */
 export function saveCustomShortcuts(overrides: CustomShortcutOverrides): void {
-  if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(CUSTOM_SHORTCUTS_STORAGE_KEY, JSON.stringify(overrides));
+    safeStorage.setItem(CUSTOM_SHORTCUTS_STORAGE_KEY, JSON.stringify(overrides));
   } catch {
     // ignore storage quota errors
   }
@@ -659,9 +708,8 @@ export function saveCustomShortcuts(overrides: CustomShortcutOverrides): void {
  * Clears all custom shortcut overrides so all commands revert to system defaults.
  */
 export function resetCustomShortcuts(): void {
-  if (typeof window === 'undefined') return;
   try {
-    window.localStorage.removeItem(CUSTOM_SHORTCUTS_STORAGE_KEY);
+    safeStorage.removeItem(CUSTOM_SHORTCUTS_STORAGE_KEY);
   } catch {
     // ignore
   }
@@ -743,13 +791,15 @@ export interface ShortcutLookupIndex {
  * Builds fast lookup tables for single-step and two-step chord matching in the capture-phase keydown handler.
  * Native Edit shortcuts (customizable: false) are intentionally excluded so the browser & Monaco handle
  * Cut, Copy, Paste, Undo, Redo, and Select All natively without interference.
+ *
+ * Explicitly customized bindings are registered first so user overrides always win over earlier
+ * built-in default bindings when a conflict exists.
  */
 export function buildShortcutLookup(overrides: CustomShortcutOverrides): ShortcutLookupIndex {
   const singleStepMap = new Map<string, ShortcutActionId>();
   const chordMap = new Map<string, Map<string, ShortcutActionId>>();
 
-  for (const def of SYSTEM_SHORTCUTS) {
-    if (!def.customizable) continue;
+  const registerDefinition = (def: ShortcutDefinition) => {
     const bindings = getEffectiveBindings(def.id, overrides);
     for (const b of bindings) {
       const steps = splitBindingSteps(b);
@@ -767,6 +817,22 @@ export function buildShortcutLookup(overrides: CustomShortcutOverrides): Shortcu
           secondMap.set(steps[1], def.id);
         }
       }
+    }
+  };
+
+  // Pass 1: Register actions with explicit user overrides first so custom bindings take priority
+  for (const def of SYSTEM_SHORTCUTS) {
+    if (!def.customizable) continue;
+    if (overrides[def.id] !== undefined) {
+      registerDefinition(def);
+    }
+  }
+
+  // Pass 2: Register remaining default bindings without overwriting user overrides
+  for (const def of SYSTEM_SHORTCUTS) {
+    if (!def.customizable) continue;
+    if (overrides[def.id] === undefined) {
+      registerDefinition(def);
     }
   }
 

@@ -347,9 +347,29 @@ export default function App() {
     [addToast]
   );
 
-  // Dialog API (supports both plain string messages and structured confirm option objects)
-  const dialogApi = useMemo(
-    () => ({
+  // Dialog API (supports both plain string messages and structured confirm option objects).
+  // Any previously open dialog is resolved cleanly before opening a new one so promises never hang.
+  const dialogApi = useMemo(() => {
+    const replaceDialog = (
+      next: {
+        type: 'confirm' | 'alert' | 'prompt';
+        title?: string;
+        message: string;
+        confirmLabel?: string;
+        cancelLabel?: string;
+        defaultValue?: string;
+        resolve: (val: any) => void;
+      }
+    ) => {
+      setDialogConfig((prev) => {
+        if (prev) {
+          prev.resolve(prev.type === 'confirm' ? false : prev.type === 'prompt' ? null : undefined);
+        }
+        return next;
+      });
+    };
+
+    return {
       confirm: (
         messageOrOpts:
           | string
@@ -357,9 +377,9 @@ export default function App() {
       ) =>
         new Promise<boolean>((resolve) => {
           if (typeof messageOrOpts === 'string') {
-            setDialogConfig({ type: 'confirm', message: messageOrOpts, resolve });
+            replaceDialog({ type: 'confirm', message: messageOrOpts, resolve });
           } else {
-            setDialogConfig({
+            replaceDialog({
               type: 'confirm',
               title: messageOrOpts?.title,
               message: messageOrOpts?.message || '',
@@ -371,16 +391,15 @@ export default function App() {
         }),
       alert: (message: string) =>
         new Promise<void>((resolve) => {
-          setDialogConfig({ type: 'alert', message, resolve });
+          replaceDialog({ type: 'alert', message, resolve });
         }),
       prompt: (message: string, defaultValue: string = '') =>
         new Promise<string | null>((resolve) => {
           setPromptInput(defaultValue);
-          setDialogConfig({ type: 'prompt', message, defaultValue, resolve });
+          replaceDialog({ type: 'prompt', message, defaultValue, resolve });
         }),
-    }),
-    []
-  );
+    };
+  }, []);
 
   const handleConfirmDialog = useCallback(
     (message: string) => dialogApi.confirm(message),
@@ -667,13 +686,14 @@ export default function App() {
     storageEngine.markSaved();
   }, [storageEngine]);
 
-  // Wire remote Clockie H2 file reloads so React state and compiled plugin modules refresh cleanly
+  // Wire remote Clockie H2 file reloads so React state, IDE tabs, and compiled plugin modules refresh cleanly
   useEffect(() => {
     h2Engine.onRemoteReload(() => {
       PluginEngine.clearCache();
       refreshDatabaseState();
       syncLayoutWithDatabase(true);
       eventBusApi.emit('storage_changed');
+      eventBusApi.emit('db_switched', { reason: 'remote_reload' });
     });
   }, [h2Engine, refreshDatabaseState, syncLayoutWithDatabase, eventBusApi]);
 
@@ -709,6 +729,7 @@ export default function App() {
               refreshDatabaseState();
               syncLayoutWithDatabase(true);
               eventBusApi.emit('storage_changed');
+              eventBusApi.emit('db_switched', { reason: 'h2_launched' });
               addToast('success', `Opened ${scope.primaryRelativePath} via Clockie H2 (${formatProviderLabel(scope.provider)}).`);
             }
           } catch (err: any) {
@@ -776,20 +797,28 @@ export default function App() {
         }
         const engine = SQLiteEngine.getInstance();
         const freshPlugins = engine.getPlugins();
+        const freshSchema = engine.getSchema();
+        const freshQueries = engine.getSavedQueries();
+        const freshReports = engine.getSavedReports();
         const freshInitPlugin = engine.getSetting('initial_plugin', 'main');
         refreshDatabaseState();
 
         setSidebarOpen(false);
         safeStorage.setItem('gaw_sidebar_open', 'false');
 
+        // Validate lastAppView against live database objects so deleted or switched-away items never strand the user
         const isLastAppViewValid =
-          lastAppView &&
+          Boolean(lastAppView) &&
           (lastAppView === 'app_hub' ||
             lastAppView === 'spreadsheet' ||
-            lastAppView.startsWith('report:') ||
-            lastAppView.startsWith('query:') ||
-            lastAppView.startsWith('table:') ||
-            freshPlugins.some((p) => `plugin:${p.id}` === lastAppView));
+            (lastAppView!.startsWith('plugin:') &&
+              freshPlugins.some((p) => `plugin:${p.id}` === lastAppView)) ||
+            (lastAppView!.startsWith('table:') &&
+              freshSchema.some((t) => `table:${t.name}` === lastAppView)) ||
+            (lastAppView!.startsWith('query:') &&
+              freshQueries.some((q) => `query:${q.id}` === lastAppView)) ||
+            (lastAppView!.startsWith('report:') &&
+              freshReports.some((r) => `report:${r.id}` === lastAppView)));
 
         const targetView = isLastAppViewValid
           ? lastAppView!
@@ -797,6 +826,41 @@ export default function App() {
 
         setMode('app');
         safeStorage.setItem('gaw_mode', 'app');
+
+        // Re-hydrate table or query results if returning directly to a table/query App Mode view
+        if (targetView.startsWith('table:')) {
+          const tName = targetView.replace('table:', '');
+          try {
+            const startTime = performance.now();
+            const qTable = SQLiteEngine.quoteIdent(tName);
+            const res = engine.query(`SELECT * FROM ${qTable} LIMIT 500;`);
+            const execTimeMs = Math.round((performance.now() - startTime) * 100) / 100;
+            setActiveQueryResult({
+              columns: res.columns,
+              values: res.values,
+              execTimeMs,
+              sqlQuery: `SELECT * FROM ${qTable} LIMIT 500;`,
+            });
+            setActiveQueryTitle(`Table: ${tName}`);
+          } catch {
+            // Fall through cleanly if the table could not be queried
+          }
+        } else if (targetView.startsWith('query:')) {
+          const qId = targetView.replace('query:', '');
+          const matchedQ = freshQueries.find((q) => q.id === qId);
+          if (matchedQ) {
+            try {
+              const results = engine.exec(matchedQ.query);
+              setActiveQueryResults(results);
+              setActiveSavedQuery(matchedQ);
+              setActiveQueryTitle(matchedQ.name);
+              setActiveQueryResult(results.length > 0 ? results[0] : null);
+            } catch {
+              // Fall through cleanly if the saved query has an error
+            }
+          }
+        }
+
         setActiveView(targetView);
 
         let targetRoute: 'file' | 'database' | 'plugins' | 'help' = 'plugins';
@@ -907,11 +971,14 @@ export default function App() {
       if (type === 'query') {
         const engine = SQLiteEngine.getInstance();
         try {
+          const deletedSnapshot = engine.getSavedQueries().find((q) => q.id === id);
           engine.deleteQuery(id);
-          toastApi.info(`Deleted query "${name}". Press Ctrl+Z or Edit -> Undo to restore.`);
+          toastApi.info(`Deleted query "${name}". Use Edit -> Restore Deleted Query in IDE to restore.`);
           refreshDatabaseState();
+          eventBusApi.emit('object_deleted', { type: 'query', id, name, deletedQuery: deletedSnapshot });
           if (activeView === `query:${id}`) {
-            setActiveView('plugin:plugin_crm');
+            const fallback = getInitialAppView(engine.getPlugins(), engine.getSetting('initial_plugin', 'main'));
+            setActiveView(fallback);
           }
         } catch (err: any) {
           toastApi.error(`Failed to delete query: ${err.message}`);
@@ -925,7 +992,7 @@ export default function App() {
         name,
       });
     },
-    [toastApi, refreshDatabaseState, activeView]
+    [toastApi, refreshDatabaseState, activeView, eventBusApi, getInitialAppView]
   );
 
   // Execute confirmed deletion
@@ -955,6 +1022,8 @@ export default function App() {
 
       toastApi.success(`Permanently deleted ${type} "${name}".`);
       refreshDatabaseState();
+      // Notify IDE tabs and closed-tab history so deleted objects are evicted immediately
+      eventBusApi.emit('object_deleted', { type, id, name });
 
       if (
         (type === 'table' && activeView === `table:${name}`) ||
@@ -962,14 +1031,15 @@ export default function App() {
         (type === 'query' && activeView === `query:${id}`) ||
         (type === 'report' && activeView === `report:${id}`)
       ) {
-        setActiveView('plugin:plugin_crm');
+        const fallback = getInitialAppView(engine.getPlugins(), engine.getSetting('initial_plugin', 'main'));
+        setActiveView(fallback);
       }
     } catch (err: any) {
       toastApi.error(`Failed to delete ${type}: ${err.message}`);
     } finally {
       setDeleteTarget(null);
     }
-  }, [deleteTarget, toastApi, refreshDatabaseState, activeView]);
+  }, [deleteTarget, toastApi, refreshDatabaseState, activeView, eventBusApi, getInitialAppView]);
 
   // Subscribe to SQLiteEngine internal changes (notify local storage + optional H2 debounced auto-save)
   useEffect(() => {
@@ -1262,6 +1332,35 @@ export default function App() {
     }
   }, [spreadsheetSource, handleSelectTable, handleSelectQuery, navigateTo, plugins, appSettings.initialPlugin, getInitialAppView]);
 
+  // Cache custom shortcuts in a ref (updated via ide_shortcuts_changed) so App Mode keydown
+  // does not parse localStorage JSON on every single keystroke.
+  const customShortcutsRef = useRef(loadCustomShortcuts());
+  useEffect(() => {
+    return eventBusApi.on('ide_shortcuts_changed', (next: any) => {
+      customShortcutsRef.current = next && typeof next === 'object' ? next : loadCustomShortcuts();
+    });
+  }, [eventBusApi]);
+
+  // Dismiss in-app confirmation/alert/prompt or delete modals cleanly with the Escape key
+  useEffect(() => {
+    if (!dialogConfig && !deleteTarget) return;
+    const handleModalEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (dialogConfig) {
+        dialogConfig.resolve(
+          dialogConfig.type === 'confirm' ? false : dialogConfig.type === 'prompt' ? null : undefined
+        );
+        setDialogConfig(null);
+      } else if (deleteTarget) {
+        setDeleteTarget(null);
+      }
+    };
+    window.addEventListener('keydown', handleModalEscape, true);
+    return () => window.removeEventListener('keydown', handleModalEscape, true);
+  }, [dialogConfig, deleteTarget]);
+
   // In App Mode, keep all custom keyboard shortcuts disabled EXCEPT the IDE mode toggle
   // (default Ctrl+Shift+F, automatically honoring any custom binding saved for 'ide.toggleMode').
   // Native browser Cut / Copy / Paste remain untouched. In IDE Mode, GAWIDE handles all shortcuts.
@@ -1282,7 +1381,7 @@ export default function App() {
       const step = keyboardEventToStepString(e);
       if (!step) return;
 
-      const bindings = getEffectiveBindings('ide.toggleMode', loadCustomShortcuts());
+      const bindings = getEffectiveBindings('ide.toggleMode', customShortcutsRef.current);
       const parsed = bindings.map(splitBindingSteps).filter((s) => s.length > 0);
 
       if (pendingPrefix) {
@@ -1612,6 +1711,7 @@ export default function App() {
             setSidebarOpen(true);
             refreshDatabaseState();
             syncLayoutWithDatabase(true);
+            eventBusApi.emit('db_switched', { reason: 'local_open' });
           }
           return ok;
         },
@@ -1648,6 +1748,7 @@ export default function App() {
             refreshDatabaseState();
             syncLayoutWithDatabase(true);
             eventBusApi.emit('storage_changed');
+            eventBusApi.emit('db_switched', { reason: 'h2_open' });
             const label = opts.name || opts.relativePath.split('/').pop() || 'database';
             toastApi.success(`Loaded ${label} via Clockie H2 (${formatProviderLabel(opts.provider)}).`);
           }
@@ -1717,6 +1818,7 @@ export default function App() {
           }
           SQLiteEngine.getInstance().deletePlugin(pluginId);
           refreshDatabaseState();
+          eventBusApi.emit('object_deleted', { type: 'plugin', id: pluginId, name: pluginId });
           eventBusApi.emit('db_changed');
         },
         importPlugin: (plugin) => {
@@ -1826,7 +1928,9 @@ export default function App() {
         loadNorthwindDemo: () => {
           setIsDbActive(true);
           safeStorage.setItem('gaw_db_active', 'true');
-          SQLiteEngine.getInstance().createNorthwindDemoDatabase();
+          PluginEngine.clearCache();
+          const engine = SQLiteEngine.getInstance();
+          engine.createNorthwindDemoDatabase();
           RecentFilesManager.addRecentFile({
             name: 'Northwind Modern Commerce Demo',
             source: 'demo',
@@ -1835,20 +1939,30 @@ export default function App() {
           setSidebarOpen(true);
           refreshDatabaseState();
           syncLayoutWithDatabase(true);
-          setActiveView('plugin:plugin_crm');
-          setActiveRoute('plugins');
-          navigateTo('plugins', 'plugin:plugin_crm');
+          eventBusApi.emit('db_switched', { reason: 'demo' });
+          if (mode === 'app') {
+            const nextView = getInitialAppView(engine.getPlugins(), engine.getSetting('initial_plugin', 'main'));
+            setActiveView(nextView);
+            setActiveRoute('plugins');
+            navigateTo('plugins', nextView);
+          }
           toastApi.success('Northwind Demo database opened.');
         },
         createNewDatabase: (name, title, company) => {
           setIsDbActive(true);
           safeStorage.setItem('gaw_db_active', 'true');
-          SQLiteEngine.getInstance().createMinimalDatabase(name || 'new_database.sqlite', title || 'New Application', company || 'None');
+          PluginEngine.clearCache();
+          const engine = SQLiteEngine.getInstance();
+          engine.createMinimalDatabase(name || 'new_database.sqlite', title || 'New Application', company || 'None');
           refreshDatabaseState();
           syncLayoutWithDatabase(true);
-          setActiveView('plugin:plugin_crm');
-          setActiveRoute('plugins');
-          navigateTo('plugins', 'plugin:plugin_crm');
+          eventBusApi.emit('db_switched', { reason: 'new_db' });
+          if (mode === 'app') {
+            const nextView = getInitialAppView(engine.getPlugins(), engine.getSetting('initial_plugin', 'main'));
+            setActiveView(nextView);
+            setActiveRoute('plugins');
+            navigateTo('plugins', nextView);
+          }
           toastApi.success('Created new database.');
         },
         closeDatabase: async () => {
@@ -1859,6 +1973,7 @@ export default function App() {
           PluginEngine.clearCache();
           SQLiteEngine.getInstance().createMinimalDatabase('new_database.sqlite', 'New Application', 'None');
           refreshDatabaseState();
+          eventBusApi.emit('db_switched', { reason: 'close_db' });
 
           // Restore layout settings from local browser storage (or defaults)
           const savedTop = safeStorage.getItem('gaw_layout_top_height');
@@ -1871,9 +1986,11 @@ export default function App() {
           setLeftWidth(savedLeft ? parseInt(savedLeft, 10) : 280);
           setRightWidth(savedRight ? parseInt(savedRight, 10) : 300);
 
-          setActiveView('plugin:plugin_file_manager');
-          setActiveRoute('file');
-          navigateTo('file', 'plugin:plugin_file_manager');
+          if (mode === 'app') {
+            setActiveView('plugin:plugin_file_manager');
+            setActiveRoute('file');
+            navigateTo('file', 'plugin:plugin_file_manager');
+          }
           toastApi.info('Active database closed.');
         },
         getSetting: (key: string, defaultValue: string = '') =>
@@ -1907,8 +2024,8 @@ export default function App() {
         },
       },
       preferences: {
-        getSnapshot: () => getBuilderPreferencesSnapshot('1.55', loadToolbarsConfig()),
-        serializeJson: () => serializeBuilderPreferencesJson('1.55', loadToolbarsConfig()),
+        getSnapshot: () => getBuilderPreferencesSnapshot('1.56', loadToolbarsConfig()),
+        serializeJson: () => serializeBuilderPreferencesJson('1.56', loadToolbarsConfig()),
         parseJson: (rawText) => parseBuilderPreferencesJson(rawText),
         applySnapshot: (data, selectedSections) => {
           const applied = applyBuilderPreferencesToStorage(data, selectedSections);
@@ -1953,7 +2070,7 @@ export default function App() {
           return reset;
         },
         downloadJson: (filename) =>
-          downloadBuilderPreferencesJson(filename, '1.55', loadToolbarsConfig()),
+          downloadBuilderPreferencesJson(filename, '1.56', loadToolbarsConfig()),
         getAppLayoutDimensions: () => ({
           topHeight,
           bottomHeight,
@@ -2031,7 +2148,7 @@ export default function App() {
 
           const packageJson = {
             name: 'gawkyy-studio-app',
-            version: '1.5.5',
+            version: '1.5.6',
             private: true,
             type: 'module',
             description:
@@ -2498,6 +2615,7 @@ export default function App() {
             PluginEngine.clearCache();
             setActiveConflict(null);
             refreshDatabaseState();
+            eventBusApi.emit('db_switched', { reason: 'conflict_reload' });
           }}
           onSaveCopy={async () => {
             if (activeConflict.source === 'h2') {
@@ -2533,8 +2651,14 @@ export default function App() {
 
       {/* 3. Two-Stage Deletion Confirmation Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 select-text">
-          <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-6 text-slate-100 flex flex-col space-y-4">
+        <div
+          onClick={() => setDeleteTarget(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 select-text"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-6 text-slate-100 flex flex-col space-y-4"
+          >
             {deleteTarget.stage === 1 ? (
               <>
                 <div className="flex items-center gap-3">
@@ -2563,7 +2687,7 @@ export default function App() {
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     onClick={() => setDeleteTarget(null)}
-                    className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition"
+                    className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -2571,7 +2695,7 @@ export default function App() {
                     onClick={() =>
                       setDeleteTarget((prev) => (prev ? { ...prev, stage: 2 } : null))
                     }
-                    className="px-4 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-semibold shadow transition"
+                    className="px-4 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-semibold shadow transition cursor-pointer"
                   >
                     Continue to Final Warning...
                   </button>
@@ -2606,13 +2730,13 @@ export default function App() {
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     onClick={() => setDeleteTarget(null)}
-                    className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition"
+                    className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition cursor-pointer"
                   >
                     Keep Object (Cancel)
                   </button>
                   <button
                     onClick={executeDeleteObject}
-                    className="px-4 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-lg shadow-red-950/50 transition"
+                    className="px-4 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-lg shadow-red-950/50 transition cursor-pointer"
                   >
                     Yes, Permanently Delete
                   </button>
@@ -2625,8 +2749,19 @@ export default function App() {
 
       {/* In-App Dialog Modal (confirm / alert / prompt) */}
       {dialogConfig && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-xl p-5 shadow-2xl text-slate-100 space-y-4">
+        <div
+          onClick={() => {
+            dialogConfig.resolve(
+              dialogConfig.type === 'confirm' ? false : dialogConfig.type === 'prompt' ? null : undefined
+            );
+            setDialogConfig(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 select-text"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-xl p-5 shadow-2xl text-slate-100 space-y-4"
+          >
             <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
               <img src="/gawkyy-cat-64x64.png" alt="Gawkyy" className="w-4 h-4 rounded-full" />
               <span>{dialogConfig.title || 'Gawkyy Dialog'}</span>
@@ -2638,17 +2773,24 @@ export default function App() {
                 autoFocus
                 value={promptInput}
                 onChange={(e) => setPromptInput(e.target.value)}
-                className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-slate-100"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    dialogConfig.resolve(promptInput);
+                    setDialogConfig(null);
+                  }
+                }}
+                className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-slate-100 focus:outline-none focus:border-blue-500"
               />
             )}
             <div className="flex justify-end gap-2 pt-2">
-              {dialogConfig.type === 'confirm' && (
+              {(dialogConfig.type === 'confirm' || dialogConfig.type === 'prompt') && (
                 <button
                   onClick={() => {
-                    dialogConfig.resolve(false);
+                    dialogConfig.resolve(dialogConfig.type === 'confirm' ? false : null);
                     setDialogConfig(null);
                   }}
-                  className="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300"
+                  className="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
                 >
                   {dialogConfig.cancelLabel || 'Cancel'}
                 </button>
@@ -2660,7 +2802,7 @@ export default function App() {
                   else if (dialogConfig.type === 'prompt') dialogConfig.resolve(promptInput);
                   setDialogConfig(null);
                 }}
-                className="px-4 py-1 rounded bg-blue-600 hover:bg-blue-500 font-semibold text-xs text-white"
+                className="px-4 py-1 rounded bg-blue-600 hover:bg-blue-500 font-semibold text-xs text-white cursor-pointer"
               >
                 {dialogConfig.confirmLabel || 'OK'}
               </button>

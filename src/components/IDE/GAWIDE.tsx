@@ -311,12 +311,20 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   // Open a database selected from File -> Database -> Open Recent...
   const handleOpenRecentDatabase = useCallback(
     async (file: RecentFileItem) => {
-      if (storageEngine.getMetadata().syncStatus === 'dirty') {
+      const hasDirtyTabs = tabsRef.current.some((t) => {
+        if (t.isDirty) return true;
+        if (t.id === activeTabIdRef.current && editorRef.current && !isViewToggledRef.current) {
+          const savedBaseline = t.savedContent !== undefined ? t.savedContent : t.content;
+          return editorRef.current.getValue() !== savedBaseline;
+        }
+        return false;
+      });
+      if (storageEngine.getMetadata().syncStatus === 'dirty' || hasDirtyTabs) {
         const proceed = gawContext?.dialog?.confirm
           ? await gawContext.dialog.confirm({
-              title: 'Discard Unsaved Database Changes?',
+              title: 'Discard Unsaved Changes?',
               message:
-                'You have unsaved changes in the currently open database. Opening a recent database will discard them. Continue?',
+                'You have unsaved changes in the currently open database or editor tabs. Opening a recent database will discard them. Continue?',
               confirmLabel: 'Open Recent Database',
               cancelLabel: 'Cancel',
             })
@@ -504,7 +512,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
   const menubarRef = useRef<HTMLDivElement>(null);
   const monacoRef = useRef<any>(null);
-  const handleSaveActiveTabRef = useRef<() => void>(() => {});
+  const handleSaveActiveTabRef = useRef<(silent?: boolean) => Promise<boolean>>(async () => false);
+  const handleSaveSpecificTabRef = useRef<(tabId: string) => Promise<boolean>>(async () => false);
   const saveDirtyTabsRef = useRef<() => Promise<void>>(async () => {});
   const handleDeleteActiveItemRef = useRef<() => void>(() => {});
   const handleToggleCommentsRef = useRef<() => void>(() => {});
@@ -513,6 +522,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const handleOpenRenameRef = useRef<() => void>(() => {});
   const shortcutActionHandlersRef = useRef<Partial<Record<ShortcutActionId, () => void>>>({});
   const savedCursorPosRef = useRef<Record<string, { lineNumber: number; column: number }>>({});
+  const pendingRevealLineRef = useRef<{ tabId: string; line: number } | null>(null);
   const sqlCompletionProviderRef = useRef<any>(null);
   const markerListenerRef = useRef<any>(null);
   const updateMarkersRef = useRef<() => void>(() => {});
@@ -527,6 +537,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       created_at?: string;
     }>
   >([]);
+  const [deletedQueriesCount, setDeletedQueriesCount] = useState(0);
   const closedTabsStackRef = useRef<
     Array<{
       tab: TabItem;
@@ -535,6 +546,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }>
   >([]);
   const [closedTabsCount, setClosedTabsCount] = useState(0);
+  // Confirmation modal state shown before closing one or all dirty IDE tabs
+  const [pendingCloseTabs, setPendingCloseTabs] = useState<
+    | { mode: 'single'; tabId: string; tabTitle: string }
+    | { mode: 'all'; dirtyCount: number }
+    | null
+  >(null);
 
   const [formatOnSave, setFormatOnSave] = useState(() => {
     return safeStorage.getItem('gaw_format_on_save') !== 'false';
@@ -671,18 +688,31 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     });
   }, []);
 
-  // Primary Sidebar Scroll Position Persistence across leaving/returning to IDE
+  // Primary Sidebar Scroll Position Persistence across leaving/returning to IDE (debounced to avoid per-frame storage writes)
   const sidebarContentRef = useRef<HTMLDivElement>(null);
+  const sidebarScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const savedScroll = safeStorage.getItem('gaw_ide_sidebar_scroll');
     if (savedScroll && sidebarContentRef.current) {
       sidebarContentRef.current.scrollTop = Number(savedScroll) || 0;
     }
+    return () => {
+      if (sidebarScrollTimerRef.current) {
+        clearTimeout(sidebarScrollTimerRef.current);
+      }
+    };
   }, []);
 
   const handleSidebarScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    safeStorage.setItem('gaw_ide_sidebar_scroll', String(e.currentTarget.scrollTop));
+    const scrollTop = e.currentTarget.scrollTop;
+    if (sidebarScrollTimerRef.current) {
+      clearTimeout(sidebarScrollTimerRef.current);
+    }
+    sidebarScrollTimerRef.current = setTimeout(() => {
+      safeStorage.setItem('gaw_ide_sidebar_scroll', String(scrollTop));
+      sidebarScrollTimerRef.current = null;
+    }, 200);
   }, []);
 
   // Primary Sidebar adjustable width state with persistence
@@ -698,7 +728,6 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   useEffect(() => {
     if (!isResizingSidebar) return;
     document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
 
     const handleMouseMove = (e: MouseEvent) => {
       const containerLeft = sidebarContainerRef.current?.getBoundingClientRect().left ?? 48;
@@ -713,18 +742,16 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         ideSidebarWidth: sidebarWidthRef.current,
       });
       document.body.style.cursor = '';
-      document.body.style.userSelect = '';
     };
 
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
     return () => {
       document.body.style.cursor = '';
-      document.body.style.userSelect = '';
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isResizingSidebar]);
+  }, [isResizingSidebar, gawContext?.eventBus]);
 
   // Full-Text Search in Files State
   const [searchQuery, setSearchQuery] = useState('');
@@ -809,6 +836,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
   const [activeTabId, setActiveTabId] = useState<string>(tabs[0]?.id || '');
   const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
+  const activeTabIdRef = useRef<string>(activeTabId);
+  activeTabIdRef.current = activeTabId;
   const tabsRef = useRef<TabItem[]>(tabs);
   tabsRef.current = tabs;
 
@@ -817,7 +846,43 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const toggledTabIdsRef = useRef<Record<string, boolean>>(toggledTabIds);
   toggledTabIdsRef.current = toggledTabIds;
   const isViewToggled = !!(activeTabId && toggledTabIds[activeTabId]);
+  const isViewToggledRef = useRef<boolean>(isViewToggled);
+  isViewToggledRef.current = isViewToggled;
   const isEditingCode = Boolean(activeTab && !isViewToggled);
+
+  // Clear editorRef whenever Monaco unmounts (no active tab or switched to alternate/live view)
+  // so save/format handlers never read stale text from a disposed Monaco instance.
+  useEffect(() => {
+    if (!activeTab || isViewToggled) {
+      editorRef.current = null;
+    }
+  }, [activeTab, isViewToggled]);
+
+  // Checks whether a tab has unsaved edits, including live uncommitted text in Monaco for the active tab
+  const isTabDirtyLive = useCallback((tab: TabItem): boolean => {
+    if (tab.isDirty) return true;
+    if (tab.id === activeTabIdRef.current && editorRef.current && !isViewToggledRef.current) {
+      const savedBaseline = tab.savedContent !== undefined ? tab.savedContent : tab.content;
+      try {
+        return editorRef.current.getValue() !== savedBaseline;
+      } catch {
+        return Boolean(tab.isDirty);
+      }
+    }
+    return false;
+  }, []);
+
+  // Warn the user before closing/reloading the browser tab if any open IDE tab has unsaved edits
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (tabsRef.current.some((t) => isTabDirtyLive(t))) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isTabDirtyLive]);
 
   const handleToggleViewInIDE = useCallback(() => {
     if (!activeTabId) return;
@@ -827,22 +892,24 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }));
   }, [activeTabId]);
 
-  // Close a single tab and record it on the Undo Close Tab stack (allows closing down to 0 tabs)
-  const closeTab = useCallback((idToClose: string) => {
+  // Immediately closes a single tab (optionally recording it on the Undo Close Tab stack)
+  const forceCloseTab = useCallback((idToClose: string, recordInHistory: boolean = true) => {
     const currentTabs = tabsRef.current;
     const idx = currentTabs.findIndex((t) => t.id === idToClose);
     if (idx === -1) return;
 
     const closingTab = currentTabs[idx];
-    closedTabsStackRef.current.push({
-      tab: closingTab,
-      index: idx,
-      wasViewToggled: Boolean(toggledTabIdsRef.current[closingTab.id]),
-    });
-    if (closedTabsStackRef.current.length > 25) {
-      closedTabsStackRef.current.shift();
+    if (recordInHistory) {
+      closedTabsStackRef.current.push({
+        tab: closingTab,
+        index: idx,
+        wasViewToggled: Boolean(toggledTabIdsRef.current[closingTab.id]),
+      });
+      if (closedTabsStackRef.current.length > 25) {
+        closedTabsStackRef.current.shift();
+      }
+      setClosedTabsCount(closedTabsStackRef.current.length);
     }
-    setClosedTabsCount(closedTabsStackRef.current.length);
 
     const nextTabs = currentTabs.filter((t) => t.id !== idToClose);
     setTabs(nextTabs);
@@ -855,36 +922,70 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     });
   }, []);
 
-  // Close all open tabs and record them so Undo Close Tab restores the most recently active tab first
-  const closeAllTabs = useCallback(() => {
+  // Immediately closes all open tabs (optionally recording them on the Undo Close Tab stack)
+  const forceCloseAllTabs = useCallback((recordInHistory: boolean = true) => {
     const currentTabs = tabsRef.current;
     if (currentTabs.length === 0) return;
 
-    const inactiveEntries = currentTabs
-      .map((tab, index) => ({
-        tab,
-        index,
-        wasViewToggled: Boolean(toggledTabIdsRef.current[tab.id]),
-      }))
-      .filter((entry) => entry.tab.id !== activeTabId);
+    if (recordInHistory) {
+      const curActive = activeTabIdRef.current;
+      const inactiveEntries = currentTabs
+        .map((tab, index) => ({
+          tab,
+          index,
+          wasViewToggled: Boolean(toggledTabIdsRef.current[tab.id]),
+        }))
+        .filter((entry) => entry.tab.id !== curActive);
 
-    const activeEntry = currentTabs
-      .map((tab, index) => ({
-        tab,
-        index,
-        wasViewToggled: Boolean(toggledTabIdsRef.current[tab.id]),
-      }))
-      .find((entry) => entry.tab.id === activeTabId);
+      const activeEntry = currentTabs
+        .map((tab, index) => ({
+          tab,
+          index,
+          wasViewToggled: Boolean(toggledTabIdsRef.current[tab.id]),
+        }))
+        .find((entry) => entry.tab.id === curActive);
 
-    const orderedToPush = activeEntry ? [...inactiveEntries, activeEntry] : inactiveEntries;
-    closedTabsStackRef.current.push(...orderedToPush);
-    if (closedTabsStackRef.current.length > 25) {
-      closedTabsStackRef.current = closedTabsStackRef.current.slice(-25);
+      const orderedToPush = activeEntry ? [...inactiveEntries, activeEntry] : inactiveEntries;
+      closedTabsStackRef.current.push(...orderedToPush);
+      if (closedTabsStackRef.current.length > 25) {
+        closedTabsStackRef.current = closedTabsStackRef.current.slice(-25);
+      }
+      setClosedTabsCount(closedTabsStackRef.current.length);
     }
-    setClosedTabsCount(closedTabsStackRef.current.length);
+
     setTabs([]);
     setActiveTabId('');
-  }, [activeTabId]);
+  }, []);
+
+  // Close a single tab: prompts with Save & Close / Discard / Cancel when the tab has unsaved changes
+  const closeTab = useCallback(
+    (idToClose: string) => {
+      const targetTab = tabsRef.current.find((t) => t.id === idToClose);
+      if (!targetTab) return;
+      if (isTabDirtyLive(targetTab)) {
+        setPendingCloseTabs({
+          mode: 'single',
+          tabId: targetTab.id,
+          tabTitle: targetTab.title,
+        });
+        return;
+      }
+      forceCloseTab(idToClose, true);
+    },
+    [isTabDirtyLive, forceCloseTab]
+  );
+
+  // Close all open tabs: prompts when any open tab has unsaved edits
+  const closeAllTabs = useCallback(() => {
+    const currentTabs = tabsRef.current;
+    if (currentTabs.length === 0) return;
+    const dirtyCount = currentTabs.filter((t) => isTabDirtyLive(t)).length;
+    if (dirtyCount > 0) {
+      setPendingCloseTabs({ mode: 'all', dirtyCount });
+      return;
+    }
+    forceCloseAllTabs(true);
+  }, [isTabDirtyLive, forceCloseAllTabs]);
 
   // Restore the most recently closed IDE tab in its previous slot and view-toggle state
   const handleUndoCloseTab = useCallback(() => {
@@ -912,6 +1013,113 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }
     setActiveTabId(entry.tab.id);
   }, [gawContext]);
+
+  // Keep IDE tabs, undo stacks, and cached results cleanly synchronized when the active database
+  // is replaced/reloaded/closed or when an object is deleted externally via App.tsx.
+  useEffect(() => {
+    const bus = gawContext?.eventBus;
+    if (!bus) return;
+
+    const unsubDbSwitched = bus.on('db_switched', () => {
+      closedTabsStackRef.current = [];
+      setClosedTabsCount(0);
+      deletedQueriesUndoStackRef.current = [];
+      setDeletedQueriesCount(0);
+      savedCursorPosRef.current = {};
+      lastExecutedTabContentRef.current = '';
+      queryResultsTabIdRef.current = '';
+      setQueryResults([]);
+      setFullLoadedTables({});
+      setToggledTabIds({});
+      setPendingCloseTabs(null);
+
+      // Reset open tabs to the newly loaded database's default starting component
+      const freshPlugins = engine.getPlugins();
+      const defaultPlugin =
+        freshPlugins.find((p) => p.id === 'plugin_hello_world') ||
+        freshPlugins.find((p) => !isSystemPlugin(p)) ||
+        freshPlugins[0];
+      if (defaultPlugin) {
+        const nextTab: TabItem = {
+          id: `tab_plugin_${defaultPlugin.id}`,
+          title: formatPluginFilename(defaultPlugin.name),
+          type: 'plugin',
+          content: defaultPlugin.code,
+          savedContent: defaultPlugin.code,
+          isDirty: false,
+          pluginId: defaultPlugin.id,
+        };
+        setTabs([nextTab]);
+        setActiveTabId(nextTab.id);
+      } else {
+        setTabs([]);
+        setActiveTabId('');
+      }
+      setDbVersion((v) => v + 1);
+    });
+
+    const unsubObjectDeleted = bus.on(
+      'object_deleted',
+      (payload?: { type: 'plugin' | 'table' | 'query' | 'report'; id?: string; name?: string; deletedQuery?: any }) => {
+        if (!payload) return;
+        const { type, id, name, deletedQuery } = payload;
+
+        // If a query was deleted via App.tsx, capture its snapshot for Edit -> Restore Deleted Query
+        if (type === 'query' && deletedQuery && deletedQuery.id) {
+          const alreadyTracked = deletedQueriesUndoStackRef.current.some((q) => q.id === deletedQuery.id);
+          if (!alreadyTracked) {
+            deletedQueriesUndoStackRef.current.push({
+              id: deletedQuery.id,
+              name: deletedQuery.name,
+              description: deletedQuery.description || '',
+              query: deletedQuery.query,
+              params: deletedQuery.params,
+              layout: deletedQuery.layout,
+              created_at: deletedQuery.created_at,
+            });
+            setDeletedQueriesCount(deletedQueriesUndoStackRef.current.length);
+          }
+        }
+
+        const matchesTab = (t: TabItem) => {
+          if (type === 'plugin') return t.type === 'plugin' && Boolean(id) && t.pluginId === id;
+          if (type === 'report') return t.type === 'report' && Boolean(id) && t.reportId === id;
+          if (type === 'query') {
+            return (t.type === 'query' || t.type === 'sql') && Boolean(id) && t.queryId === id;
+          }
+          if (type === 'table' && name) {
+            const tabTbl = (t.tableName || t.title).replace(/\.sql$/i, '').toLowerCase();
+            return t.type === 'table' && tabTbl === name.toLowerCase();
+          }
+          return false;
+        };
+
+        // Prune matching entries from Undo Close Tab history so deleted objects cannot be ghost-restored
+        const beforeCount = closedTabsStackRef.current.length;
+        closedTabsStackRef.current = closedTabsStackRef.current.filter((entry) => !matchesTab(entry.tab));
+        if (closedTabsStackRef.current.length !== beforeCount) {
+          setClosedTabsCount(closedTabsStackRef.current.length);
+        }
+
+        // Remove matching open tabs cleanly without prompting
+        const currentTabs = tabsRef.current;
+        const remainingTabs = currentTabs.filter((t) => !matchesTab(t));
+        if (remainingTabs.length !== currentTabs.length) {
+          setTabs(remainingTabs);
+          setActiveTabId((curActive) => {
+            if (remainingTabs.some((t) => t.id === curActive)) return curActive;
+            return remainingTabs[0]?.id || '';
+          });
+        }
+        setDbVersion((v) => v + 1);
+      }
+    );
+
+    return () => {
+      unsubDbSwitched?.();
+      unsubObjectDeleted?.();
+    };
+  }, [gawContext?.eventBus, engine]);
 
   const getTargetFromTab = useCallback((tab?: TabItem | null): TargetTabInfo | null => {
     if (!tab) return null;
@@ -955,9 +1163,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }
   }, [currentTargetInfo, onActiveTabChange]);
 
-  // Switch from IDE mode to App mode after auto-saving any dirty editor tabs
-  const handleSwitchToAppMode = useCallback(async () => {
-    await saveDirtyTabsRef.current?.();
+  // Switch from IDE mode to App mode (App.handleToggleMode automatically flushes dirty IDE tabs once)
+  const handleSwitchToAppMode = useCallback(() => {
     onToggleMode?.('app');
   }, [onToggleMode]);
 
@@ -1094,7 +1301,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     const activeTableName =
       activeTab.type === 'table' ? (activeTab.tableName || activeTab.title).replace(/\.sql$/i, '') : '';
     const isFullTableLoad = activeTab.type === 'table' ? Boolean(fullLoadedTables[activeTableName]) : false;
-    const currentTabKey = `${activeTab.id}:${activeTab.type}:${activeTab.content}:full=${isFullTableLoad}`;
+    // Include dbVersion for read-only table/view previews so mutations refresh the grid automatically,
+    // while keeping query/sql tabs keyed without dbVersion so DDL queries do not loop.
+    const currentTabKey =
+      activeTab.type === 'table'
+        ? `${activeTab.id}:${activeTab.type}:full=${isFullTableLoad}:db=${dbVersion}`
+        : `${activeTab.id}:${activeTab.type}:${activeTab.content}`;
 
     // Only reuse queryResults from runCurrentQuery if they belong to this exact active tab
     if (
@@ -1124,7 +1336,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         const tableName = activeTableName;
         const qTable = SQLiteEngine.quoteIdent(tableName);
 
-        // First try read-only SELECT * query which NEVER triggers notifyChange or reactivity loops
+        // Strictly use a read-only SELECT * query for table/view preview grids so toggling views
+        // never accidentally executes destructive DDL/DML from the editor buffer.
         try {
           const previewSql = isFullTableLoad
             ? `SELECT * FROM ${qTable};`
@@ -1132,7 +1345,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           const { columns, values } = engine.query(previewSql);
           if (!columns || columns.length === 0) {
             setTablePreviewTruncated(false);
-            setToggledResultsState([{ columns: ['Status'], values: [['Sql statement ran successfully']] }]);
+            setToggledResultsState([{ columns: ['Status'], values: [['Table or view returned no columns']] }]);
           } else if (!isFullTableLoad && values.length > IDE_TABLE_PREVIEW_LIMIT) {
             setTablePreviewTruncated(true);
             setToggledResultsState([{ columns, values: values.slice(0, IDE_TABLE_PREVIEW_LIMIT) }]);
@@ -1140,32 +1353,17 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             setTablePreviewTruncated(false);
             setToggledResultsState([{ columns, values }]);
           }
-          return;
-        } catch {
-          // Fallback if SELECT failed
+        } catch (selectErr: any) {
+          setTablePreviewTruncated(false);
+          const msg = selectErr?.message || String(selectErr);
+          setToggledResultsState([
+            {
+              columns: ['Error'],
+              values: [[`Unable to preview "${tableName}": ${msg}`]],
+              error: msg,
+            },
+          ]);
         }
-
-        setTablePreviewTruncated(false);
-        let execRes: QueryResult[] = [];
-        if (activeTab.content && activeTab.content.trim()) {
-          try {
-            execRes = engine.exec(activeTab.content);
-          } catch (e: any) {
-            setToggledResultsState([{ columns: ['Error'], values: [[e.message || String(e)]], error: e.message }]);
-            return;
-          }
-        }
-
-        const selectRes = execRes.find(
-          (r) => r.columns && r.columns.length > 0 && r.columns[0] !== 'status' && r.columns[0] !== 'error' && r.columns[0] !== 'Status'
-        );
-
-        if (selectRes && selectRes.values && selectRes.values.length > 0) {
-          setToggledResultsState([selectRes]);
-          return;
-        }
-
-        setToggledResultsState([{ columns: ['Status'], values: [['Sql statement ran successfully']] }]);
       } else if (activeTab.type === 'query' || activeTab.type === 'sql') {
         setTablePreviewTruncated(false);
         if (!activeTab.content || !activeTab.content.trim()) {
@@ -1227,28 +1425,43 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   const userPlugins = useMemo(() => allPlugins.filter((p) => !isSystemPlugin(p)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [allPlugins]);
   const systemPlugins = useMemo(() => allPlugins.filter((p) => isSystemPlugin(p)).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [allPlugins]);
 
-  // Helper to retrieve columns for a table schema
-  const getTableColumns = useCallback(
-    (table: TableSchema) => {
-      if (table.columns && table.columns.length > 0) return table.columns;
+  // Pre-compute table & view column metadata once per schema change (instead of issuing
+  // synchronous PRAGMA table_info queries during every React render of the Explorer tree)
+  const tableColumnsMap = useMemo(() => {
+    const map = new Map<string, TableSchema['columns']>();
+    for (const table of schema) {
+      if (table.columns && table.columns.length > 0) {
+        map.set(table.name.toLowerCase(), table.columns);
+        continue;
+      }
       try {
         const res = engine.query(`PRAGMA table_info(${SQLiteEngine.quoteIdent(table.name)});`);
         if (res && res.values) {
-          return res.values.map((c: any) => ({
-            cid: Number(c[0]),
-            name: String(c[1]),
-            type: String(c[2] || 'TEXT'),
-            notnull: Number(c[3]),
-            dflt_value: c[4],
-            pk: Number(c[5]),
-          }));
+          map.set(
+            table.name.toLowerCase(),
+            res.values.map((c: any) => ({
+              cid: Number(c[0]),
+              name: String(c[1]),
+              type: String(c[2] || 'TEXT'),
+              notnull: Number(c[3]),
+              dflt_value: c[4],
+              pk: Number(c[5]),
+            }))
+          );
+          continue;
         }
       } catch {
-        // ignore
+        // ignore PRAGMA errors on broken/unreadable views
       }
-      return [];
-    },
-    [engine]
+      map.set(table.name.toLowerCase(), []);
+    }
+    return map;
+  }, [schema, engine]);
+
+  // O(1) helper to retrieve memoized columns for a table or view schema
+  const getTableColumns = useCallback(
+    (table: TableSchema) => tableColumnsMap.get(table.name.toLowerCase()) || [],
+    [tableColumnsMap]
   );
 
   const userTables = useMemo(
@@ -1340,6 +1553,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       let tabId = '';
       let title = '';
       let content = '';
+      let resolvedQueryId: string | undefined = item.type === 'query' ? item.id : undefined;
 
       if (item.type === 'plugin' && item.id) {
         const plugins = engine.getPlugins();
@@ -1358,7 +1572,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         const queries = engine.getSavedQueries();
         const q = queries.find((x) => x.id === item.id || x.name === item.name);
         const cleanName = (item.name || (q ? q.name : 'Query')).replace(/\.sql$/i, '');
-        tabId = item.id ? `tab_query_${item.id}` : (q ? `tab_query_${q.id}` : `tab_query_${Date.now()}`);
+        resolvedQueryId = item.id || q?.id;
+        tabId = resolvedQueryId ? `tab_query_${resolvedQueryId}` : `tab_query_${Date.now()}`;
         title = cleanName;
         content = item.code || (q ? q.query : 'SELECT 1;');
       } else if (item.type === 'report') {
@@ -1393,18 +1608,23 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       } else if (item.type === 'json' && item.name === 'package.json') {
         tabId = 'tab_package_json';
         title = 'package.json';
+        const runtimePkg = gawContext?.reference?.getRuntimePackageInfo?.()?.packageJson;
         content = JSON.stringify(
-          {
-            name: 'gaw-application-workspace',
-            version: '1.0.0',
-            description: 'Local-first SQLite WebAssembly + React dynamic workspace',
+          runtimePkg || {
+            name: 'gawkyy-studio-app',
+            version: '1.5.6',
+            private: true,
+            type: 'module',
+            description:
+              'Gawkyy Studio in-browser SQLite and React TSX runtime environment for dynamic components.',
             dependencies: {
-              react: '^19.0.0',
-              'react-dom': '^19.0.0',
+              react: '^19.0.1',
+              'react-dom': '^19.0.1',
               'lucide-react': '^0.546.0',
               'sql.js': '^1.14.2',
               sucrase: '^3.35.1',
-              prettier: '^3.4.2',
+              prettier: '^3.9.9',
+              tailwindcss: '^4.3.3',
             },
           },
           null,
@@ -1413,7 +1633,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       } else if (item.type === 'sql') {
         if (!item.id && !item.name && !item.code) {
           // General switch to SQL tab: activate existing SQL tab if one exists
-          const existingSql = tabs.find((t) => t.type === 'sql');
+          const existingSql = tabsRef.current.find((t) => t.type === 'sql');
           if (existingSql) {
             setActiveTabId(existingSql.id);
             setShowOpenMenu(false);
@@ -1434,15 +1654,22 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       if (!tabId) return;
 
       const cleanTableName = item.type === 'table' && item.name ? item.name.replace(/\.sql$/i, '') : undefined;
+      const cleanTableLower = cleanTableName?.toLowerCase();
       const cleanQueryName = (item.type === 'query' || item.type === 'sql') && item.name ? item.name.replace(/\.sql$/i, '') : undefined;
-      const existingMatch = tabs.find(
-        (t) =>
-          t.id === tabId ||
-          (item.type === 'plugin' && item.id && t.pluginId === item.id) ||
-          (item.type === 'table' && cleanTableName && (t.tableName === cleanTableName || t.title.replace(/\.sql$/i, '') === cleanTableName)) ||
-          (item.type === 'query' && ((item.id && t.queryId === item.id) || (!item.id && cleanQueryName && t.title.replace(/\.sql$/i, '') === cleanQueryName))) ||
-          (item.type === 'report' && item.id && t.reportId === item.id)
-      );
+
+      const matchesExistingTab = (t: TabItem) =>
+        t.id === tabId ||
+        (item.type === 'plugin' && Boolean(item.id) && t.pluginId === item.id) ||
+        (item.type === 'table' &&
+          Boolean(cleanTableLower) &&
+          ((t.tableName && t.tableName.toLowerCase() === cleanTableLower) ||
+            t.title.replace(/\.sql$/i, '').toLowerCase() === cleanTableLower)) ||
+        (item.type === 'query' &&
+          ((Boolean(resolvedQueryId) && t.queryId === resolvedQueryId) ||
+            (!resolvedQueryId && Boolean(cleanQueryName) && t.title.replace(/\.sql$/i, '') === cleanQueryName))) ||
+        (item.type === 'report' && Boolean(item.id) && t.reportId === item.id);
+
+      const existingMatch = tabsRef.current.find(matchesExistingTab);
       const resolvedTabId = existingMatch ? existingMatch.id : tabId;
       const supportsAlternateView =
         item.type === 'plugin' ||
@@ -1485,19 +1712,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         }
       }
 
-      setTabs((prev) => {
-        const existing = prev.find(
-          (t) =>
-            t.id === tabId ||
-            (item.type === 'plugin' && item.id && t.pluginId === item.id) ||
-            (item.type === 'table' && cleanTableName && (t.tableName === cleanTableName || t.title.replace(/\.sql$/i, '') === cleanTableName)) ||
-            (item.type === 'query' && ((item.id && t.queryId === item.id) || (!item.id && cleanQueryName && t.title.replace(/\.sql$/i, '') === cleanQueryName))) ||
-            (item.type === 'report' && item.id && t.reportId === item.id)
-        );
-        if (existing) {
-          setActiveTabId(existing.id);
-          return prev;
-        }
+      if (!existingMatch) {
         const cleanDisplayTitle =
           item.type === 'table'
             ? cleanTableName || title.replace(/\.sql$/i, '')
@@ -1514,17 +1729,18 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           isDirty: false,
           pluginId: item.type === 'plugin' ? item.id : undefined,
           tableName: cleanTableName,
-          queryId: item.type === 'query' ? item.id : undefined,
+          queryId: item.type === 'query' ? resolvedQueryId : undefined,
           reportId: item.type === 'report' ? item.id : undefined,
         };
-        setActiveTabId(tabId);
-        return [...prev, newTab];
-      });
+        setTabs((prev) => (prev.some(matchesExistingTab) ? prev : [...prev, newTab]));
+      }
+
+      setActiveTabId(resolvedTabId);
       setShowOpenMenu(false);
       setShowCommandPalette(false);
       if (onClearTargetTab) onClearTargetTab();
     },
-    [engine, tabs, onClearTargetTab]
+    [engine, gawContext?.reference, onClearTargetTab]
   );
 
   const lastTargetTimestampRef = useRef<number | null>(null);
@@ -1608,6 +1824,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           setTimeout(() => editorRef.current?.focus(), 10);
           return;
         }
+        if (pendingCloseTabs) {
+          e.preventDefault();
+          e.stopPropagation();
+          setPendingCloseTabs(null);
+          setTimeout(() => editorRef.current?.focus(), 10);
+          return;
+        }
         if (objectDialogState) {
           e.preventDefault();
           e.stopPropagation();
@@ -1627,6 +1850,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       if (
         showCommandPalette ||
         Boolean(objectDialogState) ||
+        Boolean(pendingCloseTabs) ||
         showBridgeLogModal ||
         showAboutModal
       ) {
@@ -2036,6 +2260,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     showAboutModal,
     objectDialogState,
     explorerContextMenu,
+    pendingCloseTabs,
     handleCloseCommandPalette,
     shortcutLookup,
     clearPendingChord,
@@ -2059,16 +2284,40 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     openOrActivateItem(targetTab);
   }, [targetTab, openOrActivateItem]);
 
-  // Update compilation status on plugin edit
+  // Debounced compilation status check on plugin edit (avoids synchronous Sucrase
+  // transpilation on every single keystroke while typing in Monaco)
   useEffect(() => {
-    if (activeTab?.type === 'plugin') {
-      const res = PluginEngine.compile(activeTab.content, activeTab.pluginId || 'temp');
+    if (activeTab?.type !== 'plugin') return;
+    const codeSnapshot = activeTab.content;
+    const pluginIdSnapshot = activeTab.pluginId || 'temp';
+    const timer = setTimeout(() => {
+      const res = PluginEngine.compile(codeSnapshot, pluginIdSnapshot);
       setCompileStatus({
         valid: res.success,
         error: res.error,
       });
-    }
+    }, 300);
+    return () => clearTimeout(timer);
   }, [activeTab?.content, activeTab?.type, activeTab?.pluginId]);
+
+  // Debounced code feed for the Split Live Preview pane so typing smoothly batches preview refreshes
+  const [debouncedPreviewCode, setDebouncedPreviewCode] = useState<string>('');
+  const lastPreviewTabIdRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!showLivePreview || activeTab?.type !== 'plugin') return;
+    const code = activeTab.content;
+    // Update immediately when switching to a different plugin tab; debounce while typing in the same tab
+    if (lastPreviewTabIdRef.current !== activeTab.id) {
+      lastPreviewTabIdRef.current = activeTab.id;
+      setDebouncedPreviewCode(code);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedPreviewCode(code);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [showLivePreview, activeTab?.id, activeTab?.type, activeTab?.content]);
 
   // Update diagnostic marker counts (errors & warnings) when switching tabs, editing, or toggling Code <-> Preview
   useEffect(() => {
@@ -2082,26 +2331,73 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     return () => clearTimeout(timer);
   }, [activeTabId, activeTab?.content, isViewToggled, compileStatus, updateMarkers]);
 
-  // Prettier Formatting Handler
+  // Replaces Monaco editor content via executeEdits + pushUndoStop so Ctrl+Z cleanly undoes
+  // Prettier formatting instead of wiping the undo history (which editor.setValue() would do).
+  const applyFormattedValuePreservingUndo = useCallback((editor: any, formatted: string) => {
+    const model = editor?.getModel?.();
+    if (!model) return;
+    if (model.getValue() === formatted) return;
+    const prevPos = editor.getPosition?.();
+    const prevScrollTop = editor.getScrollTop?.();
+    editor.pushUndoStop?.();
+    editor.executeEdits('prettier', [
+      {
+        range: model.getFullModelRange(),
+        text: formatted,
+        forceMoveMarkers: true,
+      },
+    ]);
+    editor.pushUndoStop?.();
+    if (prevPos) {
+      const clampedLine = Math.min(prevPos.lineNumber, model.getLineCount());
+      const clampedCol = Math.min(prevPos.column, model.getLineMaxColumn(clampedLine));
+      editor.setPosition?.({ lineNumber: clampedLine, column: clampedCol });
+    }
+    if (typeof prevScrollTop === 'number') {
+      editor.setScrollTop?.(prevScrollTop);
+    }
+  }, []);
+
+  // Prettier Formatting Handler (guarded against re-entry and concurrent tab switches/edits)
   const handleFormatDocument = async () => {
-    if (!activeTab || activeTab.type === 'types') return;
+    if (isFormatting || !activeTab || activeTab.type === 'types') return;
+    const targetTabId = activeTab.id;
+    const targetTabType = activeTab.type;
+    const originalContent =
+      editorRef.current && !isViewToggledRef.current ? editorRef.current.getValue() : activeTab.content;
+
     setIsFormatting(true);
     try {
-      const lang = activeTab.type === 'plugin' ? 'typescript' : activeTab.type === 'report' || activeTab.type === 'json' ? 'json' : 'sql';
-      const formatted = await CodeFormatter.format(activeTab.content, lang);
-      if (formatted && formatted !== activeTab.content) {
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.id === activeTab.id
-              ? {
-                  ...t,
-                  content: formatted,
-                  isDirty: formatted !== (t.savedContent !== undefined ? t.savedContent : t.content),
-                }
-              : t
-          )
-        );
+      const lang =
+        targetTabType === 'plugin'
+          ? 'typescript'
+          : targetTabType === 'report' || targetTabType === 'json'
+          ? 'json'
+          : 'sql';
+      const formatted = await CodeFormatter.format(originalContent, lang);
+      if (!formatted || formatted === originalContent) return;
+
+      // Only apply to the live Monaco editor if the user is still on the same tab with the same text
+      if (activeTabIdRef.current === targetTabId && editorRef.current && !isViewToggledRef.current) {
+        if (editorRef.current.getValue() !== originalContent) {
+          // User continued typing during async format; abort rather than overwriting their edits
+          return;
+        }
+        applyFormattedValuePreservingUndo(editorRef.current, formatted);
       }
+
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.id !== targetTabId) return t;
+          // If the tab's content mutated concurrently while Prettier ran, keep the newer text
+          if (t.content !== originalContent && activeTabIdRef.current !== targetTabId) return t;
+          return {
+            ...t,
+            content: formatted,
+            isDirty: formatted !== (t.savedContent !== undefined ? t.savedContent : t.content),
+          };
+        })
+      );
     } catch (e) {
       console.warn('Format error:', e);
     } finally {
@@ -2109,67 +2405,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }
   };
 
-  // Toggle line comments (-- in SQLite) for any partially or fully selected lines
+  // Toggle line comments using Monaco's native language-aware action (uses // for TSX/JS,
+  // -- for SQL via setLanguageConfiguration, and preserves the native undo stack)
   const handleToggleComments = useCallback(() => {
-    if (!editorRef.current) return;
-    const editor = editorRef.current;
-    const model = editor.getModel();
-    if (!model) return;
-
-    const selection = editor.getSelection();
-    if (!selection) return;
-
-    const startLine = selection.startLineNumber;
-    const endLine = selection.endLineNumber;
-
-    // Check whether all non-empty lines in the selection range are already commented
-    let allCommented = true;
-    let hasNonEmpty = false;
-
-    for (let i = startLine; i <= endLine; i++) {
-      const content = model.getLineContent(i);
-      const trimmed = content.trim();
-      if (trimmed.length > 0) {
-        hasNonEmpty = true;
-        if (!trimmed.startsWith('--')) {
-          allCommented = false;
-        }
-      }
-    }
-
-    if (!hasNonEmpty) return;
-
-    const edits: any[] = [];
-    const monacoInstance = monacoRef.current;
-
-    for (let i = startLine; i <= endLine; i++) {
-      const content = model.getLineContent(i);
-      if (allCommented) {
-        // Uncomment: remove leading '-- ' or '--'
-        const match = content.match(/^(\s*)--\s?(.*)$/);
-        if (match) {
-          const newText = match[1] + match[2];
-          const range = monacoInstance
-            ? new monacoInstance.Range(i, 1, i, content.length + 1)
-            : { startLineNumber: i, startColumn: 1, endLineNumber: i, endColumn: content.length + 1 };
-          edits.push({ range, text: newText });
-        }
-      } else {
-        // Comment: prepend '-- '
-        const match = content.match(/^(\s*)(.*)$/);
-        if (match) {
-          const newText = `${match[1]}-- ${match[2]}`;
-          const range = monacoInstance
-            ? new monacoInstance.Range(i, 1, i, content.length + 1)
-            : { startLineNumber: i, startColumn: 1, endLineNumber: i, endColumn: content.length + 1 };
-          edits.push({ range, text: newText });
-        }
-      }
-    }
-
-    if (edits.length > 0) {
-      editor.executeEdits('toggle-comment', edits);
-    }
+    if (!editorRef.current || isViewToggledRef.current) return;
+    editorRef.current.focus();
+    editorRef.current.getAction('editor.action.commentLine')?.run();
   }, []);
 
   handleToggleCommentsRef.current = handleToggleComments;
@@ -2190,26 +2431,41 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       // ignore
     }
 
-    // Track Cursor Position for VS Code Status Bar and store in ref
+    // Track Cursor Position for VS Code Status Bar and store per-tab using live activeTabIdRef
     editor.onDidChangeCursorPosition((e) => {
       setCursorPos({ line: e.position.lineNumber, col: e.position.column });
-      if (activeTabId) {
-        savedCursorPosRef.current[activeTabId] = {
+      const currentId = activeTabIdRef.current;
+      if (currentId) {
+        savedCursorPosRef.current[currentId] = {
           lineNumber: e.position.lineNumber,
           column: e.position.column,
         };
       }
     });
 
-    // Restore saved cursor position when returning to Code View
-    if (activeTabId && savedCursorPosRef.current[activeTabId]) {
-      const savedPos = savedCursorPosRef.current[activeTabId];
+    // Apply any pending search-result line jump or restore saved cursor position on mount
+    const currentIdOnMount = activeTabIdRef.current;
+    const pendingReveal = pendingRevealLineRef.current;
+    if (pendingReveal && (!pendingReveal.tabId || pendingReveal.tabId === currentIdOnMount)) {
+      const targetPos = { lineNumber: Math.max(1, pendingReveal.line), column: 1 };
+      pendingRevealLineRef.current = null;
+      setTimeout(() => {
+        try {
+          editor.setPosition(targetPos);
+          editor.revealPositionInCenter(targetPos);
+          editor.focus();
+        } catch {
+          // ignore
+        }
+      }, 30);
+    } else if (currentIdOnMount && savedCursorPosRef.current[currentIdOnMount]) {
+      const savedPos = savedCursorPosRef.current[currentIdOnMount];
       setTimeout(() => {
         try {
           editor.setPosition(savedPos);
           editor.revealPositionInCenter(savedPos);
           editor.focus();
-        } catch (e) {
+        } catch {
           // ignore
         }
       }, 30);
@@ -2230,22 +2486,9 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       // ignore
     }
 
-    // Note: Ctrl+Shift+F is captured globally in App.tsx to toggle IDE Mode <-> App Mode cleanly without double-firing.
-
-    // Keybinding: Ctrl+Shift+K to toggle view inside IDE
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyK, () => {
-      handleToggleViewInIDERef.current?.();
-    });
-
-    // Keybinding: Ctrl+Shift+S to Save As
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => {
-      handleOpenSaveAsRef.current?.();
-    });
-
-    // Keybinding: Ctrl+/ to toggle comments
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Slash, () => {
-      handleToggleCommentsRef.current?.();
-    });
+    // All customizable IDE shortcuts (Ctrl+Shift+K, Ctrl+Shift+S, Ctrl+/, Ctrl+Shift+F, etc.)
+    // are dispatched centrally by the capture-phase chord engine so user shortcut overrides
+    // always take precedence without duplicate Monaco bindings.
 
     // 1. Register TypeScript & JavaScript extra libs idempotently via setExtraLibs
     // so toggling between Code View and Preview View never duplicates virtual .d.ts files.
@@ -2288,7 +2531,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions(diagnosticsOptions);
     monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions(diagnosticsOptions);
 
-    // 2. Schema-aware SQL Autocomplete (dispose previous provider to prevent duplicates)
+    // 2. Schema-aware SQL Autocomplete (queries engine.getSchema() dynamically so newly created
+    // tables, views, and columns appear immediately without remounting Monaco)
     if (sqlCompletionProviderRef.current) {
       try {
         sqlCompletionProviderRef.current.dispose();
@@ -2307,8 +2551,9 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
         const suggestions: any[] = [];
         const seenLabels = new Set<string>();
+        const liveSchema = engine.getSchema();
 
-        schema.forEach((t) => {
+        liveSchema.forEach((t) => {
           if (!seenLabels.has(`table:${t.name}`)) {
             seenLabels.add(`table:${t.name}`);
             suggestions.push({
@@ -2368,6 +2613,26 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       editor.trigger('keyboard', 'redo', null);
     });
   };
+
+  // Apply pending search-result line jumps when switching tabs while Monaco stays mounted
+  useEffect(() => {
+    const pending = pendingRevealLineRef.current;
+    if (!pending || isViewToggled || !editorRef.current) return;
+    if (pending.tabId && pending.tabId !== activeTabId) return;
+    const editor = editorRef.current;
+    const targetPos = { lineNumber: Math.max(1, pending.line), column: 1 };
+    pendingRevealLineRef.current = null;
+    const timer = setTimeout(() => {
+      try {
+        editor.setPosition(targetPos);
+        editor.revealPositionInCenter(targetPos);
+        editor.focus();
+      } catch {
+        // ignore
+      }
+    }, 30);
+    return () => clearTimeout(timer);
+  }, [activeTabId, isViewToggled]);
 
   // Run Query or Compile Plugin or Validate Report
   const runCurrentQuery = () => {
@@ -2451,23 +2716,42 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }, 10);
   };
 
-  // Save Plugin, Table DDL, Query, or Report (with Format on Save)
-  const handleSaveActiveTab = async (silent: boolean = false) => {
-    const currentTab = tabs.find((t) => t.id === activeTabId) || activeTab;
-    if (!currentTab) return;
+  // Save Plugin, Table DDL, View, Query, or Report (with undo-preserving Format on Save)
+  // Returns true when the tab was saved cleanly, false if aborted due to validation/protection errors.
+  const handleSaveActiveTab = async (silent: boolean = false): Promise<boolean> => {
+    const currentTab = tabsRef.current.find((t) => t.id === activeTabIdRef.current) || activeTab;
+    if (!currentTab) return false;
 
-    const currentEditorVal = editorRef.current ? editorRef.current.getValue() : currentTab.content;
-    let contentToSave = currentEditorVal;
+    const targetTabId = currentTab.id;
+    const originalContent =
+      editorRef.current && !isViewToggledRef.current ? editorRef.current.getValue() : currentTab.content;
+    let contentToSave = originalContent;
 
-    // Optional Format on Save with Prettier
+    // Optional Format on Save with Prettier (applied via executeEdits so Ctrl+Z stays intact)
     if (formatOnSave && currentTab.type !== 'types') {
       try {
-        const lang = currentTab.type === 'plugin' ? 'typescript' : currentTab.type === 'report' || currentTab.type === 'json' ? 'json' : 'sql';
-        const formatted = await CodeFormatter.format(contentToSave, lang);
+        const lang =
+          currentTab.type === 'plugin'
+            ? 'typescript'
+            : currentTab.type === 'report' || currentTab.type === 'json'
+            ? 'json'
+            : 'sql';
+        const formatted = await CodeFormatter.format(originalContent, lang);
         if (formatted) {
-          contentToSave = formatted;
-          if (editorRef.current && editorRef.current.getValue() !== formatted) {
-            editorRef.current.setValue(formatted);
+          const stillActiveInCode =
+            activeTabIdRef.current === targetTabId && editorRef.current && !isViewToggledRef.current;
+          if (stillActiveInCode) {
+            // Only apply formatted result if the user did not edit concurrently while Prettier ran
+            if (editorRef.current.getValue() === originalContent) {
+              contentToSave = formatted;
+              if (formatted !== originalContent) {
+                applyFormattedValuePreservingUndo(editorRef.current, formatted);
+              }
+            } else {
+              contentToSave = editorRef.current.getValue();
+            }
+          } else {
+            contentToSave = formatted;
           }
         }
       } catch {
@@ -2501,6 +2785,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         );
         if (!silent) gawContext?.toast?.success?.(`Saved ${currentTab.title}`);
       }
+      return true;
     } else if (currentTab.type === 'table') {
       const cleanTitle = (currentTab.tableName || currentTab.title).replace(/\.sql$/i, '');
       const schemaEntry = engine
@@ -2523,7 +2808,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
               `System view "${cleanTitle}" is protected and cannot be modified directly.`
             );
           }
-          return;
+          return false;
         }
 
         const updateRes = engine.updateViewInPlace(cleanTitle, contentToSave);
@@ -2531,7 +2816,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           if (!silent) {
             gawContext?.toast?.error?.(`Could not update view "${cleanTitle}": ${updateRes.error}`);
           }
-          return;
+          return false;
         }
 
         const nextViewName = updateRes.viewName;
@@ -2554,6 +2839,17 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           )
         );
         if (nextTabId !== currentTab.id) {
+          // Migrate per-tab toggled view and saved cursor position to the renamed tab ID
+          setToggledTabIds((prev) => {
+            if (!(currentTab.id in prev)) return prev;
+            const next = { ...prev, [nextTabId]: prev[currentTab.id] };
+            delete next[currentTab.id];
+            return next;
+          });
+          if (savedCursorPosRef.current[currentTab.id]) {
+            savedCursorPosRef.current[nextTabId] = savedCursorPosRef.current[currentTab.id];
+            delete savedCursorPosRef.current[currentTab.id];
+          }
           setActiveTabId(nextTabId);
         }
         setDbVersion((v) => v + 1);
@@ -2561,7 +2857,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         if (!silent) {
           gawContext?.toast?.success?.(`Updated view "${nextViewName}" in SQLite.`);
         }
-        return;
+        return true;
       }
 
       const existingQueries = engine.getSavedQueries().map((q) => q.name);
@@ -2605,7 +2901,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       });
 
       if (!silent) gawContext?.toast?.success?.(`Created new query "${baseQueryName}" with table SQL. Press Ctrl+Enter to run or Ctrl+Shift+K to view results.`);
-      return;
+      return true;
     } else if (currentTab.type === 'report' && currentTab.reportId) {
       try {
         const parsed = JSON.parse(contentToSave);
@@ -2622,8 +2918,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           prev.map((t) => (t.id === currentTab.id ? { ...t, content: contentToSave, savedContent: contentToSave, isDirty: false } : t))
         );
         if (!silent) gawContext?.toast?.success?.(`Saved ${currentTab.title}`);
+        return true;
       } catch (err: any) {
         gawContext?.toast?.error?.('Invalid JSON in Report configuration: ' + (err?.message || String(err)));
+        return false;
       }
     } else if (currentTab.type === 'sql' || currentTab.type === 'query') {
       const queryName = currentTab.title.replace(/\.sql$/i, '');
@@ -2645,11 +2943,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         prev.map((t) => (t.id === currentTab.id ? { ...t, content: contentToSave, savedContent: contentToSave, isDirty: false, queryId } : t))
       );
       if (!silent) gawContext?.toast?.success?.(`Saved query "${queryName}"`);
+      return true;
     } else {
       setTabs((prev) =>
         prev.map((t) => (t.id === currentTab.id ? { ...t, content: contentToSave, savedContent: contentToSave, isDirty: false } : t))
       );
       if (!silent) gawContext?.toast?.success?.(`Saved ${currentTab.title}`);
+      return true;
     }
   };
 
@@ -2788,39 +3088,51 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     }
   }, [onRegisterSaveDirtyHandler]);
 
-  // Handle Undo (Restores deleted query if available, otherwise editor undo)
-  const handleUndo = useCallback(() => {
-    if (deletedQueriesUndoStackRef.current.length > 0) {
-      const lastDeleted = deletedQueriesUndoStackRef.current.pop()!;
-      try {
-        engine.saveQuery({
-          id: lastDeleted.id,
-          name: lastDeleted.name,
-          description: lastDeleted.description || `Query ${lastDeleted.name}`,
-          query: lastDeleted.query,
-          params: lastDeleted.params || '{}',
-          layout: lastDeleted.layout || '{}',
-          created_at: lastDeleted.created_at || new Date().toISOString(),
-        });
-        engine.notifyChange(true);
-        setDbVersion((v) => v + 1);
-        openOrActivateItem({
-          type: 'query',
-          id: lastDeleted.id,
-          name: lastDeleted.name,
-          code: lastDeleted.query,
-        });
-        gawContext?.toast?.success?.(`Restored query "${lastDeleted.name}"`);
-        return;
-      } catch (err: any) {
-        gawContext?.toast?.error?.(`Failed to restore query: ${err.message}`);
-      }
+  // Explicit action to restore the most recently deleted SQL query from the session stack
+  const handleRestoreDeletedQuery = useCallback(() => {
+    if (deletedQueriesUndoStackRef.current.length === 0) {
+      gawContext?.toast?.info?.('No deleted queries to restore in this session.');
+      return;
     }
-    if (editorRef.current) {
-      editorRef.current.trigger('keyboard', 'undo', null);
-      editorRef.current.focus();
+    const lastDeleted = deletedQueriesUndoStackRef.current.pop()!;
+    setDeletedQueriesCount(deletedQueriesUndoStackRef.current.length);
+    try {
+      engine.saveQuery({
+        id: lastDeleted.id,
+        name: lastDeleted.name,
+        description: lastDeleted.description || `Query ${lastDeleted.name}`,
+        query: lastDeleted.query,
+        params: lastDeleted.params || '{}',
+        layout: lastDeleted.layout || '{}',
+        created_at: lastDeleted.created_at || new Date().toISOString(),
+      });
+      engine.notifyChange(true);
+      setDbVersion((v) => v + 1);
+      gawContext?.eventBus?.emit?.('db_changed');
+      openOrActivateItem({
+        type: 'query',
+        id: lastDeleted.id,
+        name: lastDeleted.name,
+        code: lastDeleted.query,
+      });
+      gawContext?.toast?.success?.(`Restored query "${lastDeleted.name}"`);
+    } catch (err: any) {
+      gawContext?.toast?.error?.(`Failed to restore query: ${err.message}`);
     }
   }, [engine, openOrActivateItem, gawContext]);
+
+  // Handle Edit -> Undo: always performs Monaco text undo when a code editor is visible;
+  // only falls back to restoring a deleted query when no code editor is active.
+  const handleUndo = useCallback(() => {
+    if (isEditingCode && editorRef.current) {
+      editorRef.current.trigger('keyboard', 'undo', null);
+      editorRef.current.focus();
+      return;
+    }
+    if (deletedQueriesUndoStackRef.current.length > 0) {
+      handleRestoreDeletedQuery();
+    }
+  }, [isEditingCode, handleRestoreDeletedQuery]);
 
   // Delete active item (query, table, plugin, report), protecting core system tables and components
   const handleDeleteActiveItem = useCallback(() => {
@@ -2847,10 +3159,14 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           layout: existing.layout,
           created_at: existing.created_at,
         });
+        setDeletedQueriesCount(deletedQueriesUndoStackRef.current.length);
         engine.deleteQuery(existing.id);
-        closeTab(currentTab.id);
+        forceCloseTab(currentTab.id, false);
         setDbVersion((v) => v + 1);
-        gawContext?.toast?.info?.(`Deleted query "${existing.name}". Press Ctrl+Z or Edit -> Undo to restore.`);
+        gawContext?.eventBus?.emit?.('db_changed');
+        gawContext?.toast?.info?.(
+          `Deleted query "${existing.name}". Use Edit -> Restore Deleted Query to restore.`
+        );
       } else {
         closeTab(currentTab.id);
         gawContext?.toast?.info?.(`Closed unsaved query tab "${cleanTitle}"`);
@@ -2863,7 +3179,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       }
       const dropScript = engine.getTableDropScript(tableName);
 
-      if (editorRef.current) {
+      if (editorRef.current && !isViewToggledRef.current) {
         editorRef.current.setValue(dropScript);
       }
 
@@ -2889,7 +3205,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         onDeleteObject('plugin', currentTab.pluginId, cleanTitle);
       } else {
         engine.deletePlugin(currentTab.pluginId);
-        closeTab(currentTab.id);
+        forceCloseTab(currentTab.id, false);
         setDbVersion((v) => v + 1);
       }
     } else if (currentTab.type === 'report' && currentTab.reportId) {
@@ -2897,11 +3213,11 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         onDeleteObject('report', currentTab.reportId, cleanTitle);
       } else {
         engine.deleteReport(currentTab.reportId);
-        closeTab(currentTab.id);
+        forceCloseTab(currentTab.id, false);
         setDbVersion((v) => v + 1);
       }
     }
-  }, [tabs, activeTabId, activeTab, schema, engine, onDeleteObject, closeTab, gawContext]);
+  }, [tabs, activeTabId, activeTab, schema, engine, onDeleteObject, closeTab, forceCloseTab, gawContext]);
 
   // --- Unified Object Target Resolution (Active Tab or Explorer Right-Click Item) ---
 
@@ -3465,15 +3781,15 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     [objectDialogState, activeTabId, isViewToggled, engine, gawContext, openOrActivateItem]
   );
 
-  // Save a specific open tab (invoked by the Explorer right-click menu's Save option)
+  // Save a specific open tab (invoked by the Explorer right-click menu or Dirty Tab Close confirmation)
+  // Returns true on save success and false if aborted due to validation/protection errors.
   const handleSaveSpecificTab = useCallback(
-    async (tabId: string) => {
-      if (tabId === activeTabId) {
-        await handleSaveActiveTabRef.current?.();
-        return;
+    async (tabId: string): Promise<boolean> => {
+      if (tabId === activeTabIdRef.current) {
+        return (await handleSaveActiveTabRef.current?.()) ?? false;
       }
       const targetTab = tabsRef.current.find((t) => t.id === tabId);
-      if (!targetTab) return;
+      if (!targetTab) return false;
 
       if (targetTab.type === 'plugin' && targetTab.pluginId) {
         engine.savePlugin({
@@ -3488,6 +3804,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           )
         );
         gawContext?.toast?.success?.(`Saved ${targetTab.title}`);
+        return true;
       } else if (targetTab.type === 'query' || targetTab.type === 'sql') {
         const cleanName = targetTab.title.replace(/\.sql$/i, '');
         const existing = engine.getSavedQueries().find((q) => q.id === targetTab.queryId || q.name === cleanName);
@@ -3507,36 +3824,94 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           )
         );
         gawContext?.toast?.success?.(`Saved query "${cleanName}"`);
+        return true;
       } else if (targetTab.type === 'table') {
         const cleanViewName = (targetTab.tableName || targetTab.title).replace(/\.sql$/i, '');
         const schemaObj = engine
           .getSchema()
           .find((s) => s.name.toLowerCase() === cleanViewName.toLowerCase());
-        if (schemaObj?.type === 'view' && !engine.isSystemTable(cleanViewName)) {
+        const isViewInDb = schemaObj?.type === 'view';
+        const uncommentedSql = targetTab.content
+          .replace(/--.*$/gm, '')
+          .replace(/\/\*[\s\S]*?\*\//g, '')
+          .trim();
+
+        if (isViewInDb && /\bCREATE\s+(?:TEMP(?:ORARY)?\s+)?VIEW\b/i.test(uncommentedSql)) {
+          if (engine.isSystemTable(cleanViewName)) {
+            gawContext?.toast?.warning?.(
+              `System view "${cleanViewName}" is protected and cannot be modified directly.`
+            );
+            return false;
+          }
           const updateRes = engine.updateViewInPlace(cleanViewName, targetTab.content);
           if (!updateRes.ok) {
             gawContext?.toast?.error?.(
               `Could not update view "${cleanViewName}": ${updateRes.error}`
             );
-            return;
+            return false;
           }
+          const nextViewName = updateRes.viewName;
+          const nextTabId =
+            nextViewName !== cleanViewName ? `tab_table_${nextViewName}` : tabId;
           setTabs((prev) =>
             prev.map((t) =>
               t.id === tabId
                 ? {
                     ...t,
-                    title: updateRes.viewName,
-                    tableName: updateRes.viewName,
+                    id: nextTabId,
+                    title: nextViewName,
+                    tableName: nextViewName,
                     savedContent: t.content,
                     isDirty: false,
                   }
                 : t
             )
           );
+          if (nextTabId !== tabId) {
+            setToggledTabIds((prev) => {
+              if (!(tabId in prev)) return prev;
+              const next = { ...prev, [nextTabId]: prev[tabId] };
+              delete next[tabId];
+              return next;
+            });
+            if (savedCursorPosRef.current[tabId]) {
+              savedCursorPosRef.current[nextTabId] = savedCursorPosRef.current[tabId];
+              delete savedCursorPosRef.current[tabId];
+            }
+          }
           setDbVersion((v) => v + 1);
           gawContext?.eventBus?.emit?.('db_changed');
-          gawContext?.toast?.success?.(`Updated view "${updateRes.viewName}" in SQLite.`);
+          gawContext?.toast?.success?.(`Updated view "${nextViewName}" in SQLite.`);
+          return true;
         }
+
+        // Non-view table tab edits save as a new query (matching handleSaveActiveTab)
+        const existingQueries = engine.getSavedQueries().map((q) => q.name);
+        let baseQueryName = `${cleanViewName}_query`;
+        let counter = 1;
+        while (existingQueries.includes(baseQueryName)) {
+          counter++;
+          baseQueryName = `${cleanViewName}_query_${counter}`;
+        }
+        const newQueryId = `q_${cleanViewName.toLowerCase()}_${Date.now()}`;
+        engine.saveQuery({
+          id: newQueryId,
+          name: baseQueryName,
+          description: `Saved query for ${isViewInDb ? 'view' : 'table'} "${cleanViewName}"`,
+          query: targetTab.content,
+          params: '{}',
+          layout: '{}',
+          created_at: new Date().toISOString(),
+        });
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === tabId ? { ...t, savedContent: t.content, isDirty: false } : t
+          )
+        );
+        setDbVersion((v) => v + 1);
+        gawContext?.eventBus?.emit?.('db_changed');
+        gawContext?.toast?.success?.(`Created new query "${baseQueryName}" with table SQL.`);
+        return true;
       } else if (targetTab.type === 'report' && targetTab.reportId) {
         try {
           const parsed = JSON.parse(targetTab.content);
@@ -3555,12 +3930,15 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             )
           );
           gawContext?.toast?.success?.(`Saved ${targetTab.title}`);
+          return true;
         } catch (err: any) {
           gawContext?.toast?.error?.(`Invalid JSON in report "${targetTab.title}": ${err.message}`);
+          return false;
         }
       }
+      return true;
     },
-    [activeTabId, engine, gawContext]
+    [engine, gawContext]
   );
 
   // Delete an item directly from the Explorer right-click menu (protects System objects)
@@ -3578,7 +3956,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           onDeleteObject('plugin', target.id, target.name);
         } else {
           engine.deletePlugin(target.id);
-          if (target.tabId) closeTab(target.tabId);
+          if (target.tabId) forceCloseTab(target.tabId, false);
           setDbVersion((v) => v + 1);
           gawContext?.eventBus?.emit?.('db_changed');
           gawContext?.toast?.info?.(`Deleted component "${formatPluginFilename(target.name)}".`);
@@ -3595,12 +3973,13 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             layout: existing.layout,
             created_at: existing.created_at,
           });
+          setDeletedQueriesCount(deletedQueriesUndoStackRef.current.length);
           engine.deleteQuery(existing.id);
-          if (target.tabId) closeTab(target.tabId);
+          if (target.tabId) forceCloseTab(target.tabId, false);
           setDbVersion((v) => v + 1);
           gawContext?.eventBus?.emit?.('db_changed');
           gawContext?.toast?.info?.(
-            `Deleted query "${existing.name}". Press Ctrl+Z or Edit -> Undo to restore.`
+            `Deleted query "${existing.name}". Use Edit -> Restore Deleted Query to restore.`
           );
         }
       } else if (target.kind === 'report' && target.id) {
@@ -3608,7 +3987,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           onDeleteObject('report', target.id, target.name);
         } else {
           engine.deleteReport(target.id);
-          if (target.tabId) closeTab(target.tabId);
+          if (target.tabId) forceCloseTab(target.tabId, false);
           setDbVersion((v) => v + 1);
           gawContext?.eventBus?.emit?.('db_changed');
           gawContext?.toast?.info?.(`Deleted report "${target.name}.json".`);
@@ -3626,17 +4005,18 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
           )
         );
         setTimeout(() => {
-          if (editorRef.current) editorRef.current.setValue(dropScript);
+          if (editorRef.current && !isViewToggledRef.current) editorRef.current.setValue(dropScript);
         }, 30);
         gawContext?.toast?.info?.(
           `Loaded DROP statement for ${target.kind} "${target.name}". Press Ctrl+/ to uncomment, then Save to create a query.`
         );
       }
     },
-    [engine, onDeleteObject, closeTab, openOrActivateItem, gawContext]
+    [engine, onDeleteObject, forceCloseTab, openOrActivateItem, gawContext]
   );
 
   handleSaveActiveTabRef.current = handleSaveActiveTab;
+  handleSaveSpecificTabRef.current = handleSaveSpecificTab;
   handleDeleteActiveItemRef.current = handleDeleteActiveItem;
   handleToggleViewInIDERef.current = handleToggleViewInIDE;
   handleOpenSaveAsRef.current = () => handleOpenSaveAs();
@@ -4255,9 +4635,11 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     [gawContext, openAndTogglePlugin]
   );
 
-  // File -> Database -> Save: saves directly to bound Clockie H2 or Local Disk target,
-  // or activates the Save As card in File & Workspace Manager when unbound
+  // File -> Database -> Save: first flushes all dirty IDE tabs into SQLite, then saves the
+  // database to its bound Clockie H2 or Local Disk target (or opens Save As when unbound).
   const handleDatabaseSave = useCallback(async () => {
+    await saveDirtyTabsRef.current?.();
+
     const h2State = h2BridgeEngine.getState();
     if (h2BridgeEngine.isConnected() && h2State.activeFile && gawContext?.bridge?.saveDatabase) {
       try {
@@ -4268,8 +4650,8 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       return;
     }
 
-    const storageMeta = gawContext?.storage?.getMetadata?.();
-    if (storageMeta?.hasFileHandle && gawContext?.storage?.save) {
+    const meta = gawContext?.storage?.getMetadata?.();
+    if (meta?.hasFileHandle && gawContext?.storage?.save) {
       try {
         await gawContext.storage.save();
       } catch (err: any) {
@@ -4424,7 +4806,41 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
   };
 
 
-  // Search in Files Results
+  // Opens a target item in Code View and jumps the Monaco cursor directly to the matched line
+  const openItemAtLine = useCallback(
+    (tabItem: TargetTabInfo, line: number) => {
+      let expectedTabId = '';
+      if (tabItem.type === 'plugin' && tabItem.id) {
+        expectedTabId = `tab_plugin_${tabItem.id}`;
+      } else if (tabItem.type === 'query' && tabItem.id) {
+        expectedTabId = `tab_query_${tabItem.id}`;
+      } else if (tabItem.type === 'report' && tabItem.id) {
+        expectedTabId = `tab_report_${tabItem.id}`;
+      } else if (tabItem.type === 'table' && tabItem.name) {
+        expectedTabId = `tab_table_${tabItem.name.replace(/\.sql$/i, '')}`;
+      }
+
+      // If already on this tab in Code View, jump immediately without waiting for a tab switch
+      if (
+        expectedTabId &&
+        activeTabIdRef.current === expectedTabId &&
+        !isViewToggledRef.current &&
+        editorRef.current
+      ) {
+        const targetPos = { lineNumber: Math.max(1, line), column: 1 };
+        editorRef.current.setPosition(targetPos);
+        editorRef.current.revealPositionInCenter(targetPos);
+        editorRef.current.focus();
+        return;
+      }
+
+      pendingRevealLineRef.current = { tabId: expectedTabId, line: Math.max(1, line) };
+      openOrActivateItem(tabItem, { source: 'forceCode' });
+    },
+    [openOrActivateItem]
+  );
+
+  // Search in Files Results (overlays unsaved open-tab edits and covers Plugins, Queries, Views, and Reports)
   const searchResults = useMemo(() => {
     if (!searchQuery.trim()) return [];
     const q = searchMatchCase ? searchQuery : searchQuery.toLowerCase();
@@ -4435,82 +4851,139 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       text: string;
     }> = [];
 
-    // Search in Plugins
+    const scanLines = (text: string, file: string, tabItem: TargetTabInfo) => {
+      if (results.length >= 50 || !text) return;
+      const lines = text.split('\n');
+      for (let idx = 0; idx < lines.length; idx++) {
+        const lineText = lines[idx];
+        const cmp = searchMatchCase ? lineText : lineText.toLowerCase();
+        if (cmp.includes(q)) {
+          results.push({
+            file,
+            tabItem,
+            line: idx + 1,
+            text: lineText.trim(),
+          });
+          if (results.length >= 50) return;
+        }
+      }
+    };
+
+    // Index open tabs so unsaved edits in Monaco are searched in real time
+    const openPluginTabs = new Map<string, string>();
+    const openQueryTabs = new Map<string, string>();
+    const openTableTabs = new Map<string, string>();
+    const openReportTabs = new Map<string, string>();
+    tabs.forEach((t) => {
+      if (t.type === 'plugin' && t.pluginId) openPluginTabs.set(t.pluginId, t.content);
+      else if ((t.type === 'query' || t.type === 'sql') && t.queryId) openQueryTabs.set(t.queryId, t.content);
+      else if (t.type === 'table' && (t.tableName || t.title)) {
+        openTableTabs.set((t.tableName || t.title).replace(/\.sql$/i, '').toLowerCase(), t.content);
+      } else if (t.type === 'report' && t.reportId) openReportTabs.set(t.reportId, t.content);
+    });
+
+    // 1. Search in Plugins
     allPlugins.forEach((p) => {
-      const lines = p.code.split('\n');
-      lines.forEach((lineText, idx) => {
-        const cmp = searchMatchCase ? lineText : lineText.toLowerCase();
-        if (cmp.includes(q)) {
-          results.push({
-            file: formatPluginFilename(p.name),
-            tabItem: { type: 'plugin', id: p.id, name: p.name },
-            line: idx + 1,
-            text: lineText.trim(),
-          });
-        }
-      });
+      const code = openPluginTabs.has(p.id) ? openPluginTabs.get(p.id)! : p.code;
+      scanLines(code, formatPluginFilename(p.name), { type: 'plugin', id: p.id, name: p.name });
     });
 
-    // Search in Queries
+    // 2. Search in Saved Queries
     allQueries.forEach((query) => {
-      const lines = query.query.split('\n');
-      lines.forEach((lineText, idx) => {
-        const cmp = searchMatchCase ? lineText : lineText.toLowerCase();
-        if (cmp.includes(q)) {
-          results.push({
-            file: query.name.replace(/\.sql$/i, ''),
-            tabItem: { type: 'query', id: query.id, name: query.name },
-            line: idx + 1,
-            text: lineText.trim(),
-          });
-        }
-      });
+      const sql = openQueryTabs.has(query.id) ? openQueryTabs.get(query.id)! : query.query;
+      scanLines(sql, query.name.replace(/\.sql$/i, ''), { type: 'query', id: query.id, name: query.name });
     });
 
-    return results.slice(0, 50); // limit to 50
-  }, [searchQuery, searchMatchCase, allPlugins, allQueries]);
+    // 3. Search in SQLite Views (DDL)
+    allViews.forEach((view) => {
+      const key = view.name.toLowerCase();
+      const ddl = openTableTabs.has(key) ? openTableTabs.get(key)! : engine.getTableIDEScript(view.name);
+      scanLines(ddl, `${view.name} (View)`, { type: 'table', name: view.name });
+    });
 
-  // Command Palette Items
+    // 4. Search in Reports (.json)
+    allReports.forEach((report) => {
+      const jsonText = openReportTabs.has(report.id)
+        ? openReportTabs.get(report.id)!
+        : JSON.stringify(
+            {
+              id: report.id,
+              name: report.name,
+              description: report.description,
+              query_id: report.query_id,
+              custom_sql: report.custom_sql,
+              config: (() => {
+                try {
+                  return JSON.parse(report.config || '{}');
+                } catch {
+                  return report.config;
+                }
+              })(),
+            },
+            null,
+            2
+          );
+      scanLines(jsonText, `${report.name}.json`, { type: 'report', id: report.id, name: report.name });
+    });
+
+    return results;
+  }, [searchQuery, searchMatchCase, allPlugins, allQueries, allViews, allReports, tabs, engine]);
+
+  // Command Palette Items (live custom shortcuts + ref-backed handlers + full object quick-open)
   const commandPaletteItems = useMemo(() => {
     const list = [
       {
         id: 'cmd_format',
         title: 'Prettier: Format Document',
-        shortcut: 'Shift+Alt+F',
-        action: () => handleFormatDocument(),
+        shortcut: getMenuShortcut('ide.formatDocument'),
+        action: () => {
+          void handleFormatDocument();
+        },
       },
       {
         id: 'cmd_run',
         title: 'Run: Execute Active Document / Query',
-        shortcut: 'Ctrl+Enter',
+        shortcut: getMenuShortcut('ide.runQuery'),
         action: () => runCurrentQuery(),
       },
       {
         id: 'cmd_undo',
         title: 'Edit: Undo',
-        shortcut: 'Ctrl+Z',
+        shortcut: getMenuShortcut('edit.undo'),
         action: () => handleUndo(),
       },
       {
         id: 'cmd_redo',
         title: 'Edit: Redo',
-        shortcut: 'Ctrl+Y',
+        shortcut: getMenuShortcut('edit.redo'),
         action: () => {
           editorRef.current?.trigger('commandPalette', 'redo', null);
           editorRef.current?.focus();
         },
       },
+      ...(deletedQueriesCount > 0
+        ? [
+            {
+              id: 'cmd_restore_deleted_query',
+              title: `Edit: Restore Deleted Query (${deletedQueriesCount} available)`,
+              shortcut: '',
+              action: () => handleRestoreDeletedQuery(),
+            },
+          ]
+        : []),
       {
         id: 'cmd_save',
         title: 'File: Save Current File',
-        shortcut: 'Ctrl+S',
-        action: () => handleSaveActiveTab(),
+        shortcut: getMenuShortcut('file.save'),
+        action: () => {
+          void handleSaveActiveTabRef.current?.();
+        },
       },
       {
         id: 'cmd_save_as',
         title: 'File: Save As…',
         shortcut: getMenuShortcut('file.saveAs'),
-        action: () => handleOpenSaveAs(),
+        action: () => handleOpenSaveAsRef.current?.(),
       },
       {
         id: 'cmd_db_open',
@@ -4548,7 +5021,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         id: 'cmd_rename',
         title: 'File: Rename Active Item…',
         shortcut: getMenuShortcut('file.rename'),
-        action: () => handleOpenRename(),
+        action: () => handleOpenRenameRef.current?.(),
       },
       {
         id: 'cmd_toggle_theme',
@@ -4559,25 +5032,25 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       {
         id: 'cmd_toggle_sidebar',
         title: 'View: Toggle Primary Side Bar',
-        shortcut: 'Ctrl+B',
+        shortcut: getMenuShortcut('ide.toggleSidebar'),
         action: () => setIsPrimarySidebarOpen((prev) => !prev),
       },
       {
         id: 'cmd_switch_app_mode',
         title: 'View: Switch to App Mode (Auto-saves dirty tabs)',
-        shortcut: 'Ctrl+Shift+F',
+        shortcut: getMenuShortcut('ide.toggleMode'),
         action: () => handleSwitchToAppMode(),
       },
       {
         id: 'cmd_toggle_view',
         title: 'View: Toggle View in IDE (Code <-> Live Preview / Data Grid / Report)',
-        shortcut: 'Ctrl+Shift+K',
+        shortcut: getMenuShortcut('ide.toggleView'),
         action: () => handleToggleViewInIDE(),
       },
       {
         id: 'cmd_new_sql',
         title: 'File: New SQL Query File',
-        shortcut: 'Alt+N',
+        shortcut: getMenuShortcut('file.newTab'),
         action: () => addSqlTab(),
       },
       {
@@ -4702,12 +5175,12 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       },
     ];
 
-    // Add quick open files
+    // Quick-open entries across Components, Tables, Views, Queries, and Reports
     allPlugins.forEach((p) => {
       list.push({
         id: `file_plugin_${p.id}`,
         title: `Go to File: ${formatPluginFilename(p.name)}`,
-        shortcut: 'Plugin',
+        shortcut: 'Component',
         action: () => openOrActivateItem({ type: 'plugin', id: p.id, name: p.name }),
       });
     });
@@ -4721,15 +5194,48 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
       });
     });
 
+    allViews.forEach((v) => {
+      list.push({
+        id: `file_view_${v.name}`,
+        title: `Go to File: ${v.name} (View SQL)`,
+        shortcut: 'View',
+        action: () => openOrActivateItem({ type: 'table', name: v.name }),
+      });
+    });
+
+    allQueries.forEach((q) => {
+      list.push({
+        id: `file_query_${q.id}`,
+        title: `Go to File: ${q.name.replace(/\.sql$/i, '')}`,
+        shortcut: 'Query',
+        action: () => openOrActivateItem({ type: 'query', id: q.id, name: q.name }),
+      });
+    });
+
+    allReports.forEach((r) => {
+      list.push({
+        id: `file_report_${r.id}`,
+        title: `Go to File: ${r.name}.json`,
+        shortcut: 'Report',
+        action: () => openOrActivateItem({ type: 'report', id: r.id, name: r.name }),
+      });
+    });
+
     const q = commandPaletteQuery.toLowerCase().trim();
     if (!q) return list;
     return list.filter((item) => item.title.toLowerCase().includes(q));
   }, [
     allPlugins,
     allTables,
+    allViews,
+    allQueries,
+    allReports,
+    deletedQueriesCount,
     commandPaletteQuery,
     isDark,
     onToggleTheme,
+    handleUndo,
+    handleRestoreDeletedQuery,
     handleSwitchToAppMode,
     handleToggleViewInIDE,
     handleAddNewReport,
@@ -4906,12 +5412,25 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
     },
     'edit.paste': {
       run: () => {
-        navigator.clipboard?.readText?.().then((text) => {
-          if (text && editorRef.current) {
-            editorRef.current.trigger('menu', 'type', { text });
-            editorRef.current.focus();
-          }
-        });
+        if (!navigator.clipboard?.readText) {
+          gawContext?.toast?.warning?.(
+            'Clipboard read is unavailable in this browser. Press Ctrl+V to paste directly into the editor.'
+          );
+          return;
+        }
+        navigator.clipboard
+          .readText()
+          .then((text) => {
+            if (text && editorRef.current) {
+              editorRef.current.trigger('menu', 'type', { text });
+              editorRef.current.focus();
+            }
+          })
+          .catch(() => {
+            gawContext?.toast?.warning?.(
+              'Clipboard access was blocked by the browser. Press Ctrl+V to paste directly into the editor.'
+            );
+          });
       },
     },
     'edit.select.all': {
@@ -5381,6 +5900,14 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
         label: 'Redo',
         shortcut: getMenuShortcut('edit.redo'),
         action: () => actionRuntimeMap['edit.redo'].run(),
+      },
+      {
+        label:
+          deletedQueriesCount > 0
+            ? `Restore Deleted Query (${deletedQueriesCount})`
+            : 'Restore Deleted Query',
+        disabled: deletedQueriesCount === 0,
+        action: () => handleRestoreDeletedQuery(),
         divider: true,
       },
       {
@@ -6735,7 +7262,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                         className={`p-0.5 rounded transition ${
                           isDark ? 'hover:bg-slate-700 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-600 hover:text-black'
                         }`}
-                        title="Add New View (Creates pro-forma CREATE VIEW query)"
+                        title="Add New View (Creates a new SQLite view under Views)"
                       >
                         <Plus className="w-3.5 h-3.5" />
                       </button>
@@ -6766,7 +7293,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                               className={`p-0.5 rounded transition ${
                                 isDark ? 'hover:bg-slate-700 text-emerald-400 hover:text-white' : 'hover:bg-emerald-100 text-emerald-600 hover:text-black'
                               }`}
-                              title="Add New View (Creates pro-forma CREATE VIEW query)"
+                              title="Add New View (Creates a new SQLite view under Views)"
                             >
                               <Plus className="w-3 h-3" />
                             </button>
@@ -6894,7 +7421,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                                 className={`p-0.5 rounded transition ${
                                   isDark ? 'hover:bg-slate-700 text-[#569cd6] hover:text-white' : 'hover:bg-slate-200 text-[#0000ff] hover:text-black'
                                 }`}
-                                title="Add New System View (Creates pro-forma CREATE VIEW query)"
+                                title="Add New View (Creates a new SQLite view under Views)"
                               >
                                 <Plus className="w-3 h-3" />
                               </button>
@@ -7169,7 +7696,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                     {searchResults.map((res, i) => (
                       <div
                         key={i}
-                        onClick={() => openOrActivateItem(res.tabItem, { source: 'forceCode' })}
+                        onClick={() => openItemAtLine(res.tabItem, res.line)}
                         className={`p-2 rounded border cursor-pointer text-xs space-y-0.5 transition ${
                           isDark ? 'bg-[#1e1e1e] hover:bg-[#2a2d2e] border-[#333]' : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-950 shadow-2xs'
                         }`}
@@ -7198,7 +7725,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                           <Sparkles className="w-3.5 h-3.5 text-blue-500" />
                           <span>Prettier Formatter</span>
                         </div>
-                        <p className={`text-[10px] font-mono ${isDark ? 'text-emerald-400' : 'text-emerald-700 font-bold'}`}>v3.4.2 Installed & Active</p>
+                        <p className={`text-[10px] font-mono ${isDark ? 'text-emerald-400' : 'text-emerald-700 font-bold'}`}>v3.9.9 Installed & Active</p>
                       </div>
                       <span className={`px-1.5 py-0.5 rounded text-[9px] font-medium border ${
                         isDark ? 'bg-blue-950 border-blue-700/50 text-blue-300' : 'bg-blue-50 border-blue-200 text-blue-700 font-bold'
@@ -7386,7 +7913,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
               {activeTab.type === 'table' && (() => {
                 const tableName = (activeTab.tableName || activeTab.title).replace(/\.sql$/i, '');
-                const schemaObj = engine.getSchema().find((t) => t.name.toLowerCase() === tableName.toLowerCase());
+                const schemaObj = schema.find((t) => t.name.toLowerCase() === tableName.toLowerCase());
                 const isViewInDb = schemaObj?.type === 'view';
 
                 return (
@@ -7774,7 +8301,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                 </div>
                 <div className="flex-1 overflow-auto">
                   <PluginHost
-                    code={activeTab.content}
+                    code={debouncedPreviewCode || activeTab.content}
                     pluginName={activeTab.title}
                     pluginId={activeTab.pluginId || 'preview'}
                     theme={theme}
@@ -7855,16 +8382,10 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (gawContext?.bridge?.getState?.().activeFile) {
-                        gawContext.bridge.saveDatabase().catch((err: any) => {
-                          gawContext.toast?.error?.(err?.message || 'Clockie H2 save failed.');
-                        });
-                      } else {
-                        gawContext?.storage?.save?.();
-                      }
+                      void handleDatabaseSave();
                     }}
                     className="inline-flex items-center gap-1 ml-1 px-1.5 py-0.2 rounded bg-red-600 hover:bg-red-500 text-white font-semibold transition cursor-pointer"
-                    title="Unsaved database changes — click to save database file"
+                    title="Unsaved database changes — click to flush modified tabs and save database file"
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                     <span>Unsaved</span>
@@ -8204,7 +8725,7 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
 
             <div className={`space-y-2 text-xs mb-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               <p>
-                <strong>Version</strong>: 1.55 (Gawkyy Studio Edition)
+                <strong>Version</strong>: 1.56 (Gawkyy Studio Edition)
               </p>
               <p>
                 <strong>Component API</strong>: gaw.d.ts v{gawContext.apiVersion || '1.0.1'}
@@ -8285,6 +8806,121 @@ export const GAWIDE: React.FC<GAWIDEProps> = ({
             setTimeout(() => editorRef.current?.focus(), 10);
           }}
         />
+      )}
+
+      {/* 10. DIRTY TAB CLOSE CONFIRMATION MODAL (Save & Close / Discard Changes / Cancel) */}
+      {pendingCloseTabs && (
+        <div
+          onClick={() => setPendingCloseTabs(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-text"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Unsaved Tab Changes"
+            className={`w-full max-w-md rounded-xl p-6 shadow-2xl border select-text ${
+              isDark
+                ? 'bg-[#252526] border-[#454545] text-slate-200'
+                : 'bg-white border-[#d4d4d4] text-slate-800'
+            }`}
+          >
+            <div className="flex items-start gap-3 mb-4">
+              <div
+                className={`p-2.5 rounded-xl border flex items-center justify-center flex-shrink-0 ${
+                  isDark
+                    ? 'bg-red-950/50 text-red-400 border-red-500/35'
+                    : 'bg-red-50 text-red-600 border-red-200'
+                }`}
+              >
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold leading-snug">
+                  {pendingCloseTabs.mode === 'single'
+                    ? 'Save changes before closing?'
+                    : 'Save modified tabs before closing all?'}
+                </h3>
+                <p className={`text-xs mt-1 leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  {pendingCloseTabs.mode === 'single' ? (
+                    <>
+                      <strong className={isDark ? 'text-slate-100' : 'text-slate-900'}>
+                        {pendingCloseTabs.tabTitle}
+                      </strong>{' '}
+                      has unsaved edits. Closing without saving will discard those changes.
+                    </>
+                  ) : (
+                    <>
+                      {pendingCloseTabs.dirtyCount}{' '}
+                      {pendingCloseTabs.dirtyCount === 1 ? 'open tab has' : 'open tabs have'}{' '}
+                      unsaved edits. Choose whether to save them to SQLite before closing all tabs.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingCloseTabs(null);
+                  setTimeout(() => editorRef.current?.focus(), 10);
+                }}
+                className={`px-3.5 py-1.5 rounded text-xs font-medium transition cursor-pointer ${
+                  isDark
+                    ? 'hover:bg-slate-700 text-slate-300'
+                    : 'hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingCloseTabs;
+                  setPendingCloseTabs(null);
+                  if (target.mode === 'single') {
+                    forceCloseTab(target.tabId, true);
+                  } else {
+                    forceCloseAllTabs(true);
+                  }
+                }}
+                className="px-3.5 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white font-semibold text-xs shadow transition active:scale-95 cursor-pointer"
+              >
+                {pendingCloseTabs.mode === 'single' ? 'Discard Changes' : 'Discard All & Close'}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = pendingCloseTabs;
+                  setPendingCloseTabs(null);
+                  if (target.mode === 'single') {
+                    const saved = await handleSaveSpecificTabRef.current(target.tabId);
+                    if (saved) {
+                      forceCloseTab(target.tabId, true);
+                    }
+                  } else {
+                    await saveDirtyTabsRef.current?.();
+                    const stillDirty = tabsRef.current.filter((t) => isTabDirtyLive(t));
+                    if (stillDirty.length === 0) {
+                      forceCloseAllTabs(true);
+                    } else {
+                      // Close every clean tab and keep only tabs that could not be saved
+                      const dirtyIds = new Set(stillDirty.map((t) => t.id));
+                      tabsRef.current
+                        .filter((t) => !dirtyIds.has(t.id))
+                        .forEach((t) => forceCloseTab(t.id, true));
+                    }
+                  }
+                }}
+                className="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow transition active:scale-95 cursor-pointer"
+              >
+                {pendingCloseTabs.mode === 'single' ? 'Save & Close' : 'Save All & Close'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

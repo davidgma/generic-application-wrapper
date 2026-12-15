@@ -353,6 +353,13 @@ export const ObjectNameDialog: React.FC<ObjectNameDialogProps> = ({
                 <span>{displayedError}</span>
               </div>
             )}
+
+            {/* Inform the user when the rename input still matches the original name */}
+            {!displayedError && isUnchangedRename && (
+              <p className={`mt-1.5 text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                Enter a different name to rename.
+              </p>
+            )}
           </div>
 
           {/* Optional Description Input on Save As */}
@@ -487,7 +494,7 @@ export const ObjectNameDialog: React.FC<ObjectNameDialogProps> = ({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={Boolean(displayedError) || !name.trim()}
+            disabled={Boolean(displayedError) || !name.trim() || isUnchangedRename}
             className={`px-4 py-1.5 rounded text-white font-semibold text-xs shadow transition active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
               mode === 'rename'
                 ? 'bg-blue-600 hover:bg-blue-500'
