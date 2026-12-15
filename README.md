@@ -8,7 +8,7 @@
 [![GitHub Repository](https://img.shields.io/badge/GitHub-davidgma%2Fgeneric--application--wrapper-181717.svg?logo=github&logoColor=white)](https://github.com/davidgma/generic-application-wrapper)
 [![Google AI Studio](https://img.shields.io/badge/Google%20AI%20Studio-Project-4285F4.svg?logo=google&logoColor=white)](https://aistudio.google.com/)
 
-> **Gawkyy** is an offline-first, web-native personal and business application platform designed as a modern, cross-platform successor to Microsoft Access. Built on WebAssembly SQLite, in-browser Sucrase TSX compilation, reactive Excel-compatible spreadsheets, and automated 4-way delta conflict reconciliation.
+> **Gawkyy** (v1.59) is an offline-first, web-native personal and business application platform designed as a modern, cross-platform successor to Microsoft Access. Built on WebAssembly SQLite, in-browser Sucrase TSX compilation, reactive Excel-compatible spreadsheets, and multi-drive cloud/local storage via Clockie H2 Bridge v1.6.
 
 ---
 
@@ -16,14 +16,13 @@
 
 - **Single-File Portability**: All your data—relational schema, user records, saved queries, visual reports, and even dynamic React TSX plugins—lives in a single portable `.sqlite` file.
 - **100% Client-Side & Offline Ready**: Executes SQLite natively in your browser via [sql.js](https://sql.js.org/) (WebAssembly). Zero mandatory server dependencies, complete privacy, and full offline operation via Progressive Web App (PWA) standards.
-- **Independent Local & Cloud Sync**:
-  - **Local Disk Sync**: Leverages the PWA [File System Access API](https://developer.mozilla.org/en-US/docs/Web/API/File_System_Access_API) to maintain continuous read-write access to your local SQLite file without locking it, permitting simultaneous external access.
-  - **Dropbox Cloud Sync**: Synchronize across laptops, phones, and tablets with Dropbox OAuth 2.0 PKCE authentication.
-  - **4-Way Conflict Reconciliation**: Automated delta-state evaluation across 4 conditions (unmodified, internal-only change, external-only change, and concurrent dual changes) with automatic structural merging and user conflict protection.
-  - **Customizable Intervals**: Toggle auto-sync on/off independently for local disk and cloud storage, with standard presets (5s, 10s, 30s, 1m, 5m) or user-specified custom second intervals persisted across browser sessions.
-- **Dynamic TSX Plugin Engine**: Build custom applications directly inside SQLite (`t_plugins`). Dynamic plugins are written in React TSX, transpiled in milliseconds via [Sucrase](https://sucrase.io/), and safely isolated inside React Error Boundaries (Plugin Safe Mode).
-- **Embedded Monaco IDE**: Full Visual Studio Code editor experience inside the browser with syntax highlighting, TypeScript autocompletion, Prettier auto-formatting, SQL scratchpad, and a dedicated Full-Screen Studio Mode (`Ctrl + Shift + F`).
-- **Spreadsheet Studio**: Excel-compatible calculation grid supporting formulas (`=SUM`, `=AVERAGE`, `=COUNT`, `=MIN`, `=MAX`, `=IF`, arithmetic), multi-sheet workbooks, CSV export, and bi-directional SQL table pushing.
+- **Flexible Local & Multi-Drive Cloud Storage**:
+  - **Local Disk Storage**: Uses the [File System Access API](https://developer.mozilla.org/en-US/docs/Web/API/File_System_Access_API) for lock-free manual open and save of local `.sqlite` files, with pre-save timestamp checks to warn before overwriting external changes.
+  - **Clockie H2 Extension Bridge v1.6**: Connects Gawkyy and custom user components to **pCloud, Google Drive, Dropbox, and Local Drive** without storing cloud OAuth credentials in the web app, with live file/folder observation, automatic session recovery, and optimistic concurrency (`expectedRevision`) clash protection.
+  - **Conflict Protection**: If a database file changes externally before you save, Gawkyy opens a conflict dialog letting you reload the external copy, overwrite it, or save your changes under a new filename.
+- **Dynamic TSX Plugin Engine**: Build custom applications directly inside SQLite (`t_gaw_ext_plugins`). Dynamic plugins are written in React TSX, transpiled in milliseconds via [Sucrase](https://sucrase.io/), and safely isolated inside React Error Boundaries (Plugin Safe Mode).
+- **Embedded Monaco IDE**: Full Visual Studio Code editor experience inside the browser with syntax highlighting, live `gaw.d.ts` TypeScript autocompletion, Prettier auto-formatting, customizable toolbars and keyboard shortcuts, SQL scratchpad, and Full-Screen IDE / App Mode switching (`Ctrl + Shift + F`).
+- **Spreadsheet Studio**: Excel-compatible calculation grid supporting recursive formulas (`=SUM`, `=AVERAGE`, `=COUNT`, `=MIN`, `=MAX`, cell-reference arithmetic, cycle detection), multi-sheet workbooks, CSV export, and bi-directional SQL table integration.
 - **Visual Report Generator and Designer**: Connect SQL queries to publication-grade executive reports with KPI summary scorecards, multi-column aggregation tables, charts, and clean print/PDF layouts.
 
 ---
@@ -37,8 +36,8 @@
 | **SQLite** | Core relational database engine | [sqlite.org](https://www.sqlite.org/) |
 | **sql.js** | WebAssembly SQLite compilation runtime | [sql.js.org](https://sql.js.org/) |
 | **Progressive Web App (PWA)** | Offline caching & installability | [MDN PWA Docs](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps) |
-| **File System Access API** | Lock-free local disk read-write access | [MDN File System Access API](https://developer.mozilla.org/en-US/docs/Web/API/File_System_Access_API) |
-| **Dropbox API** | Cloud storage & multi-device sync | [dropbox.com/developers](https://www.dropbox.com/developers) & [App Console](https://www.dropbox.com/developers/apps) |
+| **File System Access API** | Lock-free manual local disk open and save | [MDN File System Access API](https://developer.mozilla.org/en-US/docs/Web/API/File_System_Access_API) |
+| **Clockie H2 Bridge v1.6** | Multi-drive access for pCloud, Google Drive, Dropbox, and Local Drive | Managed via the Clockie H2 browser extension bridge (`gaw.bridge`) |
 | **HTML5 & Web APIs** | Semantic layout, drag-and-drop, IndexedDB | [MDN HTML5 Docs](https://developer.mozilla.org/en-US/docs/Web/HTML) |
 | **CSS3 & Tailwind CSS** | High-density styling & theme design | [tailwindcss.com](https://tailwindcss.com/) & [MDN CSS3](https://developer.mozilla.org/en-US/docs/Web/CSS) |
 | **JavaScript (ES2022+)** | Web standards, async/await, typed arrays | [MDN JavaScript Docs](https://developer.mozilla.org/en-US/docs/Web/JavaScript) |
@@ -51,21 +50,21 @@
 
 ---
 
-## 🚀 Getting Started Developing An App Using Gawkky
+## 🚀 Getting Started Developing an App Using Gawkyy
 
 You can start designing and running your own database applications immediately in your browser—no command line or build tools required:
 
 1. **Launch Gawkyy**: Open the live application at [**gawkky.freshfood.rocks**](https://gawkky.freshfood.rocks).
 2. **Access the Application User Guide**:
-   - Click the **Help** (`?`) icon in the top navigation bar or select **Help & System Guide** from the left navigation drawer.
+   - Open **Help & System Guide** from the IDE Help menu or the App Mode navigation drawer.
    - Click the **Application User Guide** tab at the top of the Help screen.
    - Here you will find in-depth operational manuals covering:
      - **Database Studio & Table Editor**: Designing relational tables, editing data inline, and executing raw SQL queries.
      - **Visual Report Generator and Designer**: Creating publication-grade reports with KPI summary scorecards, SVG charts, aggregation tables, and clean PDF exports.
-     - **Spreadsheet Studio**: Using the reactive Excel-compatible formula grid (`=SUM`, `=AVERAGE`, `=COUNT`, `=IF`) and pushing datasets to and from SQLite.
-     - **File Storage & 4-Way Auto-Sync Reconciliation**: Configuring lock-free local disk sync via the File System Access API and multi-device Dropbox cloud synchronization with automated conflict resolution.
+     - **Spreadsheet Studio**: Using the reactive Excel-compatible formula grid (`=SUM`, `=AVERAGE`, `=COUNT`, `=MIN`, `=MAX`, arithmetic) and loading datasets from SQLite.
+     - **File Storage & Clockie H2 Drives**: Opening and saving `.sqlite` databases locally via the File System Access API or across pCloud, Google Drive, Dropbox, and Local Drive via Clockie H2 Bridge v1.6 with clash-free saving.
 3. **Start Building**:
-   - Create tables, import CSV data, write queries, or click **Add Plugin** to develop interactive custom micro-apps directly within your `.sqlite` file.
+   - Create tables, import CSV/Excel data, write queries, or create a new TSX component to develop interactive custom micro-apps directly within your `.sqlite` file.
 
 ---
 
@@ -78,7 +77,7 @@ Publication-grade executive reports, KPI scorecards, SVG charts, and print-ready
 The **Visual Report Generator and Designer** is Gawkyy's modern web-native successor to Microsoft Access Reports and Crystal Reports. Rather than forcing you to export data into external BI tools or spreadsheets to assemble management summaries, Gawkyy allows you to bind live SQLite SQL queries directly to beautiful, publication-ready executive documents that execute entirely inside your browser.
 
 - **100% Reactive**: Opening a report or clicking **Refresh Data** re-executes the underlying SQL against the active SQLite database in real time.
-- **Single-File Portability**: Reports are serialized as structured JSON configurations inside the SQLite database itself in the `t_reports` table. Every visual report travels seamlessly across devices inside your portable `.sqlite` file.
+- **Single-File Portability**: Reports are serialized as structured JSON configurations inside the SQLite database itself in the `t_gaw_ext_reports` table (with read support for legacy `t_reports`). Every visual report travels seamlessly across devices inside your portable `.sqlite` file.
 - **Zero External Dependencies**: All rendering (KPI scorecards, SVG charts, data tables) runs in-browser with zero tracking or external API calls.
 
 ### 🏛️ The 6 Core Visual Report Elements
@@ -139,7 +138,7 @@ The **Visual Report Generator and Designer** is Gawkyy's modern web-native succe
    - Configure SVG Charts: assign the category label column (X-axis) and metric value column (Y-axis), and select your desired accent color.
 
 5. **Save to SQLite & Deliver**:
-   - Click **Save Report**. Gawkyy serializes the layout directly into `t_reports`.
+   - Click **Save Report**. Gawkyy serializes the layout directly into `t_gaw_ext_reports`.
    - Click **Print / Save as PDF** anytime to preview or download a formal PDF document.
 
 ### 💼 Detailed Real-World Examples with SQL & Configurations
@@ -212,7 +211,7 @@ SELECT
   menu_category,
   route,
   created_at
-FROM t_plugins
+FROM t_gaw_ext_plugins
 ORDER BY menu_category, name;
 ```
 
@@ -282,13 +281,13 @@ npm run preview
 
 ## 🧩 Plugin Developer Guide
 
-In Gawkyy, plugins are first-class applications stored directly within the active SQLite database in the `t_plugins` table. Plugins receive a powerful global `gaw` context object providing access to database queries, UI dialogs, notifications, themes, navigation, and storage APIs.
+In Gawkyy, plugins are first-class applications stored directly within the active SQLite database in the `t_gaw_ext_plugins` table. Plugins receive a `gaw` context object (API v1.0.3, documented live inside Monaco IDE via `gaw.d.ts`) providing access to database queries, UI dialogs, notifications, themes, navigation, local storage, and Clockie H2 Bridge v1.6 drives.
 
 ### Starter Plugin Boilerplate
 
 ```tsx
 import React, { useState, useEffect } from 'react';
-import { Database, Sparkles, RefreshCw } from 'lucide-react';
+import { Sparkles, RefreshCw } from 'lucide-react';
 
 export default function MyCustomPlugin({ gaw }) {
   const [rows, setRows] = useState([]);
@@ -298,7 +297,7 @@ export default function MyCustomPlugin({ gaw }) {
     try {
       setLoading(true);
       // Query SQLite database records as JavaScript objects
-      const result = gaw.db.queryObjects('SELECT * FROM t_settings LIMIT 20;');
+      const result = gaw.db.queryObjects('SELECT * FROM t_gaw_ext_settings LIMIT 20;');
       setRows(result || []);
       gaw.toast.success(`Loaded ${result?.length || 0} records from SQLite!`);
     } catch (err) {
@@ -316,12 +315,12 @@ export default function MyCustomPlugin({ gaw }) {
     <div className="p-6 max-w-4xl mx-auto space-y-4">
       <div className="flex items-center justify-between p-4 rounded-xl border bg-slate-900 border-slate-800">
         <h2 className="text-base font-bold text-white flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-indigo-400" />
+          <Sparkles className="w-5 h-5 text-blue-400" />
           <span>My Custom SQLite Plugin</span>
         </h2>
         <button
           onClick={loadData}
-          className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5"
+          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
@@ -342,41 +341,46 @@ export default function MyCustomPlugin({ gaw }) {
 | :--- | :--- |
 | `gaw.db.query(sql, params)` | Executes SQL and returns `{ columns: string[], values: any[][] }`. |
 | `gaw.db.queryObjects(sql, params)` | Executes SQL and returns an array of JavaScript objects `[ { id: 1, ... } ]`. |
-| `gaw.db.execute(sql)` | Executes multi-statement DDL/DML scripts and notifies subscribers of mutations. |
-| `gaw.db.getTables()` | Returns an array of user table names in the active SQLite database. |
-| `gaw.db.getSchema()` | Returns column definitions, data types, primary keys, and nullability flags. |
+| `gaw.db.run(sql, params)` | Runs parameterized `INSERT`, `UPDATE`, or `DELETE` statements and returns `{ rowsAffected }`. |
+| `gaw.db.exec(sql)` | Executes multi-statement DDL/DML scripts and returns per-statement `QueryResult[]`. |
+| `gaw.db.getTables()` | Returns an array of table names in the active SQLite database. |
+| `gaw.db.getSchema()` | Returns column definitions, data types, primary keys, and row counts. |
 | `gaw.toast.success(msg)` / `.error` / `.warning` / `.info` | Triggers floating notification toasts. |
 | `gaw.dialog.confirm(message)` | Asynchronous confirm dialog returning `Promise<boolean>`. |
 | `gaw.dialog.prompt(message, defaultValue)` | Asynchronous text input dialog returning `Promise<string \| null>`. |
 | `gaw.navigation.navigate(route)` | Switches views (e.g. `'file'`, `'view'`, `'database'`, `'plugins'`, `'ide'`). |
-| `gaw.navigation.openSpreadsheet(data, name)` | Pipes any dataset directly into a new Spreadsheet Studio tab. |
-| `gaw.navigation.openIDE(tabInfo)` | Opens the Monaco IDE focused on a specific plugin or SQL query. |
-| `gaw.navigation.openAI()` | Opens the AI Specification Generator prompt modal. |
-| `gaw.storage.save()` / `.saveAs()` | Saves database to disk using File System Access API without locks. |
-| `gaw.dropbox.save()` / `.saveAs()` | Saves active database directly to the user's connected Dropbox cloud account. |
-| `gaw.eventBus.on(event, callback)` / `.emit(event, ...args)` | Inter-plugin and system event pub/sub communication bus. |
-| `gaw.theme` | Current theme (`'vs-dark'` or `'vs-light'`). |
+| `gaw.navigation.openSpreadsheet(data?, name?)` | Opens Spreadsheet Studio, optionally pre-populated with a query dataset. |
+| `gaw.navigation.openIDE(tabInfo)` | Opens the Monaco IDE focused on a specific plugin, table, report, or SQL query. |
+| `gaw.navigation.openAI()` | Opens the AI Spec and API Reference component. |
+| `gaw.storage.save()` / `.saveAs()` | Manually saves the active database to local disk via the File System Access API with pre-save timestamp conflict checks. |
+| `gaw.bridge.pickFile(opts)` / `.pickSaveFile(opts)` | Opens the reusable Clockie H2 file browser or save modal across pCloud, Google Drive, Dropbox, and Local Drive. |
+| `gaw.bridge.readFile()` / `.saveFile()` / `.observeFile()` | Reads, clash-free saves (`expectedRevision`), and observes files on connected Clockie H2 drives. |
+| `gaw.bridge.openDatabase()` / `.saveDatabase()` | Opens or saves the active `.sqlite` database via Clockie H2 Bridge v1.6. |
+| `gaw.eventBus.on(event, callback)` / `.emit(event, ...args)` | Inter-plugin and system event pub/sub bus (`db_changed`, `theme_changed`, `sidebar_changed`, etc.). |
+| `gaw.apiVersion` / `gaw.theme` | Semantic component API version (`'1.0.3'`) and active theme (`'vs-dark'` or `'vs-light'`). |
 
 ---
 
-## 🔄 4-Way Auto-Sync & Delta Reconciliation
+## 🔄 File Storage, Clockie H2 Drives & Conflict Protection
 
-Gawkyy provides independent local disk and Dropbox cloud synchronization. When auto-sync is active, each sync tick performs a non-blocking check across four state conditions:
+Gawkyy keeps your `.sqlite` files under explicit user control without background polling loops or browser-stored cloud OAuth secrets:
 
-1. **Condition 1 (Neither changed)**: Internal tally is clean and external file timestamp/hash is identical. No action taken.
-2. **Condition 2 (Internal changed, external unchanged)**: The user modified records or schema locally; external target is untouched since last sync. Gawkyy writes the current database to the destination and updates sync timestamps.
-3. **Condition 3 (External changed, internal unchanged)**: Another device or process updated the file on disk or Dropbox while this app session remained idle. Gawkyy reloads the external database into SQLite memory.
-4. **Condition 4 (Both changed concurrently)**: Both local SQLite memory and the external destination have changes since the last sync. Gawkyy executes an automatic structural reconciliation algorithm to merge non-conflicting tables and records. If an unresolvable collision occurs, a conflict dialog prompts the user to keep internal, reload external, or save as a separate copy.
+1. **Manual Local Disk Open & Save**: Uses the browser File System Access API (`gaw.storage`) without locking the file on disk. Before writing changes, Gawkyy compares the disk file's modification timestamp against the last loaded/saved timestamp and alerts you if another program modified the file.
+2. **Clockie H2 Bridge v1.6 (pCloud, Google Drive, Dropbox & Local Drive)**: Cloud and multi-drive file access is delegated to the companion Clockie H2 browser extension via `gaw.bridge`. Gawkyy never holds Dropbox or cloud OAuth tokens directly.
+3. **Live Observation & Optimistic Concurrency**: When a database is opened from Clockie H2, Gawkyy tracks its file revision (`expectedRevision`) and subscribes to live change notifications. If the remote file changes externally, you are prompted to reload the updated database, overwrite the remote file, or save your work under a new filename.
 
 ---
 
 ## ⌨️ Keyboard Shortcuts Reference
 
+Shortcuts can be inspected and customized anytime from **Preferences → Keyboard Shortcuts** (or the Shortcuts system component).
+
 | Shortcut | Description |
 | :--- | :--- |
-| `Ctrl + Shift + F` | Toggle Full Monaco Studio Mode / Gawkyy Shell |
+| `Ctrl + Shift + P` | Open IDE Command Palette |
+| `Ctrl + Shift + F` | Toggle IDE Mode / App Mode |
 | `Ctrl + O` | Open Local SQLite Database File |
-| `Ctrl + S` | Save Active Database to Local Disk / Cloud |
+| `Ctrl + S` | Save Active Database (Local Disk or Clockie H2) |
 | `Ctrl + Enter` | Run SQL Query / Test Active Plugin in Monaco IDE |
 | `Shift + Alt + F` | Format Document with Prettier |
 | `Ctrl + B` | Toggle Navigation Sidebar |
